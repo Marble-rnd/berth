@@ -1,0 +1,196 @@
+package config
+
+import (
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+
+	"sigs.k8s.io/yaml"
+)
+
+var varName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+func asMap(v any) map[string]any {
+	m, _ := v.(map[string]any)
+	return m
+}
+
+func asList(v any) []any {
+	l, _ := v.([]any)
+	return l
+}
+
+func sortedKeys(m map[string]any) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// unknownKeys warns about keys not in allowed, with a path prefix ("aws" -> "aws.retries").
+func unknownKeys(m map[string]any, prefix string, allowed ...string) []string {
+	var w []string
+	for _, k := range sortedKeys(m) {
+		if !contains(allowed, k) {
+			path := k
+			if prefix != "" {
+				path = prefix + "." + k
+			}
+			w = append(w, fmt.Sprintf("unknown key '%s' (ignored)", path))
+		}
+	}
+	return w
+}
+
+func strList(v any) []string {
+	var out []string
+	for _, x := range asList(v) {
+		if s, ok := x.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func checkNames(w *[]string, list []string, valid []string, what string) {
+	for _, x := range list {
+		if !contains(valid, x) {
+			*w = append(*w, fmt.Sprintf("unknown %s '%s' (%ss: %s)", what, x, what, strings.Join(valid, ", ")))
+		}
+	}
+}
+
+var reservedEnv = regexp.MustCompile(`^(PATH|HOME|USER|LOGNAME|DOCKER_HOST|KUBECONFIG|XDG_RUNTIME_DIR|BERTH_.*|AWS_.*)$`)
+
+// LintDelegation returns warnings only: the config is stored either way.
+func LintDelegation(raw []byte) []string {
+	var top map[string]any
+	if err := yaml.Unmarshal(raw, &top); err != nil {
+		return []string{"not valid YAML: " + err.Error()}
+	}
+	var w []string
+	w = append(w, unknownKeys(top, "", "aws", "kube", "env", "lease", "files")...)
+	w = append(w, unknownKeys(asMap(top["lease"]), "lease", "grace", "idle", "ttl")...)
+
+	aws := asMap(top["aws"])
+	for _, k := range sortedKeys(aws) {
+		switch k {
+		case "source", "region", "tiers":
+		case "profile":
+			w = append(w, "aws.profile is ignored: choose it per lease with berth up --aws-profile NAME or AWS_PROFILE")
+		default:
+			w = append(w, fmt.Sprintf("unknown key 'aws.%s' (ignored)", k))
+		}
+	}
+	if s, _ := aws["source"].(string); s != "" && s != "none" {
+		w = append(w, fmt.Sprintf("aws.source '%s' has no effect: omit it, or use 'none' to turn AWS delivery off", s))
+	}
+	checkNames(&w, strList(aws["tiers"]), Tiers, "tier")
+
+	kube := asMap(top["kube"])
+	w = append(w, unknownKeys(kube, "kube", "eks")...)
+	for _, e := range asList(kube["eks"]) {
+		m := asMap(e)
+		w = append(w, unknownKeys(m, "kube.eks", "name", "region")...)
+		if m["name"] == nil {
+			w = append(w, "a kube.eks entry has no name (ignored)")
+		}
+	}
+
+	for _, e := range asList(top["env"]) {
+		m := asMap(e)
+		w = append(w, unknownKeys(m, "env", "name", "modes", "tiers", "from")...)
+		name, _ := m["name"].(string)
+		if name == "" {
+			w = append(w, "an env entry has no name (ignored)")
+		} else {
+			if !varName.MatchString(name) {
+				w = append(w, fmt.Sprintf("env name '%s' is not a valid variable name", name))
+			}
+			if reservedEnv.MatchString(name) {
+				w = append(w, fmt.Sprintf("env name '%s' is managed by berth and would clash", name))
+			}
+		}
+		checkNames(&w, strList(m["tiers"]), Tiers, "tier")
+		checkNames(&w, strList(m["modes"]), Modes, "mode")
+		if f, _ := m["from"].(string); f != "" && f != "auto" && f != "shell" && f != "secret" {
+			w = append(w, fmt.Sprintf("unknown from '%s' (auto, shell, secret)", f))
+		}
+	}
+
+	for _, e := range asList(top["files"]) {
+		m := asMap(e)
+		w = append(w, unknownKeys(m, "files", "src", "name", "env", "link", "modes", "tiers")...)
+		src, _ := m["src"].(string)
+		if src == "" {
+			w = append(w, "a files entry has no src (ignored)")
+		}
+		for _, bad := range []string{"/.aws", "/.kube"} {
+			if strings.HasPrefix(src, "~"+bad) || strings.Contains(src, bad+"/") {
+				w = append(w, fmt.Sprintf("files: %s: AWS and kube access is delivered by berth itself (see berth aws, kube.eks)", src))
+			}
+		}
+		if strings.HasPrefix(src, "~/.ssh") || strings.Contains(src, "/.ssh/") {
+			w = append(w, fmt.Sprintf("files: %s: private keys in a lease are risky; prefer ssh-agent forwarding or deploy keys", src))
+		}
+		if link, _ := m["link"].(string); link != "" && !strings.HasPrefix(link, "~/") && !strings.HasPrefix(link, "/home/runner/") {
+			w = append(w, fmt.Sprintf("files link '%s' must be under ~/ (skipped)", link))
+		}
+		if ev, _ := m["env"].(string); ev != "" && !varName.MatchString(ev) {
+			w = append(w, fmt.Sprintf("files env name '%s' is not a valid variable name", ev))
+		}
+		checkNames(&w, strList(m["tiers"]), Tiers, "tier")
+		checkNames(&w, strList(m["modes"]), Modes, "mode")
+	}
+	return w
+}
+
+// LintPolicy returns warnings only.
+func LintPolicy(raw []byte) []string {
+	var top map[string]any
+	if err := yaml.Unmarshal(raw, &top); err != nil {
+		return []string{"not valid YAML: " + err.Error()}
+	}
+	var w []string
+	w = append(w, unknownKeys(top, "", "defaults", "classes")...)
+	var scope func(m map[string]any, path string)
+	scope = func(m map[string]any, path string) {
+		for _, k := range sortedKeys(m) {
+			switch k {
+			case "grace", "idle", "ttl", "max_grace", "max_idle", "max_ttl":
+				switch v := m[k].(type) {
+				case string:
+					if _, err := ParseSeconds(v); err != nil {
+						w = append(w, fmt.Sprintf("%s.%s '%s' is not a duration (use 30, 30s, 5m, 8h)", path, k, v))
+					}
+				case float64:
+				default:
+					w = append(w, fmt.Sprintf("%s.%s is not a duration", path, k))
+				}
+			case "allowed_tiers":
+				checkNames(&w, strList(m[k]), Tiers, "tier")
+			case "quota":
+				w = append(w, unknownKeys(asMap(m[k]), path+".quota", "pods", "cpu", "memory", "storage")...)
+			case "tiers":
+				tm := asMap(m[k])
+				for _, t := range sortedKeys(tm) {
+					if !contains(Tiers, t) {
+						w = append(w, fmt.Sprintf("unknown tier '%s' under %s (tiers: %s)", t, path, strings.Join(Tiers, ", ")))
+					}
+					scope(asMap(tm[t]), fmt.Sprintf("%s.tiers.%s", path, t))
+				}
+			default:
+				w = append(w, fmt.Sprintf("unknown key '%s.%s' (ignored)", path, k))
+			}
+		}
+	}
+	scope(asMap(top["defaults"]), "defaults")
+	classes := asMap(top["classes"])
+	for _, c := range sortedKeys(classes) {
+		scope(asMap(classes[c]), "classes."+c)
+	}
+	return w
+}

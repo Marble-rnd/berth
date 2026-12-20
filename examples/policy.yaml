@@ -1,0 +1,27 @@
+# Admin-owned limits, ConfigMap berth-policy in namespace berth-system (apply with: berth policy apply FILE).
+# Precedence, most specific first: classes.C.tiers.T > classes.C > defaults.tiers.T > defaults.
+# A principal's own request (BERTH_GRACE/BERTH_IDLE/BERTH_TTL, or `lease:` in their config) is clamped to max_*.
+# Durations: seconds, or 30s / 5m / 8h. The class of a principal is the namespace label berth/class (default: human).
+defaults:
+  grace: 30s            # wait after the last shell closes
+  idle: 5m              # wait for the first shell
+  ttl: 8h               # hard limit, also enforced by Kubernetes (activeDeadlineSeconds)
+  max_grace: 10m
+  max_idle: 30m
+  max_ttl: 12h
+  quota: { pods: 3, cpu: 32, memory: 64Gi, storage: 100Gi }
+  tiers:
+    16cores: { ttl: 4h, max_ttl: 8h }          # the expensive tier: shorter by default
+classes:
+  human: {}                                      # everything from defaults
+  agent:
+    grace: 10s
+    idle: 1m
+    ttl: 1h
+    max_grace: 1m
+    max_idle: 5m
+    max_ttl: 2h
+    allowed_tiers: [4cores, 16cores]             # agents never get the tiny tier
+    quota: { pods: 10, cpu: 64, memory: 128Gi, storage: 50Gi }
+    tiers:
+      16cores: { ttl: 30m, max_ttl: 1h }

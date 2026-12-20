@@ -1,0 +1,294 @@
+package lease
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/term"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/Marble-rnd/berth/internal/awscred"
+	"github.com/Marble-rnd/berth/internal/kube"
+	"github.com/Marble-rnd/berth/internal/tarx"
+)
+
+const sessionBin = "/opt/berth/berth-session"
+
+// bannerScript runs in the lease: it prints the mount map (with real sizes from df) and then becomes the session.
+const bannerScript = `echo; echo "── $1"; shift
+printf "  %-34s %-10s %-26s %-36s %s\n" PATH KEEPS WHAT BACKING "USED/SIZE"
+for row in "$@"; do IFS="|" read -r p k w b <<<"$row"
+  u=$(df -h --output=used,size "$p" 2>/dev/null | tail -1 | awk "{print \$1\"/\"\$2}")
+  printf "  %-34s %-10s %-26s %-36s %s\n" "$p" "$k" "$w" "$b" "$u"; done
+echo "  everything else (/, /tmp, installed tools)  ephemeral: lost with the lease"; echo
+exec /opt/berth/berth-session`
+
+var mountWhat = map[string]string{
+	"home": "your home", "work": "work dir (repos)", "docker-data": "docker images/containers",
+	"gen": "generated aws/kube config", "creds": "delegated AWS session", "files": "delegated files",
+}
+
+// header and mountRows describe a lease from its pod spec: what each mount is and whether it survives the lease.
+func header(p *corev1.Pod) string {
+	c := p.Spec.Containers[0]
+	home := "ephemeral"
+	if p.Labels[LabelHome] == "true" {
+		home = "persistent"
+	}
+	return fmt.Sprintf("berth lease %s · %s (%s CPU / %s) · home: %s", p.Name, p.Labels[LabelTier], c.Resources.Limits.Cpu(), c.Resources.Limits.Memory(), home)
+}
+
+func mountRows(p *corev1.Pod) []string {
+	vols := map[string]corev1.Volume{}
+	for _, v := range p.Spec.Volumes {
+		vols[v.Name] = v
+	}
+	mounts := append([]corev1.VolumeMount(nil), p.Spec.Containers[0].VolumeMounts...)
+	sort.Slice(mounts, func(i, j int) bool { return mounts[i].MountPath < mounts[j].MountPath })
+	var rows []string
+	for _, m := range mounts {
+		what, ok := mountWhat[m.Name]
+		if !ok {
+			continue
+		}
+		v := vols[m.Name]
+		keeps, backing := "ephemeral", "other"
+		switch {
+		case v.PersistentVolumeClaim != nil:
+			keeps, backing = "persistent", "PVC "+v.PersistentVolumeClaim.ClaimName
+		case v.EmptyDir != nil && v.EmptyDir.Medium == corev1.StorageMediumMemory:
+			backing = "memory (never on disk)"
+		case v.EmptyDir != nil:
+			backing = "emptyDir on node disk"
+			if v.EmptyDir.SizeLimit != nil {
+				backing += ", limit " + v.EmptyDir.SizeLimit.String()
+			}
+		case v.Secret != nil:
+			backing = "Secret in memory"
+		}
+		rows = append(rows, strings.Join([]string{m.MountPath, keeps, what, backing}, "|"))
+	}
+	return rows
+}
+
+// Exec runs a command in a lease as a registered session: the lease stays alive while it runs. With no command it opens a login shell.
+func (m *Manager) Exec(ctx context.Context, lease string, cmd []string, in io.Reader, out, errw io.Writer) (int, error) {
+	tty := false
+	var size *sizeQueue
+	if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		tty = true
+		restore, err := rawMode(int(f.Fd()))
+		if err == nil {
+			defer restore()
+		}
+		size = newSizeQueue(ctx, int(f.Fd()))
+	}
+	o := kube.ExecOptions{Namespace: m.NS, Pod: lease, Container: Container, Command: append([]string{sessionBin}, cmd...), Stdin: in, Stdout: out, Stderr: errw, TTY: tty}
+	if size != nil {
+		o.Size = size
+	}
+	return m.KC.Exec(ctx, o)
+}
+
+func rawMode(fd int) (func(), error) {
+	old, err := term.MakeRaw(fd)
+	if err != nil {
+		return func() {}, err
+	}
+	return func() { _ = term.Restore(fd, old) }, nil
+}
+
+// Shell opens an interactive shell: the mount map first, then a session. While it is open, a delegated AWS session is kept fresh.
+func (m *Manager) Shell(ctx context.Context, lease string, in *os.File, out, errw io.Writer) (int, error) {
+	pod, err := m.KC.CS.CoreV1().Pods(m.NS).Get(ctx, lease, metav1.GetOptions{})
+	if err != nil {
+		return 1, err
+	}
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if hasCreds(pod) && pod.Annotations[AnnoAWS] != "" {
+		go m.keepFresh(rctx, lease, pod.Annotations[AnnoAWS])
+	}
+
+	cmd := []string{}
+	if m.Getenv("BERTH_QUIET") == "" {
+		// the banner script is the session's command: it ends by running the real session
+		tty := term.IsTerminal(int(in.Fd()))
+		var size *sizeQueue
+		if tty {
+			if restore, err := rawMode(int(in.Fd())); err == nil {
+				defer restore()
+			}
+			size = newSizeQueue(rctx, int(in.Fd()))
+		}
+		args := append([]string{"bash", "-c", bannerScript, "_", header(pod)}, mountRows(pod)...)
+		o := kube.ExecOptions{Namespace: m.NS, Pod: lease, Container: Container, Command: args, Stdin: in, Stdout: out, Stderr: errw, TTY: tty}
+		if size != nil {
+			o.Size = size
+		}
+		code, err := m.KC.Exec(rctx, o)
+		m.afterShell(ctx, lease, pod)
+		return code, err
+	}
+	code, err := m.Exec(rctx, lease, cmd, in, out, errw)
+	m.afterShell(ctx, lease, pod)
+	return code, err
+}
+
+func hasCreds(p *corev1.Pod) bool {
+	for _, v := range p.Spec.Volumes {
+		if v.Name == "creds" {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manager) afterShell(ctx context.Context, lease string, pod *corev1.Pod) {
+	if m.LiveSessions(ctx, lease) != 0 {
+		return
+	}
+	grace := "30"
+	for _, e := range pod.Spec.Containers[0].Env {
+		if e.Name == "BERTH_GRACE" {
+			grace = e.Value
+		}
+	}
+	m.logf("lease %s has no sessions left: it ends in %ss unless you reattach (berth shell %s); end it now with: berth down %s", lease, grace, lease, lease)
+}
+
+func (m *Manager) keepFresh(ctx context.Context, lease, profile string) {
+	t := time.NewTicker(5 * time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			_ = m.refresh(ctx, lease, profile)
+		}
+	}
+}
+
+func (m *Manager) refresh(ctx context.Context, lease, profile string) error {
+	b, _, err := awscred.Refresh(ctx, profile)
+	if err != nil {
+		return err
+	}
+	return m.KC.ApplySecret(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "creds-" + lease, Namespace: m.NS}, Data: map[string][]byte{"aws.json": b}})
+}
+
+// Refresh re-sends your current AWS session to a running lease: the profile it was started with is read again.
+func (m *Manager) Refresh(ctx context.Context, lease string) (*time.Time, error) {
+	pod, err := m.KC.CS.CoreV1().Pods(m.NS).Get(ctx, lease, metav1.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
+	b, exp, err := awscred.Refresh(ctx, pod.Annotations[AnnoAWS])
+	if err != nil {
+		return nil, err
+	}
+	// keep the owner reference: update only the data
+	s, err := m.KC.CS.CoreV1().Secrets(m.NS).Get(ctx, "creds-"+lease, metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("this lease has no delegated AWS session")
+	}
+	s.Data = map[string][]byte{"aws.json": b}
+	if _, err := m.KC.CS.CoreV1().Secrets(m.NS).Update(ctx, s, metav1.UpdateOptions{}); err != nil {
+		return nil, err
+	}
+	return exp, nil
+}
+
+const upScript = `d=${1/#\~/$HOME}; base=$2; [ -n "$1" ] && [ "$1" != "~" ] || d=$HOME/
+if [ -d "$d" ] || [[ $1 == */ ]]; then mkdir -p "$d" && exec tar -xf - -C "$d" --no-same-owner
+else t=$(mktemp -d); tar -xf - -C "$t" --no-same-owner && mkdir -p "$(dirname "$d")" && rm -rf "$d" && mv "$t/$base" "$d"; r=$?; rm -rf "$t"; exit $r; fi`
+
+const downScript = `p=${1/#\~/$HOME}; [ -e "$p" ] || { echo "berth cp: $1: no such file on the lease" >&2; tar -cf - -T /dev/null; exit 3; }
+shift; p=${p%/}; exec tar -C "$(dirname "$p")" "$@" -cf - "$(basename "$p")"`
+
+// CopyTo copies a local file or directory into a lease. The local side is packed in Go; the lease unpacks with its own tar.
+func (m *Manager) CopyTo(ctx context.Context, lease, src, rpath string, excludes []string) error {
+	if _, err := os.Lstat(src); err != nil {
+		return fmt.Errorf("%s: no such file", src)
+	}
+	pr, pw := io.Pipe()
+	go func() { pw.CloseWithError(tarx.Pack(pw, src, excludes)) }()
+	code, err := m.KC.Exec(ctx, kube.ExecOptions{
+		Namespace: m.NS, Pod: lease, Container: Container,
+		Command: []string{sessionBin, "bash", "-c", upScript, "_", rpath, filepath.Base(filepath.Clean(src))},
+		Stdin:   pr, Stderr: m.Err,
+	})
+	pr.Close()
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("copy failed (exit %d)", code)
+	}
+	return nil
+}
+
+// CopyFrom copies a file or directory out of a lease. The lease packs with its tar; the local side unpacks in Go, strictly.
+func (m *Manager) CopyFrom(ctx context.Context, lease, rpath, dst string, excludes []string) error {
+	dstIsDir := strings.HasSuffix(dst, "/")
+	if st, err := os.Stat(dst); err == nil && st.IsDir() {
+		dstIsDir = true
+	}
+	into := dst
+	var tmp string
+	if !dstIsDir {
+		var err error
+		if tmp, err = os.MkdirTemp(filepath.Dir(dst), ".berth-cp-"); err != nil {
+			if err2 := os.MkdirAll(filepath.Dir(dst), 0o755); err2 != nil {
+				return err2
+			}
+			if tmp, err = os.MkdirTemp(filepath.Dir(dst), ".berth-cp-"); err != nil {
+				return err
+			}
+		}
+		defer os.RemoveAll(tmp)
+		into = tmp
+	}
+	args := []string{sessionBin, "bash", "-c", downScript, "_", rpath}
+	for _, e := range excludes {
+		args = append(args, "--exclude", e)
+	}
+	pr, pw := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := tarx.Unpack(pr, into)
+		io.Copy(io.Discard, pr)
+		done <- err
+	}()
+	code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: lease, Container: Container, Command: args, Stdout: pw, Stderr: m.Err})
+	pw.Close()
+	uerr := <-done
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("copy failed (exit %d)", code)
+	}
+	if uerr != nil {
+		return uerr
+	}
+	if !dstIsDir {
+		base := filepath.Base(strings.TrimRight(rpath, "/"))
+		if err := os.RemoveAll(dst); err != nil {
+			return err
+		}
+		return os.Rename(filepath.Join(tmp, base), dst)
+	}
+	return nil
+}
+
+func atoi(s string) int { n, _ := strconv.Atoi(strings.TrimSpace(s)); return n }

@@ -1,0 +1,215 @@
+package lease
+
+import (
+	"strings"
+	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+
+	"github.com/Marble-rnd/berth/internal/config"
+)
+
+func base() Params {
+	return Params{Name: "t1", Tier: "4cores", Who: "vlad", Namespace: "berth-vlad", Image: "img:1", Limits: config.Limits{Grace: 30, Idle: 300, TTL: 28800}}
+}
+
+func volumeNames(p *corev1.Pod) map[string]bool {
+	m := map[string]bool{}
+	for _, v := range p.Spec.Volumes {
+		m[v.Name] = true
+	}
+	return m
+}
+
+func envOf(c corev1.Container, name string) (corev1.EnvVar, bool) {
+	for _, e := range c.Env {
+		if e.Name == name {
+			return e, true
+		}
+	}
+	return corev1.EnvVar{}, false
+}
+
+func TestPodIsUnprivilegedWithAUserNamespace(t *testing.T) {
+	pod, err := BuildPod(base())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pod.Spec.HostUsers == nil || *pod.Spec.HostUsers {
+		t.Fatal("hostUsers must be false")
+	}
+	sc := pod.Spec.Containers[0].SecurityContext
+	if sc.Privileged != nil && *sc.Privileged {
+		t.Fatal("the lease must not be privileged")
+	}
+	if *sc.ProcMount != corev1.UnmaskedProcMount || sc.SeccompProfile.Type != corev1.SeccompProfileTypeUnconfined {
+		t.Fatal("rootless Docker needs an unmasked /proc and unconfined seccomp")
+	}
+	if pod.Spec.Containers[0].Command[0] != "/opt/berth/berth-init" {
+		t.Fatal("the start command is berth-init")
+	}
+}
+
+func TestTTLBecomesAKubernetesDeadline(t *testing.T) {
+	pod, _ := BuildPod(base())
+	if got := *pod.Spec.ActiveDeadlineSeconds; got != 28800+60 {
+		t.Fatalf("activeDeadlineSeconds=%d, want ttl+60", got)
+	}
+	for k, want := range map[string]string{"BERTH_GRACE": "30", "BERTH_IDLE": "300", "BERTH_TTL": "28800"} {
+		if e, ok := envOf(pod.Spec.Containers[0], k); !ok || e.Value != want {
+			t.Errorf("%s=%q want %s", k, e.Value, want)
+		}
+	}
+}
+
+func TestLocalClusterKeepsRequestsSmallButLimitsFull(t *testing.T) {
+	p := base()
+	p.Tier = "16cores"
+	p.Local = true
+	pod, _ := BuildPod(p)
+	r := pod.Spec.Containers[0].Resources
+	if r.Requests.Cpu().String() != "100m" || r.Limits.Cpu().String() != "15" || r.Limits.Memory().String() != "26Gi" {
+		t.Fatalf("requests=%v limits=%v", r.Requests, r.Limits)
+	}
+	p.Local = false
+	pod, _ = BuildPod(p)
+	if pod.Spec.Containers[0].Resources.Requests.Cpu().String() != "15" {
+		t.Fatal("a real cluster requests the full tier")
+	}
+	if _, err := BuildPod(Params{Name: "x", Tier: "huge"}); err == nil {
+		t.Fatal("unknown tier must fail")
+	}
+}
+
+func TestHomeIsAVolumeInBothModes(t *testing.T) {
+	pod, _ := BuildPod(base())
+	var home corev1.Volume
+	for _, v := range pod.Spec.Volumes {
+		if v.Name == "home" {
+			home = v
+		}
+	}
+	if home.EmptyDir == nil {
+		t.Fatal("an ephemeral lease has an emptyDir home")
+	}
+	if pod.Labels[LabelHome] != "false" {
+		t.Fatal("label berth/home")
+	}
+	p := base()
+	p.Home = true
+	pod, _ = BuildPod(p)
+	for _, v := range pod.Spec.Volumes {
+		if v.Name == "home" && (v.PersistentVolumeClaim == nil || v.PersistentVolumeClaim.ClaimName != "home") {
+			t.Fatal("a --home lease mounts the claim 'home'")
+		}
+	}
+	if pod.Labels[LabelHome] != "true" {
+		t.Fatal("label berth/home")
+	}
+}
+
+func TestOptionalVolumesFollowTheirFlags(t *testing.T) {
+	v := volumeNames(mustPod(t, base()))
+	for _, n := range []string{"creds", "files", "delegation"} {
+		if v[n] {
+			t.Errorf("volume %s must not exist without its flag", n)
+		}
+	}
+	p := base()
+	p.HasCreds, p.HasFiles, p.HasDelegation = true, true, true
+	v = volumeNames(mustPod(t, p))
+	for _, n := range []string{"creds", "files", "delegation", "home", "docker-data", "work", "gen", "tun", "docker-config"} {
+		if !v[n] {
+			t.Errorf("volume %s missing", n)
+		}
+	}
+}
+
+func mustPod(t *testing.T, p Params) *corev1.Pod {
+	t.Helper()
+	pod, err := BuildPod(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pod
+}
+
+func TestEnvFromSecretsAndFileVariables(t *testing.T) {
+	p := base()
+	p.EnvRefs = []EnvRef{{Name: "GITHUB_TOKEN", Secret: "env-t1", Key: "GITHUB_TOKEN"}}
+	p.FileEnv = map[string]string{"NPM_CONFIG_USERCONFIG": "npmrc"}
+	pod := mustPod(t, p)
+	c := pod.Spec.Containers[0]
+	e, ok := envOf(c, "GITHUB_TOKEN")
+	if !ok || e.ValueFrom == nil || e.ValueFrom.SecretKeyRef.Name != "env-t1" || e.Value != "" {
+		t.Fatalf("a secret value must come from a secretKeyRef, never inline: %+v", e)
+	}
+	if e, _ := envOf(c, "NPM_CONFIG_USERCONFIG"); e.Value != "/run/berth/files/npmrc" {
+		t.Fatalf("file variable: %+v", e)
+	}
+}
+
+func TestLinksReachTheInitContainer(t *testing.T) {
+	p := base()
+	p.Links = []Link{{Path: "/home/runner/.npmrc", Target: "/run/berth/files/npmrc"}}
+	pod := mustPod(t, p)
+	e, _ := envOf(pod.Spec.InitContainers[0], "BERTH_LINKS")
+	if e.Value != "/home/runner/.npmrc|/run/berth/files/npmrc\n" {
+		t.Fatalf("BERTH_LINKS=%q", e.Value)
+	}
+	if !strings.Contains(pod.Spec.InitContainers[0].Command[2], "is never replaced") {
+		t.Fatal("the init script must never replace a real file")
+	}
+}
+
+func TestDockerConfigAndNames(t *testing.T) {
+	cm := DockerConfigMap(base())
+	if !strings.Contains(cm.Data["daemon.json"], `"host-gateway-ip":"10.0.2.2"`) || !strings.Contains(cm.Data["daemon.json"], `"storage-driver":"overlay2"`) {
+		t.Fatal(cm.Data["daemon.json"])
+	}
+	if Who("Alice.Smith_X!") != "alice-smith-x" || Namespace("bt") != "berth-bt" {
+		t.Fatal("who/namespace")
+	}
+	if !ValidName("hoho2") || ValidName("Bad_Name") || ValidName("-x") {
+		t.Fatal("lease names")
+	}
+}
+
+func TestQuotaAndPVC(t *testing.T) {
+	qt := BuildQuota("berth-x", config.QuotaValues{Pods: "3", CPU: "32", Memory: "64Gi", Storage: "100Gi"})
+	if qt.Name != "berth-limits" || qt.Spec.Hard.Pods().Value() != 3 || qt.Spec.Hard.Name(corev1.ResourceLimitsMemory, "").String() != "64Gi" {
+		t.Fatalf("%v", qt.Spec.Hard)
+	}
+	pvc := BuildPVC("berth-x", "", "efs-sc", "ReadWriteMany")
+	if pvc.Name != "home" || *pvc.Spec.StorageClassName != "efs-sc" || pvc.Spec.AccessModes[0] != corev1.ReadWriteMany {
+		t.Fatalf("%+v", pvc.Spec)
+	}
+}
+
+func TestWorkDirIsConfigurableAndStaysUnderHome(t *testing.T) {
+	mountPath := func(p *corev1.Pod) string {
+		for _, m := range p.Spec.Containers[0].VolumeMounts {
+			if m.Name == "work" {
+				return m.MountPath
+			}
+		}
+		return ""
+	}
+	pod := mustPod(t, base())
+	if mountPath(pod) != DefaultWorkDir {
+		t.Fatalf("default work dir: %q", mountPath(pod))
+	}
+	p := base()
+	p.WorkDir = "/home/runner/work/projects"
+	pod = mustPod(t, p)
+	if mountPath(pod) != "/home/runner/work/projects" {
+		t.Fatalf("custom work dir: %q", mountPath(pod))
+	}
+	if e, _ := envOf(pod.Spec.InitContainers[0], "BERTH_WORKDIR"); e.Value != "/home/runner/work/projects" {
+		t.Fatalf("the init step must prepare the same directory: %q", e.Value)
+	}
+	p.WorkDir = "/work"
+	if _, err := BuildPod(p); err == nil {
+		t.Fatal("a work directory outside /home/runner must be refused: the init step only prepares paths below it")
+	}
+}

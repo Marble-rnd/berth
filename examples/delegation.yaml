@@ -1,0 +1,14 @@
+# What your leases receive. Store it with:  berth config examples/delegation.yaml
+# Reference: docs/config.md
+aws:
+  region: us-east-2
+  tiers: [4cores, 16cores]        # tiny gets no AWS credentials
+kube:
+  eks:
+    - { name: staging, region: us-east-2 }
+env:
+  - { name: GITHUB_TOKEN }        # taken from your shell at `berth up`, else from `berth secret set GITHUB_TOKEN`
+files:
+  - { src: ~/.npmrc, env: NPM_CONFIG_USERCONFIG, link: ~/.npmrc }
+lease:
+  ttl: 4h

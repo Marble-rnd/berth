@@ -1,0 +1,51 @@
+# Configuration: what your leases receive
+
+Each person has one YAML document, stored in the ConfigMap `berth-delegation` in their namespace. Edit it with `berth config edit`, load a file
+with `berth config FILE`, show it with `berth config show`, lint it with `berth config check`. It applies to leases started after you save.
+Unknown keys and mistakes produce warnings; the config is stored anyway.
+
+```yaml
+aws:
+  region: us-east-2             # sets AWS_REGION and AWS_DEFAULT_REGION in the lease
+  tiers: [4cores, 16cores]      # which tiers get AWS credentials (default: all); source: none turns them off
+kube:
+  eks:                          # kubeconfig for these clusters is prepared in the lease (needs AWS credentials)
+    - { name: staging, region: us-east-2 }
+env:                            # the name is an allow-list entry
+  - { name: GITHUB_TOKEN }
+  - { name: NPM_TOKEN, modes: [ephemeral, home], tiers: [4cores, 16cores] }
+files:                          # laptop files, delivered read-only to /run/berth/files
+  - { src: ~/.npmrc, env: NPM_CONFIG_USERCONFIG, link: ~/.npmrc }
+lease:                          # ask for less than the policy maximum, never more
+  ttl: 4h
+```
+
+## `aws`
+
+The credentials themselves are **not** chosen here: pass `berth up --aws-profile NAME` or set `AWS_PROFILE`. Profile names belong to a laptop.
+`berth aws` shows which credentials a lease would get, without printing them. See [architecture](architecture.md#credentials) for the order.
+
+## `env`
+
+`name` is an allow-list entry. Its value comes from your shell when it is set at `berth up` (`from: auto` or `shell`), else from a secret stored with
+`berth secret set NAME` (`from: auto` or `secret`). `modes` (`ephemeral`, `home`) and `tiers` narrow where it is delivered. If neither has a
+value you get a warning and the lease starts without it. Names that berth manages (`PATH`, `HOME`, `USER`, `AWS_*`, `BERTH_*`, ...) are refused.
+
+## `files`
+
+`src` is a file on your machine (`~` is expanded). It is copied into a Secret and mounted read-only at `/run/berth/files/<name>` (`name` defaults
+to the file name without its leading dot). `env` names a variable that points at the copy (npm reads `NPM_CONFIG_USERCONFIG`). `link` also creates a
+symlink in the lease's home, for tools that ignore the variable; a real file already there is never replaced, and a link berth made earlier is
+removed when it is no longer in the config. Files over 256 KiB are skipped. Paths under `~/.aws`, `~/.kube` and `~/.ssh` get a warning.
+
+## `lease`
+
+`grace`, `idle` and `ttl` as `30`, `30s`, `5m` or `8h`. The environment variables `BERTH_GRACE`, `BERTH_IDLE` and `BERTH_TTL` win over the config.
+A value above the policy maximum is clamped, with a note.
+
+## Environment variables of the client
+
+`BERTH_CONTEXT` (kubeconfig context), `BERTH_USER` (the principal; default `$USER`), `BERTH_IMAGE`, `BERTH_WORKDIR` (default
+`/home/runner/work`; must be under `/home/runner`), `BERTH_WORK_SIZE`, `BERTH_HOME_SIZE`, `BERTH_HOME_SC`, `BERTH_HOME_ACCESS`,
+`BERTH_HOST_GATEWAY`, `BERTH_JOB_KEEP`, `BERTH_QUIET`, `BERTH_ALLOW_REMOTE`, and `BERTH_MAX_PODS`, `BERTH_MAX_CPU`, `BERTH_MAX_MEM`,
+`BERTH_MAX_STORAGE` (quota used when the policy sets none).

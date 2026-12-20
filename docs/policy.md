@@ -1,0 +1,39 @@
+# Policy: limits per principal class and tier
+
+One admin-owned document, stored in the ConfigMap `berth-system/berth-policy`: `berth policy apply FILE` (needs rights on that namespace),
+`berth policy show`, `berth policy check`. Without a policy the built-in defaults apply (grace 30 s / idle 5 min / ttl 8 h, with maxima of 10 min /
+1 h / 24 h).
+
+A principal's **class** is the label `berth/class` on their namespace. Only someone with rights on the namespace can set it, so it is the
+admin's, not the person's. With no label the class is `human`.
+
+```yaml
+defaults:
+  grace: 30s            # wait after the last shell closes
+  idle: 5m              # wait for the first shell
+  ttl: 8h               # hard limit (also Kubernetes' activeDeadlineSeconds)
+  max_grace: 10m
+  max_idle: 30m
+  max_ttl: 12h
+  quota: { pods: 3, cpu: 32, memory: 64Gi, storage: 100Gi }
+  tiers:
+    16cores: { ttl: 4h, max_ttl: 8h }       # the expensive tier: shorter by default
+classes:
+  human: {}
+  agent:
+    ttl: 1h
+    max_ttl: 2h
+    allowed_tiers: [4cores, 16cores]        # agents never get tiny
+    quota: { pods: 10, cpu: 64 }
+    tiers:
+      16cores: { ttl: 30m, max_ttl: 1h }
+```
+
+**Precedence**, most specific first: `classes.<class>.tiers.<tier>`, `classes.<class>`, `defaults.tiers.<tier>`, `defaults`. Each field is looked up
+separately. `allowed_tiers` and `quota` are per class (falling back to `defaults`). A person may ask for less than the maximum (`BERTH_TTL`, or `lease:`
+in their config); a larger request is clamped to `max_*` with a note. `berth limits` shows what applies to you.
+
+The quota is applied to the principal's namespace on every `berth up`.
+
+**This is advisory until you enforce it.** The client applies the policy, but anyone who can create pods in their own namespace can bypass it.
+Bind them with RBAC (no edit rights on their own `ResourceQuota` or on namespace labels) and an admission policy.

@@ -1,0 +1,176 @@
+package config
+
+import (
+	"fmt"
+
+	"sigs.k8s.io/yaml"
+)
+
+// Policy is the admin-owned limits per principal class and tier (ConfigMap berth-system/berth-policy).
+// Precedence, most specific first: classes.C.tiers.T > classes.C > defaults.tiers.T > defaults.
+type Policy struct {
+	Defaults Scope            `json:"defaults,omitempty"`
+	Classes  map[string]Scope `json:"classes,omitempty"`
+}
+
+type Scope struct {
+	Grace        *Scalar          `json:"grace,omitempty"`
+	Idle         *Scalar          `json:"idle,omitempty"`
+	TTL          *Scalar          `json:"ttl,omitempty"`
+	MaxGrace     *Scalar          `json:"max_grace,omitempty"`
+	MaxIdle      *Scalar          `json:"max_idle,omitempty"`
+	MaxTTL       *Scalar          `json:"max_ttl,omitempty"`
+	AllowedTiers []string         `json:"allowed_tiers,omitempty"`
+	Quota        *Quota           `json:"quota,omitempty"`
+	Tiers        map[string]Scope `json:"tiers,omitempty"`
+}
+
+type Quota struct {
+	Pods    *Scalar `json:"pods,omitempty"`
+	CPU     *Scalar `json:"cpu,omitempty"`
+	Memory  *Scalar `json:"memory,omitempty"`
+	Storage *Scalar `json:"storage,omitempty"`
+}
+
+// Limits are the resolved timers of one lease, in seconds.
+type Limits struct {
+	Grace, Idle, TTL          int
+	MaxGrace, MaxIdle, MaxTTL int
+}
+
+// Ask is what the principal requested (seconds); nil means "the default".
+type Ask struct{ Grace, Idle, TTL *int }
+
+// Built-in values, used when there is no policy or the policy does not set a field.
+var builtin = map[string][2]int{ // default, max
+	"grace": {30, 600},
+	"idle":  {300, 3600},
+	"ttl":   {28800, 86400},
+}
+
+func ParsePolicy(raw []byte) (*Policy, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	p := &Policy{}
+	if err := yaml.Unmarshal(raw, p); err != nil {
+		return nil, fmt.Errorf("policy: %w", err)
+	}
+	return p, nil
+}
+
+func (p *Policy) scopes(class, tier string) []Scope {
+	if p == nil {
+		return nil
+	}
+	var out []Scope
+	if c, ok := p.Classes[class]; ok {
+		if t, ok := c.Tiers[tier]; ok {
+			out = append(out, t)
+		}
+		out = append(out, c)
+	}
+	if t, ok := p.Defaults.Tiers[tier]; ok {
+		out = append(out, t)
+	}
+	return append(out, p.Defaults)
+}
+
+func first(scopes []Scope, get func(Scope) *Scalar) (string, bool) {
+	for _, s := range scopes {
+		if v := get(s); v != nil && *v != "" {
+			return string(*v), true
+		}
+	}
+	return "", false
+}
+
+func seconds(scopes []Scope, get func(Scope) *Scalar, fallback int) (int, error) {
+	v, ok := first(scopes, get)
+	if !ok {
+		return fallback, nil
+	}
+	return ParseSeconds(v)
+}
+
+// Resolve gives the timers for a class and tier. A request above the maximum is clamped, and a note says so.
+func (p *Policy) Resolve(class, tier string, ask Ask) (Limits, []string, error) {
+	sc := p.scopes(class, tier)
+	var l Limits
+	var notes []string
+	type field struct {
+		name     string
+		def, max func(Scope) *Scalar
+		ask      *int
+		out, mx  *int
+	}
+	fields := []field{
+		{"grace", func(s Scope) *Scalar { return s.Grace }, func(s Scope) *Scalar { return s.MaxGrace }, ask.Grace, &l.Grace, &l.MaxGrace},
+		{"idle", func(s Scope) *Scalar { return s.Idle }, func(s Scope) *Scalar { return s.MaxIdle }, ask.Idle, &l.Idle, &l.MaxIdle},
+		{"ttl", func(s Scope) *Scalar { return s.TTL }, func(s Scope) *Scalar { return s.MaxTTL }, ask.TTL, &l.TTL, &l.MaxTTL},
+	}
+	for _, f := range fields {
+		def, err := seconds(sc, f.def, builtin[f.name][0])
+		if err != nil {
+			return l, nil, fmt.Errorf("policy %s: %w", f.name, err)
+		}
+		max, err := seconds(sc, f.max, builtin[f.name][1])
+		if err != nil {
+			return l, nil, fmt.Errorf("policy max_%s: %w", f.name, err)
+		}
+		val := def
+		if f.ask != nil {
+			val = *f.ask
+			if val > max {
+				notes = append(notes, fmt.Sprintf("limit: %s=%s is above the max %s for %s/%s; using %s",
+					f.name, FormatSeconds(val), FormatSeconds(max), class, tier, FormatSeconds(max)))
+				val = max
+			}
+		}
+		if val > max {
+			val = max
+		}
+		*f.out, *f.mx = val, max
+	}
+	return l, notes, nil
+}
+
+// AllowedTier: a class may be limited to some tiers (classes.C.allowed_tiers, else defaults.allowed_tiers). No list means all.
+func (p *Policy) AllowedTier(class, tier string) bool {
+	if p == nil {
+		return true
+	}
+	list := p.Defaults.AllowedTiers
+	if c, ok := p.Classes[class]; ok && len(c.AllowedTiers) > 0 {
+		list = c.AllowedTiers
+	}
+	return len(list) == 0 || contains(list, tier)
+}
+
+// QuotaValues for a principal's namespace; a field the policy leaves out takes the given default.
+type QuotaValues struct{ Pods, CPU, Memory, Storage string }
+
+func (p *Policy) QuotaFor(class string, def QuotaValues) QuotaValues {
+	out := def
+	if p == nil {
+		return out
+	}
+	pick := func(get func(*Quota) *Scalar, dst *string) {
+		if c, ok := p.Classes[class]; ok && c.Quota != nil {
+			if v := get(c.Quota); v != nil && *v != "" {
+				*dst = string(*v)
+				return
+			}
+		}
+		if p.Defaults.Quota != nil {
+			if v := get(p.Defaults.Quota); v != nil && *v != "" {
+				*dst = string(*v)
+			}
+		}
+	}
+	pick(func(q *Quota) *Scalar { return q.Pods }, &out.Pods)
+	pick(func(q *Quota) *Scalar { return q.CPU }, &out.CPU)
+	pick(func(q *Quota) *Scalar { return q.Memory }, &out.Memory)
+	pick(func(q *Quota) *Scalar { return q.Storage }, &out.Storage)
+	return out
+}
