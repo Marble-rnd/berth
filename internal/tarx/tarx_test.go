@@ -164,3 +164,74 @@ func TestTimestampsKeepTheirFractionalSeconds(t *testing.T) {
 		t.Fatalf("mtime %v, want %v: a copy must not look changed", st.ModTime(), mt)
 	}
 }
+
+func TestUnpackNeverTouchesWhatSymlinksPointAt(t *testing.T) {
+	// the attacks the extraction must survive: a symlink planted first, then an entry that goes through it
+	chmodVictim := func(t *testing.T) (string, os.FileMode) {
+		outside := t.TempDir()
+		os.Chmod(outside, 0o755)
+		st, _ := os.Stat(outside)
+		return outside, st.Mode().Perm()
+	}
+	t.Run("a directory entry over a symlink does not chmod the target", func(t *testing.T) {
+		outside, before := chmodVictim(t)
+		err := Unpack(archive(t,
+			tar.Header{Name: "evil", Typeflag: tar.TypeSymlink, Linkname: outside, Mode: 0o777},
+			tar.Header{Name: "evil/", Typeflag: tar.TypeDir, Mode: 0o777},
+		), t.TempDir())
+		if err == nil {
+			t.Log("(accepted; the outside directory must still be untouched)")
+		}
+		if st, _ := os.Stat(outside); st.Mode().Perm() != before {
+			t.Fatalf("the directory outside was chmod'ed: %v -> %v", before, st.Mode().Perm())
+		}
+	})
+	t.Run("a hard link through an escaping symlink is refused", func(t *testing.T) {
+		outside := t.TempDir()
+		secret := filepath.Join(outside, "secret.txt")
+		write(t, secret, "do not read", 0o600)
+		dst := t.TempDir()
+		err := Unpack(archive(t,
+			tar.Header{Name: "evil", Typeflag: tar.TypeSymlink, Linkname: outside, Mode: 0o777},
+			tar.Header{Name: "stolen", Typeflag: tar.TypeLink, Linkname: "evil/secret.txt", Mode: 0o644},
+		), dst)
+		if err == nil {
+			t.Fatal("a hard link that leads out of the destination must be refused")
+		}
+		if _, statErr := os.Lstat(filepath.Join(dst, "stolen")); statErr == nil {
+			t.Fatal("the hard link was created")
+		}
+	})
+	t.Run("a symlink may exist, but nothing is written through it", func(t *testing.T) {
+		outside := t.TempDir()
+		dst := t.TempDir()
+		err := Unpack(archive(t,
+			tar.Header{Name: "link", Typeflag: tar.TypeSymlink, Linkname: outside, Mode: 0o777},
+			tar.Header{Name: "link/file.txt", Typeflag: tar.TypeReg, Mode: 0o644},
+		), dst)
+		if err == nil {
+			t.Fatal("writing through the symlink must be refused")
+		}
+		if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+			t.Fatalf("something was written outside: %v", entries)
+		}
+		if l, err := os.Readlink(filepath.Join(dst, "link")); err != nil || l != outside {
+			t.Fatalf("the symlink itself is a legal entry: %q %v", l, err)
+		}
+	})
+	t.Run("an inner hard link works", func(t *testing.T) {
+		dst := t.TempDir()
+		var buf bytes.Buffer
+		tw := tar.NewWriter(&buf)
+		tw.WriteHeader(&tar.Header{Name: "a.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 3})
+		tw.Write([]byte("abc"))
+		tw.WriteHeader(&tar.Header{Name: "b.txt", Typeflag: tar.TypeLink, Linkname: "a.txt", Mode: 0o644})
+		tw.Close()
+		if err := Unpack(&buf, dst); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dst, "b.txt")); string(b) != "abc" {
+			t.Fatalf("hard link content %q", b)
+		}
+	})
+}
