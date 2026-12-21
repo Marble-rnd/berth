@@ -9,18 +9,29 @@ $ make dist             # static binaries for linux and darwin, amd64 and arm64
 
 ## A local cluster
 
-The end-to-end tests need a cluster that can run the pods berth creates: user namespaces, `/dev/net/tun`, an unmasked `/proc`. kind works with one
-fix. Inside a kind node container `/sys` is read-only and has kind's fake DMI files mounted over it, and the kernel refuses a fresh sysfs mount from a
-user namespace unless an existing sysfs is writable and not overmounted. `hack/kind-userns-fix.sh [cluster]` makes `/sys` plain on every node. It
-is not persistent: run it again after a node container restarts.
+The end-to-end tests need a cluster that can run the pods berth creates: user namespaces, `/dev/net/tun`, an unmasked `/proc`. kind needs one
+fix. The kind node entrypoint bind-mounts fake DMI files over `/sys`, and the kernel refuses a fresh sysfs mount from a user namespace unless the
+existing `/sys` is not overmounted (the pod fails with `error mounting "sysfs" ... operation not permitted`). `hack/kind-node/Dockerfile` builds a node
+image without those mounts. Only the three `mount -o ro,bind /kind/product_*` lines are removed; the nodes then report the host's DMI product uuid.
 
 ```console
-$ kind create cluster --name berth
-$ hack/kind-userns-fix.sh berth
+$ docker build -t berth/kind-node hack/kind-node
+$ kind create cluster --name berth --image berth/kind-node
 $ kind load docker-image <an image that follows docs/image-contract.md> --name berth
 ```
 
+For a cluster that already exists, `hack/kind-userns-fix.sh [cluster]` unmounts them by hand on every node; it does not survive a node restart.
+
 Make sure your inotify limits are generous (`fs.inotify.max_user_instances`), or kube-proxy in kind can fail with "too many open files".
+
+## The Helm chart
+
+`charts/berth` is the cluster side (see [its README](../charts/berth/README.md)). `hack/test-chart.sh [context]` installs it on a cluster and checks what it
+promises: a restricted user can run a lease, and cannot bypass the policy. The cluster must not already have a hand-made `berth-system`.
+
+```console
+$ helm lint charts/berth && make chart-test BERTH_CONTEXT=kind-berth
+```
 
 ## End-to-end tests
 

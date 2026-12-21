@@ -1,0 +1,75 @@
+{{- if .Values.admission.enabled }}
+{{- /* Enforces the policy against people who bypass the client: every pod created in a berth namespace (label berth/owner) must look like a
+       lease the client would build, and stay inside what the principal's class allows. RBAC stops edits to quotas and labels. */ -}}
+{{- $tiers := keys .Values.tiers | sortAlpha }}
+{{- $p := .Values.policy | default dict }}
+{{- $names := keys ($p.classes | default dict) | sortAlpha }}
+{{- $keys := prepend $names "*" }}
+{{- $allowed := list }}
+{{- range $c := $keys }}{{- $allowed = append $allowed (printf "'%s': %s" $c (include "berth.allowed" (dict "root" $ "class" $c))) }}{{- end }}
+{{- $ttl := list }}
+{{- range $c := $keys }}{{- range $t := $tiers }}{{- $ttl = append $ttl (printf "'%s/%s': '%s'" $c $t (include "berth.maxttl" (dict "root" $ "class" $c "tier" $t))) }}{{- end }}{{- end }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: berth-pods
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  variables:
+    - name: class
+      expression: {{ "has(namespaceObject.metadata.labels) && 'berth/class' in namespaceObject.metadata.labels ? namespaceObject.metadata.labels['berth/class'] : 'human'" | toJson }}
+    - name: tier
+      expression: {{ "has(object.metadata.labels) && 'berth/tier' in object.metadata.labels ? object.metadata.labels['berth/tier'] : ''" | toJson }}
+    - name: containers
+      expression: {{ "object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers : [])" | toJson }}
+    - name: allowedByClass
+      expression: {{ printf "{%s}" (join ", " $allowed) | toJson }}
+    - name: allowedTiers
+      expression: {{ "variables.allowedByClass[variables.class in variables.allowedByClass ? variables.class : '*']" | toJson }}
+    - name: maxTTL
+      expression: {{ printf "{%s}" (join ", " $ttl) | toJson }}
+  validations:
+    - expression: {{ "has(object.spec.hostUsers) && object.spec.hostUsers == false" | toJson }}
+      message: "a lease runs in a user namespace: hostUsers must be false"
+    - expression: {{ "(!has(object.spec.hostNetwork) || !object.spec.hostNetwork) && (!has(object.spec.hostPID) || !object.spec.hostPID) && (!has(object.spec.hostIPC) || !object.spec.hostIPC)" | toJson }}
+      message: "a lease may not use the host network, PID or IPC namespace"
+    - expression: {{ "variables.containers.all(c, !has(c.securityContext) || ((!has(c.securityContext.privileged) || !c.securityContext.privileged) && (!has(c.securityContext.capabilities) || !has(c.securityContext.capabilities.add) || size(c.securityContext.capabilities.add) == 0)))" | toJson }}
+      message: "a lease may not be privileged or add capabilities"
+    - expression: {{ "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath) || v.hostPath.path == '/dev/net/tun')" | toJson }}
+      message: "the only hostPath a lease may mount is /dev/net/tun"
+    - expression: {{ "variables.tier in variables.allowedTiers" | toJson }}
+      messageExpression: {{ "'tier \"' + variables.tier + '\" is not allowed for class \"' + variables.class + '\" (label berth/tier, see berth limits)'" | toJson }}
+    - expression: {{ "has(object.spec.activeDeadlineSeconds) && object.spec.activeDeadlineSeconds <= duration(variables.maxTTL[(variables.class + '/' + variables.tier) in variables.maxTTL ? variables.class + '/' + variables.tier : '*/' + variables.tier]).getSeconds() + 60" | toJson }}
+      message: "a lease needs activeDeadlineSeconds, and not more than the class's max_ttl plus 60 seconds"
+{{- range $t := $tiers }}
+{{- $cap := get $.Values.tiers $t }}
+    - expression: {{ printf "variables.tier != '%s' || variables.containers.all(c, has(c.resources) && has(c.resources.limits) && 'cpu' in c.resources.limits && 'memory' in c.resources.limits && quantity(c.resources.limits['cpu']).compareTo(quantity('%s')) <= 0 && quantity(c.resources.limits['memory']).compareTo(quantity('%s')) <= 0)" $t (toString $cap.cpu) (toString $cap.memory) | toJson }}
+      message: {{ printf "tier %s: every container needs cpu and memory limits of at most %s CPU and %s" $t (toString $cap.cpu) (toString $cap.memory) | quote }}
+{{- end }}
+{{- if .Values.admission.allowedImagePrefixes }}
+    - expression: {{ printf "variables.containers.all(c, %s.exists(p, c.image.startsWith(p)))" (.Values.admission.allowedImagePrefixes | toJson | replace "\"" "'") | toJson }}
+      message: {{ printf "a lease may only use images that start with: %s" (join ", " .Values.admission.allowedImagePrefixes) | quote }}
+{{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: berth-pods
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+spec:
+  policyName: berth-pods
+  validationActions: {{ .Values.admission.validationActions | toJson }}
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - {key: berth/owner, operator: Exists}
+{{- end }}

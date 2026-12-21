@@ -1,0 +1,36 @@
+{{- /* berth-system holds the policy; each principal gets berth-<name> with the class label and the admin-owned quota. */ -}}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: berth-system
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+{{- range $i, $p := .Values.principals }}
+{{- if not (regexMatch "^[a-z0-9-]{1,56}$" ($p.name | default "")) }}
+{{- fail (printf "principals[%d].name %q: use lower case letters, digits and '-' (max 56)" $i ($p.name | default "")) }}
+{{- end }}
+{{- $class := $p.class | default "human" }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: berth-{{ $p.name }}
+  labels:
+    {{- include "berth.labels" $ | nindent 4 }}
+    berth/owner: {{ $p.name | quote }}
+    berth/class: {{ $class | quote }}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: berth-limits
+  namespace: berth-{{ $p.name }}
+  labels:
+    {{- include "berth.labels" $ | nindent 4 }}
+spec:
+  hard:
+    pods: {{ include "berth.quota" (dict "root" $ "class" $class "field" "pods") | quote }}
+    limits.cpu: {{ include "berth.quota" (dict "root" $ "class" $class "field" "cpu") | quote }}
+    limits.memory: {{ include "berth.quota" (dict "root" $ "class" $class "field" "memory") | quote }}
+    requests.storage: {{ include "berth.quota" (dict "root" $ "class" $class "field" "storage") | quote }}
+{{- end }}

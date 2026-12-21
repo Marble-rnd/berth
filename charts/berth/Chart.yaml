@@ -1,0 +1,9 @@
+apiVersion: v2
+name: berth
+description: "Cluster side of berth - principal namespaces, quotas, RBAC, the policy, and admission policies that enforce it."
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+# ValidatingAdmissionPolicy is GA from Kubernetes 1.30.
+kubeVersion: ">=1.30.0-0"
+keywords: [berth, leases, rootless-docker]

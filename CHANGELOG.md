@@ -8,6 +8,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 First public version.
 
 ### Added
+- Helm chart `charts/berth`: principal namespaces, quotas, RBAC, the policy, and admission policies (ValidatingAdmissionPolicy) that refuse lease pods beyond the policy. `hack/test-chart.sh` checks it on a cluster.
+- `hack/kind-node`: a kind node image without the DMI overmounts that stop user-namespace pods from starting.
+- `berth up` names why a pod cannot start (image pull, not schedulable, sandbox failure) after 30 seconds, removes the dead lease, and no longer waits silently.
+- The `--home` rule is a Kubernetes Lease taken atomically, so two `up --home` cannot both win.
 - The `berth` client: `up`, `shell`, `exec`, `ls`, `down`, `cp`, `rsync`, `run`, `jobs`, `logs`, `wait`, `kill`, `config`, `secret`, `limits`, `policy`, `aws`, `refresh`.
 - Rootless Docker in an unprivileged pod (`hostUsers: false`).
 - Policy per principal class and tier: timers with maxima, allowed tiers, quota.

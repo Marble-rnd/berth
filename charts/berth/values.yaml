@@ -1,0 +1,37 @@
+# One entry per person or agent. The client derives the namespace the same way: "berth-" + name, where name is lower case letters,
+# digits and "-" (see `berth` Who()). `subjects` are the Kubernetes users, groups or service accounts that may use the namespace.
+principals: []
+#  - name: ann
+#    class: human                       # default: human; the class picks limits and allowed tiers in the policy
+#    subjects:
+#      - {kind: User, name: ann@example.com}
+#  - name: ci-bot
+#    class: agent
+#    subjects:
+#      - {kind: ServiceAccount, name: berth, namespace: ci}
+
+# The admin policy, exactly as for `berth policy apply FILE` (docs/policy.md). Stored in ConfigMap berth-system/berth-policy; the same
+# values also size each principal's ResourceQuota and drive the admission policy. Empty: the client's built-in defaults apply.
+policy: {}
+#  defaults:
+#    ttl: 8h
+#    max_ttl: 12h
+#    quota: {pods: 3, cpu: 32, memory: 64Gi, storage: 100Gi}
+#  classes:
+#    agent:
+#      max_ttl: 2h
+#      allowed_tiers: [4cores, 16cores]
+
+# Tier sizes, in step with the client's built-in tiers (internal/lease/spec.go). Admission refuses a pod whose container limits are larger
+# than the tier it claims.
+tiers:
+  tiny:    {cpu: "1",     memory: 1Gi}
+  4cores:  {cpu: 3500m,   memory: 6Gi}
+  16cores: {cpu: "15",    memory: 26Gi}
+
+admission:
+  enabled: true
+  # [Deny] enforces. [Warn] and [Audit] let you trial the policy without refusing anything.
+  validationActions: [Deny]
+  # Image prefixes lease pods may use, e.g. ["123456789012.dkr.ecr.us-east-2.amazonaws.com/custom-images/"]. Empty: any image.
+  allowedImagePrefixes: []

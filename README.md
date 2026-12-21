@@ -71,8 +71,8 @@ You need Docker, [kind](https://kind.sigs.k8s.io/), a berth-compatible image (se
 (or a release binary).
 
 ```console
-$ kind create cluster --name berth
-$ hack/kind-userns-fix.sh berth          # kind nodes need this once per node start, see docs/development.md
+$ docker build -t berth/kind-node hack/kind-node      # kind's node image without the DMI overmounts, see docs/development.md
+$ kind create cluster --name berth --image berth/kind-node
 $ kind load docker-image <your image> --name berth
 $ make build
 $ export BERTH_CONTEXT=kind-berth BERTH_IMAGE=<your image>
@@ -82,7 +82,8 @@ $ bin/berth shell
 ```
 
 On a real cluster you need Kubernetes with user-namespace support for pods, `/dev/net/tun` on the nodes, and a container runtime and kernel that
-support idmapped mounts. berth does not yet ship the admission policies and RBAC a shared cluster needs: see the [Roadmap](#roadmap).
+support idmapped mounts. For a shared cluster, install the Helm chart: namespaces, quotas, RBAC, the policy, and admission policies that enforce it
+([charts/berth](charts/berth/README.md)).
 
 ## Commands
 
@@ -124,8 +125,6 @@ Not yet tested: Apple Silicon (same code), in-cluster use by an agent, a real SS
 
 ## Roadmap
 
-- A Helm chart for the cluster side: namespaces from a list of principals, RBAC, quota defaults, the policy.
-- Admission policies (ValidatingAdmissionPolicy) that enforce the limits against people who bypass the CLI.
 - Tiers and node placement configured in the cluster, not compiled in.
 - The `berth-base` image and its release pipeline in this repository.
 - A package cache and warm pools for faster starts; Vault as a credential source for agents and long leases; `berth doctor`.

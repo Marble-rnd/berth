@@ -70,7 +70,7 @@ func (m *Manager) Up(ctx context.Context, o UpOptions) error {
 	if !pr.Policy.AllowedTier(pr.Class, o.Tier) {
 		return fmt.Errorf("tier %s is not allowed for class '%s' (see berth limits)", o.Tier, pr.Class)
 	}
-	if err := m.KC.ApplyQuota(ctx, BuildQuota(m.NS, pr.Policy.QuotaFor(pr.Class, m.quotaDefaults()))); err != nil {
+	if err := m.applyQuota(ctx, BuildQuota(m.NS, pr.Policy.QuotaFor(pr.Class, m.quotaDefaults()))); err != nil {
 		return fmt.Errorf("quota: %w", err)
 	}
 	d, rawCfg, err := m.Delegation(ctx)

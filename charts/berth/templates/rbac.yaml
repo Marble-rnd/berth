@@ -1,0 +1,121 @@
+{{- /* What a person may do: run leases in their own namespace, read their quota and the policy. Nothing on namespaces, quotas or labels:
+       the class and the limits stay the admin's. */ -}}
+{{- range $p := .Values.principals }}
+{{- $ns := printf "berth-%s" $p.name }}
+{{- if $p.subjects }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: berth-user
+  namespace: {{ $ns }}
+  labels:
+    {{- include "berth.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [create, get, list, watch, delete]
+  - apiGroups: [""]
+    resources: [pods/exec, pods/attach]
+    verbs: [get, create]   # client-go's WebSocket exec starts with a GET
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [configmaps, secrets, persistentvolumeclaims]
+    verbs: [create, get, list, watch, update, patch, delete]
+  - apiGroups: [""]
+    resources: [resourcequotas, events]
+    verbs: [get, list, watch]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create, get, list, watch, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: berth-user
+  namespace: {{ $ns }}
+  labels:
+    {{- include "berth.labels" $ | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: berth-user}
+subjects:
+{{- range $p.subjects }}
+  - kind: {{ .kind }}
+    name: {{ .name | quote }}
+{{- if eq .kind "ServiceAccount" }}
+    namespace: {{ required "a ServiceAccount subject needs a namespace" .namespace | quote }}
+{{- else }}
+    apiGroup: rbac.authorization.k8s.io
+{{- end }}
+{{- end }}
+---
+{{- /* the client reads its own namespace (for the class label), by name only */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: berth-namespace-{{ $p.name }}
+  labels:
+    {{- include "berth.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    resourceNames: [{{ $ns }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: berth-namespace-{{ $p.name }}
+  labels:
+    {{- include "berth.labels" $ | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: berth-namespace-{{ $p.name }}}
+subjects:
+{{- range $p.subjects }}
+  - kind: {{ .kind }}
+    name: {{ .name | quote }}
+{{- if eq .kind "ServiceAccount" }}
+    namespace: {{ .namespace | quote }}
+{{- else }}
+    apiGroup: rbac.authorization.k8s.io
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- /* everyone with a binding may read the policy, and only that ConfigMap */}}
+{{- $all := list }}
+{{- range $p := .Values.principals }}{{- range $p.subjects }}{{- $all = append $all . }}{{- end }}{{- end }}
+{{- if $all }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: berth-policy-reader
+  namespace: berth-system
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [berth-policy]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: berth-policy-reader
+  namespace: berth-system
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: berth-policy-reader}
+subjects:
+{{- range $all | uniq }}
+  - kind: {{ .kind }}
+    name: {{ .name | quote }}
+{{- if eq .kind "ServiceAccount" }}
+    namespace: {{ .namespace | quote }}
+{{- else }}
+    apiGroup: rbac.authorization.k8s.io
+{{- end }}
+{{- end }}
+{{- end }}

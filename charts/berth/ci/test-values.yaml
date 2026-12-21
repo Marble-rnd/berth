@@ -1,0 +1,25 @@
+# Used by hack/test-chart.sh: two principals (a human and an agent) and a policy that exercises every admission rule.
+principals:
+  - name: ann
+    class: human
+    subjects: [{kind: User, name: ann@example.com}]
+  - name: bot
+    class: agent
+    subjects: [{kind: ServiceAccount, name: berth, namespace: ci}]
+policy:
+  defaults:
+    ttl: 8h
+    max_ttl: 12h
+    quota: {pods: 3, cpu: 32, memory: 64Gi, storage: 100Gi}
+    tiers:
+      16cores: {ttl: 4h, max_ttl: 8h}
+  classes:
+    human: {}
+    agent:
+      max_ttl: 2h
+      allowed_tiers: [4cores, 16cores]
+      quota: {pods: 10, cpu: 64}
+      tiers:
+        16cores: {max_ttl: 1h}
+admission:
+  allowedImagePrefixes: ["spike/", "123.dkr.ecr.us-east-2.amazonaws.com/custom-images/"]

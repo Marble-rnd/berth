@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Installs charts/berth on a kind cluster and checks what it promises: a restricted user can run leases, and cannot bypass the policy.
+#   hack/test-chart.sh [kube-context]        needs: helm, kubectl, yq, bin/berth (make build), the lease image loaded into the cluster
+#   env: BERTH_IMAGE (default spike/dev-runner:2), KEEP=1 to leave the release installed
+set -uo pipefail
+cd "$(dirname "$0")/.."
+CTX=${1:-${BERTH_CONTEXT:-kind-berth}}
+IMAGE=${BERTH_IMAGE:-spike/dev-runner:2}
+REL=berth-chart-test
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"; [ -n "${KEEP:-}" ] || helm --kube-context "$CTX" uninstall "$REL" -n default >/dev/null 2>&1' EXIT
+fails=0
+
+kubectl --context "$CTX" get ns berth-system >/dev/null 2>&1 && { echo "berth-system already exists (hand-made policy?). Delete it first: the chart must own it." >&2; exit 2; }
+helm --kube-context "$CTX" install "$REL" charts/berth -n default -f charts/berth/ci/test-values.yaml >/dev/null || exit 1
+for i in $(seq 20); do [ "$(kubectl --context "$CTX" get validatingadmissionpolicy berth-pods -o jsonpath='{.status.observedGeneration}' 2>/dev/null)" ] && break; sleep 1; done
+tc=$(kubectl --context "$CTX" get validatingadmissionpolicy berth-pods -o jsonpath='{.status.typeChecking}')
+[ "$tc" = "{}" ] || [ -z "$tc" ] || { echo "FAIL  the admission policy does not type-check: $tc"; fails=$((fails+1)); }
+
+# ann is a user the chart bound to berth-ann; the kubeconfig makes the API see every request as ann
+kubectl --context "$CTX" config view --raw --minify --flatten > "$TMP/kc-ann.yaml"
+yq -i '.users[0].user.as = "ann@example.com"' "$TMP/kc-ann.yaml"
+ANN=(--kubeconfig="$TMP/kc-ann.yaml")
+BOT=(--context "$CTX" --as=system:serviceaccount:ci:berth)
+
+check() { # label want(ok|deny) ; reads a command's exit code from $?
+  local label=$1 want=$2 rc=$3 got=ok; [ "$rc" -ne 0 ] && got=deny
+  if [ "$got" = "$want" ]; then printf 'PASS  %s\n' "$label"; else printf 'FAIL  %s (want %s, got %s)\n' "$label" "$want" "$got"; fails=$((fails+1)); fi
+}
+pod() { # tier ns [extra spec] [image] [cpu] [mem] [deadline] [hostUsers] [container securityContext]
+  local tier=$1 ns=$2 extra=${3:-} image=${4:-$IMAGE} cpu=${5:-1} mem=${6:-1Gi} dl=${7:-600} hu=${8:-false} sc=${9:-}
+  cat <<Y
+apiVersion: v1
+kind: Pod
+metadata: {name: bypass, namespace: $ns, labels: {berth/tier: "$tier", berth/lease: bypass, berth/owner: x}}
+spec:
+  hostUsers: $hu
+  activeDeadlineSeconds: $dl
+  containers:
+  - name: main
+    image: $image
+    command: [sleep, "10"]
+    resources: {limits: {cpu: "$cpu", memory: $mem}}
+$sc
+$extra
+Y
+}
+admit() { kubectl "$@" apply --dry-run=server -f - >/dev/null 2>&1; } # server-side dry run: admission runs, nothing is created
+
+echo "== a restricted user runs a lease"
+export KUBECONFIG="$TMP/kc-ann.yaml" BERTH_USER=ann BERTH_IMAGE="$IMAGE" BERTH_CONTEXT=$(yq '.current-context' "$TMP/kc-ann.yaml")
+timeout 180 bin/berth up tiny t1 --no-aws >/dev/null 2>&1; check "berth up as ann (RBAC, quota left alone, admission)" ok $?
+bin/berth exec t1 -- true >/dev/null 2>&1; check "berth exec as ann" ok $?
+bin/berth limits 2>&1 | grep -q 'class human'; check "berth limits reads class and policy" ok $?
+bin/berth down t1 >/dev/null 2>&1; check "berth down" ok $?
+unset KUBECONFIG BERTH_USER BERTH_CONTEXT
+
+echo "== bypassing the client"
+pod tiny berth-ann                                                       | admit "${ANN[@]}"; check "valid lease pod (control)" ok ${PIPESTATUS[1]}
+pod tiny berth-ann "" "$IMAGE" 1 1Gi 600 true                            | admit "${ANN[@]}"; check "hostUsers: true" deny ${PIPESTATUS[1]}
+pod tiny berth-ann "  hostNetwork: true"                                 | admit "${ANN[@]}"; check "hostNetwork" deny ${PIPESTATUS[1]}
+pod tiny berth-ann "  hostPID: true"                                     | admit "${ANN[@]}"; check "hostPID" deny ${PIPESTATUS[1]}
+pod tiny berth-ann "" "$IMAGE" 1 1Gi 600 false "    securityContext: {privileged: true}" | admit "${ANN[@]}"; check "privileged container" deny ${PIPESTATUS[1]}
+pod tiny berth-ann "" "$IMAGE" 1 1Gi 600 false "    securityContext: {capabilities: {add: [SYS_ADMIN]}}" | admit "${ANN[@]}"; check "added capability" deny ${PIPESTATUS[1]}
+pod tiny berth-ann "  volumes: [{name: h, hostPath: {path: /etc}}]"      | admit "${ANN[@]}"; check "hostPath /etc" deny ${PIPESTATUS[1]}
+pod tiny berth-ann "  volumes: [{name: t, hostPath: {path: /dev/net/tun, type: CharDevice}}]" | admit "${ANN[@]}"; check "hostPath /dev/net/tun" ok ${PIPESTATUS[1]}
+pod tiny berth-ann "" "$IMAGE" 4 1Gi                                    | admit "${ANN[@]}"; check "tiny label with 4 CPU" deny ${PIPESTATUS[1]}
+pod tiny berth-ann "" "$IMAGE" 1 8Gi                                    | admit "${ANN[@]}"; check "tiny label with 8Gi" deny ${PIPESTATUS[1]}
+pod huge berth-ann                                                       | admit "${ANN[@]}"; check "unknown tier label" deny ${PIPESTATUS[1]}
+pod tiny berth-ann "" "$IMAGE" 1 1Gi 43320                              | admit "${ANN[@]}"; check "deadline above max_ttl+60s" deny ${PIPESTATUS[1]}
+pod tiny berth-ann "" "$IMAGE" 1 1Gi 43260                              | admit "${ANN[@]}"; check "deadline at max_ttl+60s" ok ${PIPESTATUS[1]}
+pod tiny berth-ann "" busybox                                            | admit "${ANN[@]}"; check "image outside the allowed prefixes" deny ${PIPESTATUS[1]}
+pod tiny berth-ann | sed '/activeDeadlineSeconds/d'                     | admit "${ANN[@]}"; check "no activeDeadlineSeconds" deny ${PIPESTATUS[2]}
+pod tiny berth-ann | sed 's/hostUsers: false//'                         | admit "${ANN[@]}"; check "hostUsers unset" deny ${PIPESTATUS[2]}
+pod tiny berth-bot                                                       | admit "${BOT[@]}"; check "agent class, tiny tier" deny ${PIPESTATUS[1]}
+pod 4cores berth-bot "" "$IMAGE" 3 6Gi 600                              | admit "${BOT[@]}"; check "agent class, 4cores" ok ${PIPESTATUS[1]}
+pod 4cores berth-bot "" "$IMAGE" 3 6Gi 7400                             | admit "${BOT[@]}"; check "agent deadline above its max_ttl" deny ${PIPESTATUS[1]}
+
+echo "== RBAC: what a person cannot change"
+kubectl "${ANN[@]}" -n berth-ann patch resourcequota berth-limits --type merge -p '{"spec":{"hard":{"pods":"99"}}}' >/dev/null 2>&1; check "raise own quota" deny $?
+kubectl "${ANN[@]}" label ns berth-ann berth/class=agent --overwrite >/dev/null 2>&1; check "change own class label" deny $?
+kubectl "${ANN[@]}" -n berth-ann delete resourcequota berth-limits --dry-run=server >/dev/null 2>&1; check "delete own quota" deny $?
+kubectl "${ANN[@]}" create ns berth-evil --dry-run=server >/dev/null 2>&1; check "create a namespace" deny $?
+kubectl "${ANN[@]}" -n berth-bot get pods >/dev/null 2>&1; check "read another principal's namespace" deny $?
+kubectl "${ANN[@]}" -n berth-system patch cm berth-policy --type merge -p '{"data":{"x":"y"}}' >/dev/null 2>&1; check "edit the policy" deny $?
+
+echo; [ "$fails" -eq 0 ] && echo "all checks passed" || echo "$fails check(s) FAILED"
+exit "$fails"

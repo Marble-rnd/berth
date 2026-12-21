@@ -1,0 +1,12 @@
+{{- if .Values.policy }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: berth-policy
+  namespace: berth-system
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+data:
+  policy.yaml: |
+    {{- .Values.policy | toYaml | nindent 4 }}
+{{- end }}
