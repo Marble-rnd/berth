@@ -142,4 +142,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/development.md](docs/developmen
 
 ## License
 
-[MIT](LICENSE)
+[Apache-2.0](LICENSE)

@@ -24,7 +24,7 @@ cluster. Pure logic (policy, config, credential order, the pod spec, tar) is uni
 - Add or update tests. A bug fix starts with a test that fails.
 - Update the docs and `CHANGELOG.md` for anything a user can see.
 - Do not put credentials, account ids or company names in code, tests or examples. Tests use AWS's documented example key.
-- By contributing you agree that your work is licensed under the [MIT License](LICENSE).
+- By contributing you agree that your work is licensed under the [Apache License 2.0](LICENSE), including its patent grant.
 
 ## Conduct
 

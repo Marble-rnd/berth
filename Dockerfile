@@ -13,7 +13,7 @@ FROM gcr.io/distroless/static-debian12:nonroot
 # links the package to the repository (and, on GHCR, lets it inherit the repository's visibility)
 LABEL org.opencontainers.image.source="https://github.com/Marble-rnd/berth" \
       org.opencontainers.image.description="berth: the provisioner for self-service namespaces (berth provisioner)" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=build /berth /berth
 USER 65532:65532
 ENTRYPOINT ["/berth"]

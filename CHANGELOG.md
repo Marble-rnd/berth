@@ -5,6 +5,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.1.0-rc.2] - 2026-12-21
+
+### Changed
+- The license is now Apache-2.0 (was MIT): the `LICENSE` file, the image label and the chart annotation.
+
 ## [0.1.0-rc.1] - 2026-12-21
 
 First public pre-release.
