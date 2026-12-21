@@ -5,7 +5,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
-First public version.
+## [0.1.0-rc.1] - 2026-12-21
+
+First public pre-release.
 
 ### Added
 - CI/CD for the provisioner image and the chart: `ci.yml` builds the image and runs the chart test on kind; `release.yml` publishes a multi-arch image to GHCR with an SBOM, a provenance attestation and a vulnerability scan, and on a `v*` tag also the chart (OCI), binaries and a GitHub release. See `docs/releasing.md`.
