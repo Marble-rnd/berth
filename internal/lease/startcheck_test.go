@@ -1,0 +1,114 @@
+package lease
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+func pending(name string) *corev1.Pod {
+	p := pod(name, corev1.PodPending)
+	p.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Minute))
+	return p
+}
+
+func TestImagePullFailureIsNamed(t *testing.T) {
+	p := pending("l1")
+	p.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "init-home", State: corev1.ContainerState{
+		Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff", Message: "Back-off pulling image \"spike/dev-runner:2\""}}}}
+	got := newMgr(t, nil).findStartProblem(context.Background(), p, time.Now())
+	if got == nil || !strings.Contains(got.Detail, "ImagePullBackOff") || !strings.Contains(got.Detail, "spike/dev-runner:2") {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestPlainPullingIsNotAProblem(t *testing.T) {
+	p := pending("l1")
+	p.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "init-home", State: corev1.ContainerState{
+		Waiting: &corev1.ContainerStateWaiting{Reason: "PodInitializing"}}}}
+	if got := newMgr(t, nil).findStartProblem(context.Background(), p, time.Now()); got != nil {
+		t.Fatalf("a pod that is only starting was reported: %+v", got)
+	}
+}
+
+func TestUnschedulableIsNamed(t *testing.T) {
+	p := pending("l1")
+	p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: "Unschedulable", Message: "0/2 nodes are available:\ninsufficient cpu"}}
+	got := newMgr(t, nil).findStartProblem(context.Background(), p, time.Now())
+	if got == nil || !strings.Contains(got.Detail, "insufficient cpu") || strings.Contains(got.Detail, "\n") {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestSandboxFailureComesFromEvents(t *testing.T) {
+	m := newMgr(t, nil, pending("l1"))
+	ev := &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "e1", Namespace: testNS},
+		InvolvedObject: corev1.ObjectReference{Kind: "Pod", Name: "l1", Namespace: testNS},
+		Type:           corev1.EventTypeWarning, Reason: "FailedCreatePodSandBox",
+		Message: `error mounting "sysfs" to rootfs at "/sys": operation not permitted`,
+	}
+	if _, err := m.KC.CS.CoreV1().Events(testNS).Create(context.Background(), ev, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// an unrelated pod's warning must not count
+	other := ev.DeepCopy()
+	other.Name, other.InvolvedObject.Name, other.Message = "e2", "someone-else", "not ours"
+	if _, err := m.KC.CS.CoreV1().Events(testNS).Create(context.Background(), other, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := m.KC.CS.CoreV1().Pods(testNS).Get(context.Background(), "l1", metav1.GetOptions{})
+	got := m.findStartProblem(context.Background(), p, time.Now())
+	if got == nil || !strings.Contains(got.Detail, "sysfs") || strings.Contains(got.Detail, "not ours") {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestNewPodGetsTimeBeforeItsEventsCount(t *testing.T) {
+	m := newMgr(t, nil)
+	p := pending("l1")
+	p.CreationTimestamp = metav1.NewTime(time.Now())
+	ev := &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "e1", Namespace: testNS},
+		InvolvedObject: corev1.ObjectReference{Name: "l1"}, Type: corev1.EventTypeWarning, Reason: "FailedCreatePodSandBox", Message: "x",
+	}
+	if _, err := m.KC.CS.CoreV1().Events(testNS).Create(context.Background(), ev, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.findStartProblem(context.Background(), p, time.Now()); got != nil {
+		t.Fatalf("reported a pod that is seconds old: %+v", got)
+	}
+}
+
+func TestStartErrorText(t *testing.T) {
+	e := &StartError{Detail: "container init-home: ImagePullBackOff", Waited: 45 * time.Second}
+	if !strings.Contains(e.Error(), "cannot start (waited 45s)") || !strings.Contains(e.Error(), "ImagePullBackOff") {
+		t.Fatal(e.Error())
+	}
+	if !isStartError(errors.Join(errors.New("x"), e)) {
+		t.Fatal("a wrapped StartError was not recognised")
+	}
+}
+
+func TestWaitReadyFailsFastOnAStuckPod(t *testing.T) {
+	old := startGrace
+	startGrace = time.Millisecond
+	defer func() { startGrace = old }()
+	p := pending("l1")
+	p.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "init-home", State: corev1.ContainerState{
+		Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff", Message: "pull access denied"}}}}
+	m := newMgr(t, nil, p)
+	start := time.Now()
+	err := m.waitReady(context.Background(), "l1")
+	if !isStartError(err) || !strings.Contains(err.Error(), "ImagePullBackOff") {
+		t.Fatalf("err = %v", err)
+	}
+	if time.Since(start) > 10*time.Second {
+		t.Fatalf("took %s; it should not wait out the %s timeout", time.Since(start), readyTimeout)
+	}
+}

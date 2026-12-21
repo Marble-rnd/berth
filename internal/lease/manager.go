@@ -29,6 +29,10 @@ type Manager struct {
 	Getenv func(string) string
 	Out    io.Writer // data a command prints for its caller
 	Err    io.Writer // messages for the person
+
+	// SessionCount and Now exist so tests can stand in for a running lease and for the clock
+	SessionCount func(ctx context.Context, lease string) int
+	Now          func() time.Time
 }
 
 func NewManager(kc *kube.Client, user string, out, errw io.Writer) *Manager {

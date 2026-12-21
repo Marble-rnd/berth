@@ -2,6 +2,7 @@ package lease
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -82,6 +83,7 @@ func (m *Manager) Up(ctx context.Context, o UpOptions) error {
 		}
 	}
 
+	created := false
 	// an existing lease of this name
 	if p, err := m.KC.CS.CoreV1().Pods(m.NS).Get(ctx, o.Name, metav1.GetOptions{}); err == nil {
 		if !kube.Finished(p) && !kube.Terminating(p) {
@@ -93,10 +95,17 @@ func (m *Manager) Up(ctx context.Context, o UpOptions) error {
 		}
 	}
 
+	homeLocked := false
+	defer func() {
+		if homeLocked && !created {
+			m.ReleaseHome(context.Background(), o.Name)
+		}
+	}()
 	if o.Home {
-		if err := m.freeHome(ctx); err != nil {
+		if err := m.AcquireHome(ctx, o.Name); err != nil {
 			return err
 		}
+		homeLocked = true
 		pvc := BuildPVC(m.NS, m.Getenv("BERTH_HOME_SIZE"), m.Getenv("BERTH_HOME_SC"), m.Getenv("BERTH_HOME_ACCESS"))
 		if err := m.KC.ApplyPVC(ctx, pvc); err != nil {
 			return fmt.Errorf("home volume: %w", err)
@@ -250,6 +259,12 @@ func (m *Manager) Up(ctx context.Context, o UpOptions) error {
 	if err != nil {
 		return fmt.Errorf("create lease: %w", err)
 	}
+	created = true
+	if homeLocked {
+		if err := m.OwnHomeLock(ctx, pod); err != nil {
+			return fmt.Errorf("home lock: %w", err)
+		}
+	}
 	// what the lease needs dies with it
 	for _, s := range []string{"creds-" + o.Name, "env-" + o.Name, "files-" + o.Name} {
 		if err := m.KC.OwnSecret(ctx, m.NS, s, pod); err != nil {
@@ -262,6 +277,12 @@ func (m *Manager) Up(ctx context.Context, o UpOptions) error {
 
 	m.logf("lease %s (%s, home: %s) in %s; waiting for dockerd...", o.Name, o.Tier, mode, m.NS)
 	if err := m.waitReady(ctx, o.Name); err != nil {
+		if isStartError(err) {
+			// a pod that cannot start would sit there holding its name and, with --home, the home lock
+			if derr := m.KC.CS.CoreV1().Pods(m.NS).Delete(context.WithoutCancel(ctx), o.Name, metav1.DeleteOptions{}); derr == nil {
+				m.logf("removed lease %s", o.Name)
+			}
+		}
 		return err
 	}
 	m.initMessages(ctx, o.Name)
@@ -269,43 +290,56 @@ func (m *Manager) Up(ctx context.Context, o UpOptions) error {
 	return nil
 }
 
-// freeHome enforces one --home lease at a time: an old one that nobody is attached to is only waiting out its grace period, so it is ended.
-func (m *Manager) freeHome(ctx context.Context) error {
-	pods, err := m.pods(ctx)
-	if err != nil {
-		return err
-	}
-	for i := range pods {
-		p := &pods[i]
-		if p.Labels[LabelHome] != "true" || kube.Finished(p) || kube.Terminating(p) {
-			continue
-		}
-		if n := m.LiveSessions(ctx, p.Name); n > 0 {
-			return fmt.Errorf("your --home lease %s is still in use (%d session or job); close it, or end it with: berth down %s", p.Name, n, p.Name)
-		}
-		m.logf("ending idle lease %s (no sessions, waiting out its grace period)", p.Name)
-		if err := m.deletePod(ctx, p.Name); err != nil {
-			return err
-		}
-	}
-	return nil
-}
+const readyTimeout = 5 * time.Minute
 
+// waitReady waits until the lease's Docker daemon answers. A pod that cannot start (image will not pull, no sandbox,
+// no node) is reported as a *StartError once the same problem has lasted startGrace, instead of waiting it out.
 func (m *Manager) waitReady(ctx context.Context, name string) error {
-	return wait.PollUntilContextTimeout(ctx, time.Second, 5*time.Minute, true, func(ctx context.Context) (bool, error) {
+	var problem *startProblem
+	var since time.Time
+	phase := corev1.PodPending
+	err := wait.PollUntilContextTimeout(ctx, time.Second, readyTimeout, true, func(ctx context.Context) (bool, error) {
 		p, err := m.KC.CS.CoreV1().Pods(m.NS).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return false, err
 		}
+		phase = p.Status.Phase
 		if kube.Finished(p) {
 			return false, fmt.Errorf("the lease ended (%s):\n%s", p.Status.Phase, m.logTail(ctx, name, Container, 5))
 		}
 		if p.Status.Phase != corev1.PodRunning {
+			now := time.Now()
+			pr := m.findStartProblem(ctx, p, now)
+			if pr == nil {
+				problem = nil
+				return false, nil
+			}
+			if problem == nil || problem.Key != pr.Key {
+				since = now
+			}
+			problem = pr
+			if now.Sub(since) >= startGrace {
+				return false, &StartError{Detail: pr.Detail, Waited: now.Sub(p.CreationTimestamp.Time)}
+			}
 			return false, nil
 		}
+		problem = nil
 		code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: name, Container: Container, Command: []string{"test", "-e", "/tmp/berth-ready"}})
 		return err == nil && code == 0, nil
 	})
+	if err != nil && ctx.Err() == nil && !isStartError(err) && wait.Interrupted(err) {
+		msg := fmt.Sprintf("timed out after %s waiting for the lease (pod is %s)", readyTimeout, phase)
+		if problem != nil {
+			msg += ": " + problem.Detail
+		}
+		return &StartError{Detail: msg}
+	}
+	return err
+}
+
+func isStartError(err error) bool {
+	var se *StartError
+	return errors.As(err, &se)
 }
 
 func (m *Manager) logTail(ctx context.Context, name, container string, lines int64) string {
