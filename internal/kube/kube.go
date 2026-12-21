@@ -108,18 +108,25 @@ func (c *Client) Exec(ctx context.Context, o ExecOptions) (int, error) {
 }
 
 func (c *Client) EnsureNamespace(ctx context.Context, name string, labels map[string]string) error {
+	return c.EnsureNamespaceFor(ctx, name, labels, nil)
+}
+
+// EnsureNamespaceFor creates the namespace when it does not exist yet. A Get that is Forbidden does not mean "missing": a person who may create
+// their own namespace but not read it (before the cluster has bound them) gets Forbidden for both a missing and an existing one, so try to create
+// and let AlreadyExists say it is there.
+func (c *Client) EnsureNamespaceFor(ctx context.Context, name string, labels, annotations map[string]string) error {
 	_, err := c.CS.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
 	if err == nil {
 		return nil
 	}
-	if !apierrors.IsNotFound(err) {
+	if !apierrors.IsNotFound(err) && !apierrors.IsForbidden(err) {
 		return err
 	}
-	_, err = c.CS.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels}}, metav1.CreateOptions{})
-	if apierrors.IsAlreadyExists(err) {
+	_, cerr := c.CS.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels, Annotations: annotations}}, metav1.CreateOptions{})
+	if apierrors.IsAlreadyExists(cerr) {
 		return nil
 	}
-	return err
+	return cerr
 }
 
 // NamespaceLabel reads a label of a namespace; "" when the namespace or the label does not exist.

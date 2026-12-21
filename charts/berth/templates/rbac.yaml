@@ -12,24 +12,7 @@ metadata:
   labels:
     {{- include "berth.labels" $ | nindent 4 }}
 rules:
-  - apiGroups: [""]
-    resources: [pods]
-    verbs: [create, get, list, watch, delete]
-  - apiGroups: [""]
-    resources: [pods/exec, pods/attach]
-    verbs: [get, create]   # client-go's WebSocket exec starts with a GET
-  - apiGroups: [""]
-    resources: [pods/log]
-    verbs: [get]
-  - apiGroups: [""]
-    resources: [configmaps, secrets, persistentvolumeclaims]
-    verbs: [create, get, list, watch, update, patch, delete]
-  - apiGroups: [""]
-    resources: [resourcequotas, events]
-    verbs: [get, list, watch]
-  - apiGroups: [coordination.k8s.io]
-    resources: [leases]
-    verbs: [create, get, list, watch, update, patch, delete]
+{{- include "berth.userRules" (dict "quotaWrite" false) | nindent 2 }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -85,6 +68,7 @@ subjects:
 {{- /* everyone with a binding may read the policy, and only that ConfigMap */}}
 {{- $all := list }}
 {{- range $p := .Values.principals }}{{- range $p.subjects }}{{- $all = append $all . }}{{- end }}{{- end }}
+{{- if .Values.selfService.enabled }}{{- range .Values.selfService.groups }}{{- $all = append $all (dict "kind" "Group" "name" .) }}{{- end }}{{- end }}
 {{- if $all }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1

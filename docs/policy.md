@@ -4,8 +4,14 @@ One admin-owned document, stored in the ConfigMap `berth-system/berth-policy`: `
 `berth policy show`, `berth policy check`. Without a policy the built-in defaults apply (grace 30 s / idle 5 min / ttl 8 h, with maxima of 10 min /
 1 h / 24 h).
 
-A principal's **class** is the label `berth/class` on their namespace. Only someone with rights on the namespace can set it, so it is the
-admin's, not the person's. With no label the class is `human`.
+A principal's **class** comes from, in this order:
+
+1. **Their groups.** A class may list identity-provider groups: `classes.agent.groups: [ci-bots]`. The client reads the groups the cluster reports
+   for the caller (SelfSubjectReview), and the admission policy reads `userInfo.groups` of the requester, so moving someone between classes is a
+   change in the identity provider and takes effect at the next `berth up`. A person whose groups match two classes gets an error, not a guess:
+   list each group under one class only (`berth policy check` warns).
+2. **The label `berth/class` on their namespace.** Only someone with rights on the namespace can set it, so it is the admin's, not the person's.
+3. `human`.
 
 ```yaml
 defaults:
@@ -21,6 +27,7 @@ defaults:
 classes:
   human: {}
   agent:
+    groups: [ci-bots]                       # members of this identity-provider group are class agent
     ttl: 1h
     max_ttl: 2h
     allowed_tiers: [4cores, 16cores]        # agents never get tiny

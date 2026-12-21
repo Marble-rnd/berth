@@ -8,6 +8,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 First public version.
 
 ### Added
+- Self-service principals: the first `berth up` creates `berth-<name>` (name from the person's email), a provisioner binds only that person to it, and admission limits what a person may create and set. People are not listed anywhere.
+- Class from identity-provider groups (`classes.C.groups` in the policy), read live from the cluster; two matching classes is an error.
+- `berth provisioner`, and a `Dockerfile` for the binary.
 - Helm chart `charts/berth`: principal namespaces, quotas, RBAC, the policy, and admission policies (ValidatingAdmissionPolicy) that refuse lease pods beyond the policy. `hack/test-chart.sh` checks it on a cluster.
 - `hack/kind-node`: a kind node image without the DMI overmounts that stop user-namespace pods from starting.
 - `berth up` names why a pod cannot start (image pull, not schedulable, sandbox failure) after 30 seconds, removes the dead lease, and no longer waits silently.

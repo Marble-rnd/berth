@@ -172,6 +172,10 @@ func LintPolicy(raw []byte) []string {
 				}
 			case "allowed_tiers":
 				checkNames(&w, strList(m[k]), Tiers, "tier")
+			case "groups":
+				if !strings.HasPrefix(path, "classes.") || strings.Count(path, ".") != 1 {
+					w = append(w, fmt.Sprintf("'%s.groups' only applies to a class (classes.NAME.groups)", path))
+				}
 			case "quota":
 				w = append(w, unknownKeys(asMap(m[k]), path+".quota", "pods", "cpu", "memory", "storage")...)
 			case "tiers":
@@ -189,8 +193,15 @@ func LintPolicy(raw []byte) []string {
 	}
 	scope(asMap(top["defaults"]), "defaults")
 	classes := asMap(top["classes"])
+	owner := map[string]string{}
 	for _, c := range sortedKeys(classes) {
 		scope(asMap(classes[c]), "classes."+c)
+		for _, g := range strList(asMap(classes[c])["groups"]) {
+			if o, dup := owner[g]; dup && o != c {
+				w = append(w, fmt.Sprintf("group '%s' is listed under classes '%s' and '%s': members would get an error, not a class", g, o, c))
+			}
+			owner[g] = c
+		}
 	}
 	return w
 }

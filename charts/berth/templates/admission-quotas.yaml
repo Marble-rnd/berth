@@ -1,0 +1,59 @@
+{{- if and .Values.admission.enabled .Values.selfService.enabled }}
+{{- /* A self-service person may write their own quota (the client does it on every `berth up`), but never above what their class allows. */ -}}
+{{- $p := .Values.policy | default dict }}
+{{- $keys := prepend (keys ($p.classes | default dict) | sortAlpha) "*" }}
+{{- $byClass := list }}
+{{- range $c := $keys }}
+{{- $cls := ternary "defaults" $c (eq $c "*") }}
+{{- $byClass = append $byClass (printf "'%s': {'pods': '%s', 'limits.cpu': '%s', 'limits.memory': '%s', 'requests.storage': '%s'}" $c
+      (include "berth.quota" (dict "root" $ "class" $cls "field" "pods"))
+      (include "berth.quota" (dict "root" $ "class" $cls "field" "cpu"))
+      (include "berth.quota" (dict "root" $ "class" $cls "field" "memory"))
+      (include "berth.quota" (dict "root" $ "class" $cls "field" "storage"))) }}
+{{- end }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: berth-quotas
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["resourcequotas"]
+  variables:
+    {{- include "berth.classVariables" . | nindent 4 }}
+    - name: quotaByClass
+      expression: {{ printf "{%s}" (join ", " $byClass) | toJson }}
+    - name: classQuota
+      expression: {{ "variables.quotaByClass[variables.class in variables.quotaByClass ? variables.class : '*']" | toJson }}
+  validations:
+    - expression: {{ "variables.exempt || size(variables.matched) <= 1" | toJson }}
+      message: "your groups match several classes: an admin must list each group under one class only"
+    - expression: {{ "variables.exempt || object.metadata.name == 'berth-limits'" | toJson }}
+      message: "the quota is named berth-limits"
+    - expression: {{ "variables.exempt || (!has(object.spec.scopes) && !has(object.spec.scopeSelector))" | toJson }}
+      message: "a quota with scopes would not limit everything"
+    - expression: {{ "variables.exempt || (has(object.spec.hard) && ['pods', 'limits.cpu', 'limits.memory', 'requests.storage'].all(k, k in object.spec.hard) && object.spec.hard.all(k, k in ['pods', 'limits.cpu', 'limits.memory', 'requests.storage']))" | toJson }}
+      message: "the quota must set exactly pods, limits.cpu, limits.memory and requests.storage"
+    - expression: {{ "variables.exempt || !has(object.spec.hard) || ['pods', 'limits.cpu', 'limits.memory', 'requests.storage'].all(k, !(k in object.spec.hard) || quantity(object.spec.hard[k]).compareTo(quantity(variables.classQuota[k])) <= 0)" | toJson }}
+      messageExpression: {{ "'the quota is above what class ' + variables.class + ' allows'" | toJson }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: berth-quotas
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+spec:
+  policyName: berth-quotas
+  validationActions: {{ .Values.admission.validationActions | toJson }}
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - {key: berth/owner, operator: Exists}
+{{- end }}

@@ -1,0 +1,50 @@
+{{- if and .Values.admission.enabled .Values.selfService.enabled }}
+{{- /* A member of selfService.groups may create a namespace, but only their own: berth-<name> with their username as the subject. RBAC cannot say
+       that (create namespaces is all or nothing), so this does. The name rule is the same as lease.SubjectName in the client. */ -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: berth-namespaces
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["namespaces"]
+  variables:
+    - name: groups
+      expression: {{ "has(request.userInfo.groups) ? request.userInfo.groups : []" | toJson }}
+    - name: username
+      expression: {{ "has(request.userInfo.username) ? request.userInfo.username : ''" | toJson }}
+    - name: exempt
+      expression: {{ printf "variables.username in %s || variables.groups.exists(g, g in %s)" (include "berth.exemptUsers" . | replace "\"" "'") (.Values.admission.exemptGroups | default list | toJson | replace "\"" "'") | toJson }}
+    - name: selfService
+      expression: {{ printf "!variables.exempt && variables.groups.exists(g, g in %s)" (.Values.selfService.groups | toJson | replace "\"" "'") | toJson }}
+    - name: derived
+      expression: {{ "variables.username.contains('@') ? variables.username.split('@')[0].lowerAscii().replace('_', '-').replace('.', '-') : ''" | toJson }}
+  validations:
+    - expression: {{ "!variables.selfService || variables.derived.matches('^[a-z0-9]([a-z0-9-]{0,54}[a-z0-9])?$')" | toJson }}
+      messageExpression: {{ "'your username ' + variables.username + ' cannot name a namespace: it must be an email whose part before the @ uses letters, digits, dot, underscore and dash (at most 56 characters)'" | toJson }}
+    - expression: {{ "!variables.selfService || object.metadata.name == 'berth-' + variables.derived" | toJson }}
+      messageExpression: {{ "'you may only create your own namespace, berth-' + variables.derived" | toJson }}
+    - expression: {{ "!variables.selfService || (has(object.metadata.labels) && 'berth/owner' in object.metadata.labels && object.metadata.labels['berth/owner'] == variables.derived)" | toJson }}
+      message: "label berth/owner must be your name"
+    - expression: {{ "!variables.selfService || (has(object.metadata.annotations) && 'berth/subject' in object.metadata.annotations && object.metadata.annotations['berth/subject'] == variables.username)" | toJson }}
+      message: "annotation berth/subject must be your username"
+    - expression: {{ "!variables.selfService || !has(object.metadata.labels) || !('berth/class' in object.metadata.labels)" | toJson }}
+      message: "the class is not yours to set: it comes from your groups, or from an admin"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: berth-namespaces
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+spec:
+  policyName: berth-namespaces
+  validationActions: {{ .Values.admission.validationActions | toJson }}
+{{- end }}

@@ -61,3 +61,57 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 {{- if not $v -}}{{- $v = get $builtin .field -}}{{- end -}}
 {{- toString $v -}}
 {{- end -}}
+
+{{/* berth.classVariables: the admission variables that decide a requester's class. Groups the cluster reports for the requester pick it
+     (policy classes.C.groups); with no match, the namespace's berth/class label (set by an admin); then human. Two matching classes is an
+     error. The client (Policy.ClassFor and Manager.Setup) decides the same way. */}}
+{{- define "berth.classVariables" -}}
+{{- $p := .Values.policy | default dict -}}
+{{- $classes := $p.classes | default dict -}}
+{{- $pairs := list -}}
+{{- range $name := keys $classes | sortAlpha -}}
+{{- $c := get $classes $name | default dict -}}
+{{- if $c.groups -}}{{- $pairs = append $pairs (printf "'%s': %s" $name ($c.groups | toJson | replace "\"" "'")) -}}{{- end -}}
+{{- end -}}
+- name: groups
+  expression: {{ "has(request.userInfo.groups) ? request.userInfo.groups : []" | toJson }}
+- name: classGroups
+  expression: {{ printf "{%s}" (join ", " $pairs) | toJson }}
+- name: matched
+  expression: {{ "variables.classGroups.filter(c, variables.classGroups[c].exists(g, g in variables.groups))" | toJson }}
+- name: class
+  expression: {{ "size(variables.matched) == 1 ? variables.matched[0] : (size(variables.matched) == 0 ? (has(namespaceObject.metadata.labels) && 'berth/class' in namespaceObject.metadata.labels ? namespaceObject.metadata.labels['berth/class'] : 'human') : '')" | toJson }}
+- name: exempt
+  expression: {{ printf "(has(request.userInfo.username) && request.userInfo.username in %s) || variables.groups.exists(g, g in %s)" (include "berth.exemptUsers" . | replace "\"" "'") (.Values.admission.exemptGroups | default list | toJson | replace "\"" "'") | toJson }}
+{{- end -}}
+
+{{- define "berth.exemptUsers" -}}
+{{- $u := .Values.admission.exemptUsers | default list -}}
+{{- if .Values.selfService.enabled -}}{{- $u = append $u (printf "system:serviceaccount:%s:berth-provisioner" .Release.Namespace) -}}{{- end -}}
+{{- $u | toJson -}}
+{{- end -}}
+
+{{/* berth.userRules: what a person may do in their own namespace. quotaWrite lets them set their quota (admission bounds the values by class). */}}
+{{- define "berth.userRules" -}}
+- apiGroups: [""]
+  resources: [pods]
+  verbs: [create, get, list, watch, delete]
+- apiGroups: [""]
+  resources: [pods/exec, pods/attach]
+  verbs: [get, create]   # client-go's WebSocket exec starts with a GET
+- apiGroups: [""]
+  resources: [pods/log]
+  verbs: [get]
+- apiGroups: [""]
+  resources: [configmaps, secrets, persistentvolumeclaims]
+  verbs: [create, get, list, watch, update, patch, delete]
+- apiGroups: [""]
+  resources: [resourcequotas]
+  verbs: {{ ternary "[create, get, list, watch, update, patch]" "[get, list, watch]" (.quotaWrite | default false) }}
+- apiGroups: [""]
+  resources: [events]
+  verbs: [get, list, watch]
+- apiGroups: [coordination.k8s.io]
+  resources: [leases]
+  verbs: [create, get, list, watch, update, patch, delete]
+{{- end -}}

@@ -16,6 +16,8 @@ for i in $(seq 20); do [ "$(kubectl --context "$CTX" get validatingadmissionpoli
 tc=$(kubectl --context "$CTX" get validatingadmissionpolicy berth-pods -o jsonpath='{.status.typeChecking}')
 [ "$tc" = "{}" ] || [ -z "$tc" ] || { echo "FAIL  the admission policy does not type-check: $tc"; fails=$((fails+1)); }
 
+kubectl --context "$CTX" -n default rollout status deploy/berth-provisioner --timeout=90s >/dev/null 2>&1 || { echo "FAIL  the provisioner did not start (is berth/berth:dev loaded? make chart-test does it)"; fails=$((fails+1)); }
+
 # ann is a user the chart bound to berth-ann; the kubeconfig makes the API see every request as ann
 kubectl --context "$CTX" config view --raw --minify --flatten > "$TMP/kc-ann.yaml"
 yq -i '.users[0].user.as = "ann@example.com"' "$TMP/kc-ann.yaml"
@@ -82,6 +84,52 @@ kubectl "${ANN[@]}" -n berth-ann delete resourcequota berth-limits --dry-run=ser
 kubectl "${ANN[@]}" create ns berth-evil --dry-run=server >/dev/null 2>&1; check "create a namespace" deny $?
 kubectl "${ANN[@]}" -n berth-bot get pods >/dev/null 2>&1; check "read another principal's namespace" deny $?
 kubectl "${ANN[@]}" -n berth-system patch cm berth-policy --type merge -p '{"data":{"x":"y"}}' >/dev/null 2>&1; check "edit the policy" deny $?
+
+echo "== self-service: a person creates their own namespace"
+mkkc() { # user groups... -> kubeconfig path; the API sees every request as that user in those groups
+  local f="$TMP/kc-$1.yaml" u=$1; shift
+  kubectl --context "$CTX" config view --raw --minify --flatten > "$f"
+  yq -i ".users[0].user.as = \"$u\" | .users[0].user.\"as-groups\" = [$(printf '"%s",' "$@" | sed 's/,$//')]" "$f"
+  echo "$f"
+}
+JANE=$(mkkc jane@example.com berth-users); CAROL=$(mkkc carol@example.com berth-users ci-bots); DAVE=$(mkkc dave@example.com berth-users ci-bots contractors)
+as() { local kc=$1; shift; KUBECONFIG=$kc BERTH_IMAGE="$IMAGE" BERTH_CONTEXT=$(yq '.current-context' "$kc") "$@"; }
+ADM=(--context "$CTX")
+nsyaml() { cat <<Y
+apiVersion: v1
+kind: Namespace
+metadata: {name: $1, labels: {$2}, annotations: {$3}}
+Y
+}
+
+timeout 180 env KUBECONFIG=$JANE BERTH_IMAGE="$IMAGE" BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth up tiny j1 --no-aws >/dev/null 2>&1; check "first berth up creates the namespace, gets bound, runs a lease" ok $?
+[ "$(kubectl "${ADM[@]}" get ns berth-jane -o jsonpath='{.metadata.annotations.berth/subject}')" = "jane@example.com" ]; check "namespace berth-jane carries her subject" ok $?
+kubectl "${ADM[@]}" -n berth-jane get rolebinding berth-user -o jsonpath='{.subjects[*].name}' | grep -qx 'jane@example.com'; check "the provisioner bound only jane" ok $?
+env KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth exec j1 -- true >/dev/null 2>&1; check "jane can exec in her lease" ok $?
+env KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth down j1 >/dev/null 2>&1
+kubectl --kubeconfig="$CAROL" -n berth-jane get pods >/dev/null 2>&1; check "another self-service user cannot read jane's namespace" deny $?
+nsyaml berth-bob 'berth/owner: bob' 'berth/subject: jane@example.com' | admit --kubeconfig="$JANE"; check "create another person's namespace" deny ${PIPESTATUS[1]}
+nsyaml berth-jane2 'berth/owner: jane2' 'berth/subject: jane@example.com' | admit --kubeconfig="$JANE"; check "create a namespace with the wrong name" deny ${PIPESTATUS[1]}
+nsyaml evil '' '' | admit --kubeconfig="$JANE"; check "create a namespace outside berth-*" deny ${PIPESTATUS[1]}
+nsyaml berth-mallory 'berth/owner: mallory' 'berth/subject: mallory@example.com' | admit --kubeconfig="$JANE"; check "create a namespace for someone else's subject" deny ${PIPESTATUS[1]}
+nsyaml berth-jane 'berth/owner: jane, berth/class: agent' 'berth/subject: jane@example.com' | admit --kubeconfig="$JANE"; check "claim a class on her namespace" deny ${PIPESTATUS[1]}
+env KUBECONFIG=$JANE BERTH_USER=bob BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth up tiny x --no-aws >/dev/null 2>&1; check "BERTH_USER=bob does not let jane into berth-bob" deny $?
+kubectl --kubeconfig="$JANE" -n berth-jane patch resourcequota berth-limits --type merge -p '{"spec":{"hard":{"pods":"99"}}}' >/dev/null 2>&1; check "raise her quota above her class" deny $?
+kubectl --kubeconfig="$JANE" -n berth-jane patch resourcequota berth-limits --type merge -p '{"spec":{"hard":{"pods":"2"}}}' --dry-run=server >/dev/null 2>&1; check "lower her quota" ok $?
+kubectl --kubeconfig="$JANE" -n berth-jane patch resourcequota berth-limits --type merge -p '{"spec":{"scopes":["BestEffort"]}}' --dry-run=server >/dev/null 2>&1; check "scope her quota so it limits less" deny $?
+kubectl --kubeconfig="$JANE" -n berth-jane delete resourcequota berth-limits --dry-run=server >/dev/null 2>&1; check "delete her quota" deny $?
+
+echo "== class from groups"
+env KUBECONFIG=$CAROL BERTH_CONTEXT=$(yq '.current-context' "$CAROL") bin/berth limits 2>&1 | grep -q 'class agent'; check "carol (group ci-bots) is class agent" ok $?
+out=$(env KUBECONFIG=$CAROL BERTH_IMAGE="$IMAGE" BERTH_CONTEXT=$(yq '.current-context' "$CAROL") bin/berth up tiny c1 --no-aws 2>&1); grep -q 'not allowed for class' <<<"$out"; check "berth up: agents are refused tiny" ok $?
+pod tiny berth-carol | admit --kubeconfig="$CAROL"; check "admission: carol's tiny pod is refused (class agent)" deny ${PIPESTATUS[1]}
+pod 4cores berth-carol "" "$IMAGE" 3 6Gi 600 | admit --kubeconfig="$CAROL"; check "admission: carol's 4cores pod is allowed" ok ${PIPESTATUS[1]}
+kubectl --kubeconfig="$CAROL" -n berth-carol patch resourcequota berth-limits --type merge -p '{"spec":{"hard":{"pods":"11"}}}' >/dev/null 2>&1; check "agent quota above its class (pods 10)" deny $?
+kubectl --kubeconfig="$CAROL" -n berth-carol patch resourcequota berth-limits --type merge -p '{"spec":{"hard":{"pods":"10"}}}' --dry-run=server >/dev/null 2>&1; check "agent quota at its class limit" ok $?
+out=$(env KUBECONFIG=$DAVE BERTH_CONTEXT=$(yq '.current-context' "$DAVE") bin/berth limits 2>&1); grep -q 'match several classes' <<<"$out"; check "dave (two classes) gets an error, not a guess" ok $?
+sleep 1; kubectl "${ADM[@]}" delete ns berth-jane --wait=false >/dev/null 2>&1
+for i in $(seq 30); do kubectl "${ADM[@]}" get clusterrole berth-namespace-jane >/dev/null 2>&1 || break; sleep 1; done
+kubectl "${ADM[@]}" get clusterrole berth-namespace-jane >/dev/null 2>&1; check "deleting the namespace collects its cluster-scoped role" deny $?
 
 echo; [ "$fails" -eq 0 ] && echo "all checks passed" || echo "$fails check(s) FAILED"
 exit "$fails"

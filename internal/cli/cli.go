@@ -75,7 +75,11 @@ func (a *app) manager() (*lease.Manager, error) {
 	if err := refuse(kc.Context); err != nil {
 		return nil, err
 	}
-	return lease.NewManager(kc, principal(), os.Stdout, os.Stderr), nil
+	m := lease.NewManager(kc, principal(), os.Stdout, os.Stderr)
+	if err := m.Identify(context.Background(), os.Getenv("BERTH_USER") != ""); err != nil {
+		return nil, err
+	}
+	return m, nil
 }
 
 func exit(code int) error {
@@ -116,7 +120,7 @@ func Root() *cobra.Command {
 	}
 	root.PersistentFlags().StringVar(&a.contextName, "context", "", "kubeconfig context (default: BERTH_CONTEXT or the current context)")
 	root.AddCommand(a.up(), a.shell(), a.execCmd(), a.ls(), a.down(), a.refresh(), a.aws(), a.limits(),
-		a.cp(), a.rsync(), a.rsh(), a.runJob(), a.jobs(), a.logs(), a.waitJob(), a.killJob(), a.configCmd(), a.secret(), a.policy())
+		a.cp(), a.rsync(), a.rsh(), a.runJob(), a.jobs(), a.logs(), a.waitJob(), a.killJob(), a.configCmd(), a.secret(), a.policy(), a.provisioner())
 	return root
 }
 

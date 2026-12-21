@@ -22,7 +22,7 @@ import (
 func (m *Manager) secretsObject(ctx context.Context, create bool) (*corev1.Secret, error) {
 	s, err := m.KC.CS.CoreV1().Secrets(m.NS).Get(ctx, SecretsName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) && create {
-		if err := m.KC.EnsureNamespace(ctx, m.NS, map[string]string{LabelOwner: m.Who}); err != nil {
+		if err := m.ensureNamespace(ctx); err != nil {
 			return nil, err
 		}
 		return m.KC.CS.CoreV1().Secrets(m.NS).Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: SecretsName, Namespace: m.NS}}, metav1.CreateOptions{})
@@ -88,7 +88,7 @@ func (m *Manager) ConfigStore(ctx context.Context, raw []byte) error {
 	for _, w := range config.LintDelegation(raw) {
 		m.logf("config: %s", w)
 	}
-	if err := m.KC.EnsureNamespace(ctx, m.NS, map[string]string{LabelOwner: m.Who}); err != nil {
+	if err := m.ensureNamespace(ctx); err != nil {
 		return err
 	}
 	if err := m.KC.ApplyConfigMap(ctx, &corev1.ConfigMap{

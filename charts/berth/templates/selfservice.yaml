@@ -1,0 +1,131 @@
+{{- if .Values.selfService.enabled }}
+{{- $img := .Values.provisioner.image }}
+{{- $_ := required "provisioner.image.repository is required when selfService.enabled" $img.repository }}
+{{- $_ := required "selfService.groups needs at least one group" .Values.selfService.groups }}
+{{- /* What a self-service person may do in their namespace; the provisioner binds it there, one RoleBinding per person. */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: berth-user
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+rules:
+{{- include "berth.userRules" (dict "quotaWrite" true) | nindent 2 }}
+---
+{{- /* Create a namespace: all or nothing in RBAC, so admission (berth-namespaces) limits it to the person's own berth-<name>. */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: berth-self-service
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: berth-self-service
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: berth-self-service}
+subjects:
+{{- range .Values.selfService.groups }}
+  - {kind: Group, name: {{ . | quote }}, apiGroup: rbac.authorization.k8s.io}
+{{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: berth-provisioner
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: berth-provisioner
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, list, watch]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: [rolebindings]
+    verbs: [get, create, update, delete]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: [clusterroles, clusterrolebindings]
+    verbs: [get, create, update]
+  # bind lets it point a RoleBinding at berth-user without holding every permission in it
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: [clusterroles]
+    resourceNames: [berth-user]
+    verbs: [bind]
+  - apiGroups: [""]
+    resources: [resourcequotas]
+    verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: berth-provisioner
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: berth-provisioner}
+subjects:
+  - {kind: ServiceAccount, name: berth-provisioner, namespace: {{ .Release.Namespace | quote }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: berth-provisioner
+  namespace: berth-system
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [berth-policy]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: berth-provisioner
+  namespace: berth-system
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: berth-provisioner}
+subjects:
+  - {kind: ServiceAccount, name: berth-provisioner, namespace: {{ .Release.Namespace | quote }}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: berth-provisioner
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: berth-provisioner, app.kubernetes.io/instance: {{ .Release.Name }}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: berth-provisioner, app.kubernetes.io/instance: {{ .Release.Name }}}
+    spec:
+      serviceAccountName: berth-provisioner
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: provisioner
+          image: {{ printf "%s:%s" $img.repository ($img.tag | default .Chart.AppVersion) | quote }}
+          imagePullPolicy: {{ $img.pullPolicy }}
+          args: [provisioner, --user-role=berth-user, --resync={{ .Values.provisioner.resync }}]
+          resources:
+            {{- toYaml .Values.provisioner.resources | nindent 12 }}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+{{- end }}

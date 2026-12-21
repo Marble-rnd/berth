@@ -15,11 +15,20 @@ policy:
       16cores: {ttl: 4h, max_ttl: 8h}
   classes:
     human: {}
+    contractor:
+      groups: [contractors]
+      quota: {pods: 1}
     agent:
+      groups: [ci-bots]
       max_ttl: 2h
       allowed_tiers: [4cores, 16cores]
       quota: {pods: 10, cpu: 64}
       tiers:
         16cores: {max_ttl: 1h}
+selfService:
+  enabled: true
+  groups: [berth-users]
+provisioner:
+  image: {repository: berth/berth, tag: dev, pullPolicy: Never}   # make chart-test builds and loads it
 admission:
   allowedImagePrefixes: ["spike/", "123.dkr.ecr.us-east-2.amazonaws.com/custom-images/"]

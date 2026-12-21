@@ -16,6 +16,23 @@ credentials, so Kubernetes RBAC and admission are the access control.
 | Pod `<lease>` | principal namespace | – | The lease. Labels `berth/lease`, `berth/tier`, `berth/owner`, `berth/home`; annotation `berth/aws-profile`. |
 | ConfigMap `docker-<lease>`, Secrets `creds-<lease>`, `env-<lease>`, `files-<lease>` | principal namespace | the pod | Per-lease; garbage-collected when the pod goes. |
 
+## Who you are, and where your namespace comes from
+
+The client asks the API server who it is (SelfSubjectReview). Two things follow from the answer:
+
+- **The class** comes from the groups (see [policy](policy.md)).
+- **The namespace name**, when the username is an email: `jane@example.com` is `berth-jane` (the text before the `@`, lower case, `.` and `_`
+  as `-`, at most 56 characters). Any other username (an admin, a service account) keeps the name from `BERTH_USER` or the OS user. `BERTH_USER`
+  still wins, but on a cluster with self-service the admission policy refuses a name that is not yours.
+
+With the Helm chart's `selfService` enabled, nobody lists people. The first `berth up` creates `berth-<name>` with the annotation `berth/subject`
+set to the username. Admission lets a member of the self-service group create exactly that namespace (the name, the `berth/owner` label and the
+subject must all match the requester, and no class label may be set). The **provisioner** (`berth provisioner`, a Deployment from the chart) sees
+the namespace, checks the name against the subject once more, and creates a RoleBinding for that one person, a role to read their namespace by name, and
+a starting quota. The client waits for that (up to 30 s) the first time. The person then writes their own quota on every `berth up`, and admission
+refuses a value above their class's quota. There is no server in the request path: if the provisioner is down, existing people keep working and
+only new people wait.
+
 ## A lease
 
 `berth up` does, in order: read the principal's class and the policy; refuse a tier the class may not use; apply the quota; free a persistent home

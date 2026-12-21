@@ -24,8 +24,7 @@ spec:
         operations: ["CREATE", "UPDATE"]
         resources: ["pods"]
   variables:
-    - name: class
-      expression: {{ "has(namespaceObject.metadata.labels) && 'berth/class' in namespaceObject.metadata.labels ? namespaceObject.metadata.labels['berth/class'] : 'human'" | toJson }}
+    {{- include "berth.classVariables" . | nindent 4 }}
     - name: tier
       expression: {{ "has(object.metadata.labels) && 'berth/tier' in object.metadata.labels ? object.metadata.labels['berth/tier'] : ''" | toJson }}
     - name: containers
@@ -37,6 +36,8 @@ spec:
     - name: maxTTL
       expression: {{ printf "{%s}" (join ", " $ttl) | toJson }}
   validations:
+    - expression: {{ "size(variables.matched) <= 1" | toJson }}
+      messageExpression: {{ "'your groups match several classes (' + variables.matched.join(', ') + '): an admin must list each group under one class only'" | toJson }}
     - expression: {{ "has(object.spec.hostUsers) && object.spec.hostUsers == false" | toJson }}
       message: "a lease runs in a user namespace: hostUsers must be false"
     - expression: {{ "(!has(object.spec.hostNetwork) || !object.spec.hostNetwork) && (!has(object.spec.hostPID) || !object.spec.hostPID) && (!has(object.spec.hostIPC) || !object.spec.hostIPC)" | toJson }}

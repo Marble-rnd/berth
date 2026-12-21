@@ -31,4 +31,6 @@ chart-lint:
 
 # installs the chart on a kind cluster and checks RBAC and admission: BERTH_CONTEXT=kind-... make chart-test
 chart-test: build
+	docker build -q -t berth/berth:dev .
+	kind load docker-image berth/berth:dev --name $(patsubst kind-%,%,$(BERTH_CONTEXT))
 	hack/test-chart.sh $(BERTH_CONTEXT)

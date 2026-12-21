@@ -29,8 +29,24 @@ tiers:
   4cores:  {cpu: 3500m,   memory: 6Gi}
   16cores: {cpu: "15",    memory: 26Gi}
 
+# Self-service: people create their own namespace the first time they run `berth up`; nobody edits this file per person.
+# The client names it after the person's email ("jane@example.com" -> berth-jane). Admission lets a member of `groups` create exactly that
+# namespace and nothing else, and the provisioner then gives that person (and only them) the right to use it. A person's class comes from the
+# `groups:` of the classes in the policy, read from the groups the cluster reports for them, so moving someone between classes is an IdP change.
+selfService:
+  enabled: false
+  groups: []                 # the identity-provider groups that may create their own berth namespace, e.g. [berth-users]
+
+provisioner:                 # runs when selfService.enabled; the image is `berth provisioner` (see the Dockerfile in the repository root)
+  image: {repository: "", tag: "", pullPolicy: IfNotPresent}
+  resync: 10m
+  resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+
 admission:
   enabled: true
+  # Who is not held to the self-service rules (namespace names, quota bounds): cluster admins and the provisioner.
+  exemptGroups: [system:masters]
+  exemptUsers: []
   # [Deny] enforces. [Warn] and [Audit] let you trial the policy without refusing anything.
   validationActions: [Deny]
   # Image prefixes lease pods may use, e.g. ["123456789012.dkr.ecr.us-east-2.amazonaws.com/custom-images/"]. Empty: any image.

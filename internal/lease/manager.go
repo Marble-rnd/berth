@@ -22,13 +22,16 @@ import (
 
 // Manager does everything for one principal in one cluster.
 type Manager struct {
-	KC     *kube.Client
-	Who    string
-	NS     string
-	Image  string
-	Getenv func(string) string
-	Out    io.Writer // data a command prints for its caller
-	Err    io.Writer // messages for the person
+	KC  *kube.Client
+	Who string
+	// Subject is the authenticated username when it is an email, and Groups come from the API server (see Identify).
+	Subject string
+	Groups  []string
+	NS      string
+	Image   string
+	Getenv  func(string) string
+	Out     io.Writer // data a command prints for its caller
+	Err     io.Writer // messages for the person
 
 	// SessionCount and Now exist so tests can stand in for a running lease and for the clock
 	SessionCount func(ctx context.Context, lease string) int
@@ -60,15 +63,12 @@ type Principal struct {
 	Raw    string // the stored policy text, empty when there is none
 }
 
-// Setup makes sure the principal's namespace exists and reads their class (a namespace label only an admin can set) and the policy.
+// Setup makes sure the principal's namespace exists, and reads the policy and their class.
 func (m *Manager) Setup(ctx context.Context) (*Principal, error) {
-	if err := m.KC.EnsureNamespace(ctx, m.NS, map[string]string{LabelOwner: m.Who}); err != nil {
-		return nil, fmt.Errorf("namespace %s: %w", m.NS, err)
+	if err := m.ensureNamespace(ctx); err != nil {
+		return nil, err
 	}
-	p := &Principal{Class: m.KC.NamespaceLabel(ctx, m.NS, LabelClass)}
-	if p.Class == "" {
-		p.Class = "human"
-	}
+	p := &Principal{}
 	raw, ok, err := m.KC.ConfigMapValue(ctx, PolicyNamespace, PolicyName, "policy.yaml")
 	if err != nil {
 		return nil, err
@@ -78,6 +78,16 @@ func (m *Manager) Setup(ctx context.Context) (*Principal, error) {
 			return nil, err
 		}
 		p.Raw = raw
+	}
+	// the class: what the person's groups say, then the namespace label an admin set, then human. The admission policy decides the same way.
+	if p.Class, err = p.Policy.ClassFor(m.Groups); err != nil {
+		return nil, err
+	}
+	if p.Class == "" {
+		p.Class = m.KC.NamespaceLabel(ctx, m.NS, LabelClass)
+	}
+	if p.Class == "" {
+		p.Class = "human"
 	}
 	return p, nil
 }
@@ -92,10 +102,13 @@ func (m *Manager) Delegation(ctx context.Context) (*config.Delegation, string, e
 	return d, raw, err
 }
 
+// BuiltinQuota is a principal's quota when neither the policy nor the environment says otherwise.
+var BuiltinQuota = config.QuotaValues{Pods: "3", CPU: "32", Memory: "64Gi", Storage: "100Gi"}
+
 func (m *Manager) quotaDefaults() config.QuotaValues {
 	return config.QuotaValues{
-		Pods: m.env("BERTH_MAX_PODS", "3"), CPU: m.env("BERTH_MAX_CPU", "32"),
-		Memory: m.env("BERTH_MAX_MEM", "64Gi"), Storage: m.env("BERTH_MAX_STORAGE", "100Gi"),
+		Pods: m.env("BERTH_MAX_PODS", BuiltinQuota.Pods), CPU: m.env("BERTH_MAX_CPU", BuiltinQuota.CPU),
+		Memory: m.env("BERTH_MAX_MEM", BuiltinQuota.Memory), Storage: m.env("BERTH_MAX_STORAGE", BuiltinQuota.Storage),
 	}
 }
 

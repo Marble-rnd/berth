@@ -9,6 +9,16 @@ $ helm install berth charts/berth -n default -f my-values.yaml
 
 Requires Kubernetes 1.30 or later (ValidatingAdmissionPolicy is GA there). The cluster must also run user-namespace pods; see the main README.
 
+## Two ways to have principals
+
+- **Listed** (`principals:`): an admin lists each person or agent; the chart renders their namespace, quota and RBAC. Right for a few agents and
+  service accounts.
+- **Self-service** (`selfService.enabled`): nobody lists people. Members of `selfService.groups` (identity-provider groups) create their own
+  namespace on their first `berth up`; the provisioner binds them to it. Right for people. The two can be used together.
+
+Self-service needs the `berth/berth` image for the provisioner (`docker build -t ... .` in the repository root; set `provisioner.image`), usernames
+that are emails, and the groups in the token. On EKS, map IAM identities to users and groups with access entries.
+
 ## What it creates
 
 | Object | Purpose |
@@ -20,6 +30,10 @@ Requires Kubernetes 1.30 or later (ValidatingAdmissionPolicy is GA there). The c
 | ClusterRole and binding `berth-namespace-<name>` | `get` on that one namespace, by name, so the client can read its class. |
 | Role and RoleBinding `berth-policy-reader` | `get` on `berth-system/berth-policy` only. |
 | ValidatingAdmissionPolicy and binding `berth-pods` | Refuses lease pods that go beyond the policy (below). |
+| Self-service only: ClusterRole `berth-user`, ClusterRole and binding `berth-self-service` | What a person may do in their namespace, and the right to create a namespace (admission narrows it to their own). |
+| Self-service only: Deployment, ServiceAccount and RBAC `berth-provisioner` | Binds each new person to their namespace. |
+| Self-service only: ValidatingAdmissionPolicy `berth-namespaces` | A person may create only `berth-<their name>`, with their username as subject and no class label. |
+| Self-service only: ValidatingAdmissionPolicy `berth-quotas` | A person may write their quota, but not above their class's quota, and it must be unscoped, named `berth-limits` and set all four fields. |
 
 A person gets no rights on namespaces, quotas or labels, so they cannot raise their quota or change their class. The client notices that it
 cannot write the quota and leaves the chart's quota alone.
@@ -33,6 +47,9 @@ Applies to every pod created in a namespace labelled `berth/owner`. It refuses a
 - claims a tier (label `berth/tier`) that its class may not use, or has container limits above that tier's `tiers:` size;
 - has no `activeDeadlineSeconds`, or one above the class's `max_ttl` plus 60 seconds (the client adds the 60);
 - uses an image outside `admission.allowedImagePrefixes` (when that is set).
+
+The class is the requester's: their groups (`classes.C.groups`), else the namespace's `berth/class` label, else `human`; two matching classes is
+refused. Cluster admins (`admission.exemptGroups`) and the provisioner are exempt from the self-service rules.
 
 The class limits follow the client's rules: `classes.C.tiers.T` over `classes.C` over `defaults.tiers.T` over `defaults`; a class the policy does not
 list gets `defaults`; no `max_ttl` anywhere means 24h. The `tiers:` values must stay in step with the client's tiers (`internal/lease/spec.go`).
@@ -51,5 +68,7 @@ seconds or `30s` / `5m` / `8h`.
 ## Notes
 
 - The chart owns `berth-system`. If the policy was applied by hand (`berth policy apply`), delete that namespace first: Helm will not adopt it.
+- Self-service namespaces are not removed by Helm. Delete the namespace to offboard someone: the provisioner's cluster-scoped objects are owned by
+  it and go with it. The person's home volume goes too.
 - Removing a principal from `principals:` deletes their namespace, and with it their home PVC. Keep the entry, or back up first.
 - `hack/test-chart.sh` checks the chart on a cluster: a restricted user can run a lease, and about two dozen bypass attempts are refused.

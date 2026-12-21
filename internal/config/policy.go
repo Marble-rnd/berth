@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"sort"
+	"strings"
 
 	"sigs.k8s.io/yaml"
 )
@@ -23,6 +25,8 @@ type Scope struct {
 	AllowedTiers []string         `json:"allowed_tiers,omitempty"`
 	Quota        *Quota           `json:"quota,omitempty"`
 	Tiers        map[string]Scope `json:"tiers,omitempty"`
+	// Groups (classes only): the identity-provider groups whose members are of this class.
+	Groups []string `json:"groups,omitempty"`
 }
 
 type Quota struct {
@@ -173,4 +177,29 @@ func (p *Policy) QuotaFor(class string, def QuotaValues) QuotaValues {
 	pick(func(q *Quota) *Scalar { return q.Memory }, &out.Memory)
 	pick(func(q *Quota) *Scalar { return q.Storage }, &out.Storage)
 	return out
+}
+
+// ClassFor picks a class from the groups the cluster says the caller belongs to. It returns "" when no class lists any of them, and an error
+// when two or more do: the admin must say which wins, by not listing a group in two classes.
+func (p *Policy) ClassFor(groups []string) (string, error) {
+	if p == nil {
+		return "", nil
+	}
+	var hit []string
+	for name, c := range p.Classes {
+		for _, g := range c.Groups {
+			if contains(groups, g) {
+				hit = append(hit, name)
+				break
+			}
+		}
+	}
+	sort.Strings(hit)
+	switch len(hit) {
+	case 0:
+		return "", nil
+	case 1:
+		return hit[0], nil
+	}
+	return "", fmt.Errorf("your groups match several classes (%s); an admin must list each group under one class only", strings.Join(hit, ", "))
 }
