@@ -1,4 +1,9 @@
 {{- if .Values.selfService.enabled }}
+{{- /* The rights below are only safe with the admission policies that narrow them: create namespaces is all or nothing in RBAC, and the quota
+       is writable. Without enforcement a group member could create any namespace and set any quota, so refuse to render. */}}
+{{- if not (and .Values.admission.enabled (has "Deny" (.Values.admission.validationActions | default list))) }}
+{{- fail "selfService.enabled needs admission.enabled=true and \"Deny\" in admission.validationActions: without enforced admission, a member of selfService.groups could create any namespace and set any quota" }}
+{{- end }}
 {{- $img := .Values.provisioner.image }}
 {{- $_ := required "provisioner.image.repository is required when selfService.enabled" $img.repository }}
 {{- $_ := required "selfService.groups needs at least one group" .Values.selfService.groups }}

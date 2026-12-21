@@ -37,6 +37,14 @@ spec:
       message: "annotation berth/subject must be your username"
     - expression: {{ "!variables.selfService || !has(object.metadata.labels) || !('berth/class' in object.metadata.labels)" | toJson }}
       message: "the class is not yours to set: it comes from your groups, or from an admin"
+    # an allowlist, not a denylist: other labels and annotations can change how the rest of the cluster treats the namespace (Pod Security,
+    # node selectors, network policy selectors, GitOps). kubernetes.io/metadata.name is added by the API server before this runs.
+    - expression: {{ "!variables.selfService || !has(object.metadata.labels) || object.metadata.labels.all(k, k in ['berth/owner', 'kubernetes.io/metadata.name'])" | toJson }}
+      message: "a self-service namespace may carry only the label berth/owner"
+    - expression: {{ "!variables.selfService || !has(object.metadata.annotations) || object.metadata.annotations.all(k, k == 'berth/subject')" | toJson }}
+      message: "a self-service namespace may carry only the annotation berth/subject (kubectl apply adds one: use kubectl create)"
+    - expression: {{ "!variables.selfService || ((!has(object.metadata.ownerReferences) || size(object.metadata.ownerReferences) == 0) && (!has(object.metadata.finalizers) || size(object.metadata.finalizers) == 0))" | toJson }}
+      message: "a self-service namespace may not set owner references or finalizers"   # (spec.finalizers is set by the API server itself)
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

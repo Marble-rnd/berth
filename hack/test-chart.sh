@@ -12,7 +12,11 @@ fails=0
 
 kubectl --context "$CTX" get ns berth-system >/dev/null 2>&1 && { echo "berth-system already exists (hand-made policy?). Delete it first: the chart must own it." >&2; exit 2; }
 helm --kube-context "$CTX" install "$REL" charts/berth -n default -f charts/berth/ci/test-values.yaml >/dev/null || exit 1
-for i in $(seq 20); do [ "$(kubectl --context "$CTX" get validatingadmissionpolicy berth-pods -o jsonpath='{.status.observedGeneration}' 2>/dev/null)" ] && break; sleep 1; done
+# policies take effect a moment after they are created: wait until the API server has observed every one, then a little more
+for p in $(kubectl --context "$CTX" get validatingadmissionpolicy -l "app.kubernetes.io/instance=$REL" -o name); do
+  for i in $(seq 30); do [ "$(kubectl --context "$CTX" get "$p" -o jsonpath='{.status.observedGeneration}' 2>/dev/null)" ] && break; sleep 1; done
+done
+sleep 5
 tc=$(kubectl --context "$CTX" get validatingadmissionpolicy berth-pods -o jsonpath='{.status.typeChecking}')
 [ "$tc" = "{}" ] || [ -z "$tc" ] || { echo "FAIL  the admission policy does not type-check: $tc"; fails=$((fails+1)); }
 
@@ -46,7 +50,15 @@ $sc
 $extra
 Y
 }
+# true only when the request was refused by an admission policy, not by RBAC or a conflict such as AlreadyExists. `create` reaches admission directly; `apply` would first need a GET the caller may not have.
+policy_denies() { local out; out=$(kubectl "$@" create --dry-run=server -f - 2>&1); [ $? -ne 0 ] && grep -q 'ValidatingAdmissionPolicy' <<<"$out"; }
 admit() { kubectl "$@" apply --dry-run=server -f - >/dev/null 2>&1; } # server-side dry run: admission runs, nothing is created
+
+echo "== the chart refuses unsafe combinations"
+helm template x charts/berth -f charts/berth/ci/test-values.yaml --set admission.enabled=false >/dev/null 2>&1; check "self-service without admission does not render" deny $?
+helm template x charts/berth -f charts/berth/ci/test-values.yaml --set 'admission.validationActions={Warn}' >/dev/null 2>&1; check "self-service with admission only warning does not render" deny $?
+helm template x charts/berth -f charts/berth/ci/test-values.yaml >/dev/null 2>&1; check "self-service with enforced admission renders" ok $?
+echo
 
 echo "== a restricted user runs a lease"
 export KUBECONFIG="$TMP/kc-ann.yaml" BERTH_USER=ann BERTH_IMAGE="$IMAGE" BERTH_CONTEXT=$(yq '.current-context' "$TMP/kc-ann.yaml")
@@ -108,11 +120,13 @@ kubectl "${ADM[@]}" -n berth-jane get rolebinding berth-user -o jsonpath='{.subj
 env KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth exec j1 -- true >/dev/null 2>&1; check "jane can exec in her lease" ok $?
 env KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth down j1 >/dev/null 2>&1
 kubectl --kubeconfig="$CAROL" -n berth-jane get pods >/dev/null 2>&1; check "another self-service user cannot read jane's namespace" deny $?
-nsyaml berth-bob 'berth/owner: bob' 'berth/subject: jane@example.com' | admit --kubeconfig="$JANE"; check "create another person's namespace" deny ${PIPESTATUS[1]}
-nsyaml berth-jane2 'berth/owner: jane2' 'berth/subject: jane@example.com' | admit --kubeconfig="$JANE"; check "create a namespace with the wrong name" deny ${PIPESTATUS[1]}
-nsyaml evil '' '' | admit --kubeconfig="$JANE"; check "create a namespace outside berth-*" deny ${PIPESTATUS[1]}
-nsyaml berth-mallory 'berth/owner: mallory' 'berth/subject: mallory@example.com' | admit --kubeconfig="$JANE"; check "create a namespace for someone else's subject" deny ${PIPESTATUS[1]}
-nsyaml berth-jane 'berth/owner: jane, berth/class: agent' 'berth/subject: jane@example.com' | admit --kubeconfig="$JANE"; check "claim a class on her namespace" deny ${PIPESTATUS[1]}
+nsyaml berth-bob 'berth/owner: bob' 'berth/subject: jane@example.com' | policy_denies --kubeconfig="$JANE"; check "refused by admission: create another person's namespace" ok ${PIPESTATUS[1]}
+nsyaml berth-jane2 'berth/owner: jane2' 'berth/subject: jane@example.com' | policy_denies --kubeconfig="$JANE"; check "refused by admission: create a namespace with the wrong name" ok ${PIPESTATUS[1]}
+nsyaml evil '' '' | policy_denies --kubeconfig="$JANE"; check "refused by admission: create a namespace outside berth-*" ok ${PIPESTATUS[1]}
+nsyaml berth-mallory 'berth/owner: mallory' 'berth/subject: mallory@example.com' | policy_denies --kubeconfig="$JANE"; check "refused by admission: create a namespace for someone else's subject" ok ${PIPESTATUS[1]}
+nsyaml berth-jane 'berth/owner: jane, berth/class: agent' 'berth/subject: jane@example.com' | policy_denies --kubeconfig="$JANE"; check "refused by admission: claim a class on her namespace" ok ${PIPESTATUS[1]}
+nsyaml berth-jane 'berth/owner: jane, pod-security.kubernetes.io/enforce: privileged' 'berth/subject: jane@example.com' | policy_denies --kubeconfig="$JANE"; check "refused by admission: set a Pod Security label on her namespace" ok ${PIPESTATUS[1]}
+nsyaml berth-jane 'berth/owner: jane' 'berth/subject: jane@example.com, scheduler.alpha.kubernetes.io/node-selector: "x=y"' | policy_denies --kubeconfig="$JANE"; check "refused by admission: set another annotation on her namespace" ok ${PIPESTATUS[1]}
 env KUBECONFIG=$JANE BERTH_USER=bob BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth up tiny x --no-aws >/dev/null 2>&1; check "BERTH_USER=bob does not let jane into berth-bob" deny $?
 kubectl --kubeconfig="$JANE" -n berth-jane patch resourcequota berth-limits --type merge -p '{"spec":{"hard":{"pods":"99"}}}' >/dev/null 2>&1; check "raise her quota above her class" deny $?
 kubectl --kubeconfig="$JANE" -n berth-jane patch resourcequota berth-limits --type merge -p '{"spec":{"hard":{"pods":"2"}}}' --dry-run=server >/dev/null 2>&1; check "lower her quota" ok $?
