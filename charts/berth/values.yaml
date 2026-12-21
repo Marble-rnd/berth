@@ -38,7 +38,7 @@ selfService:
   groups: []                 # the identity-provider groups that may create their own berth namespace, e.g. [berth-users]
 
 provisioner:                 # runs when selfService.enabled; the image is `berth provisioner` (see the Dockerfile in the repository root)
-  image: {repository: "", tag: "", pullPolicy: IfNotPresent}
+  image: {repository: ghcr.io/marble-rnd/berth, tag: "", pullPolicy: IfNotPresent}   # tag "": the chart's appVersion (a release publishes both together)
   resync: 10m
   resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
 

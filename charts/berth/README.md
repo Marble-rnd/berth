@@ -4,8 +4,11 @@ The cluster side of berth. The berth client has no server: it creates objects wi
 (namespaces, RBAC, quotas, admission) is what actually enforces the policy.
 
 ```console
-$ helm install berth charts/berth -n default -f my-values.yaml
+$ helm install berth oci://ghcr.io/marble-rnd/charts/berth --version 0.2.0 -n berth-system-install --create-namespace -f my-values.yaml
 ```
+
+(From a checkout: `helm install berth charts/berth ...`, and set `provisioner.image` if the version in `Chart.yaml` has no published image. See
+[docs/releasing.md](../../docs/releasing.md).) The chart creates `berth-system` itself, so install the release into a different namespace.
 
 Requires Kubernetes 1.30 or later (ValidatingAdmissionPolicy is GA there). The cluster must also run user-namespace pods; see the main README.
 
@@ -16,7 +19,7 @@ Requires Kubernetes 1.30 or later (ValidatingAdmissionPolicy is GA there). The c
 - **Self-service** (`selfService.enabled`): nobody lists people. Members of `selfService.groups` (identity-provider groups) create their own
   namespace on their first `berth up`; the provisioner binds them to it. Right for people. The two can be used together.
 
-Self-service needs the `berth/berth` image for the provisioner (`docker build -t ... .` in the repository root; set `provisioner.image`), usernames
+Self-service runs the provisioner from `ghcr.io/marble-rnd/berth` (the chart defaults to the image with its own version), and needs usernames
 that are emails, and the groups in the token. On EKS, map IAM identities to users and groups with access entries.
 
 ## What it creates

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Installs charts/berth on a kind cluster and checks what it promises: a restricted user can run leases, and cannot bypass the policy.
 #   hack/test-chart.sh [kube-context]        needs: helm, kubectl, yq, bin/berth (make build), the lease image loaded into the cluster
-#   env: BERTH_IMAGE (default spike/dev-runner:2), KEEP=1 to leave the release installed
+#   env: BERTH_IMAGE (default spike/dev-runner:2), KEEP=1 to leave the release installed,
+#        SKIP_LEASES=1 to skip the checks that start a real lease (CI has no lease image); RBAC, admission and the provisioner are still checked
 set -uo pipefail
 cd "$(dirname "$0")/.."
 CTX=${1:-${BERTH_CONTEXT:-kind-berth}}
@@ -9,6 +10,7 @@ IMAGE=${BERTH_IMAGE:-spike/dev-runner:2}
 REL=berth-chart-test
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"; [ -n "${KEEP:-}" ] || helm --kube-context "$CTX" uninstall "$REL" -n default >/dev/null 2>&1' EXIT
 fails=0
+LEASES=1; [ -n "${SKIP_LEASES:-}" ] && LEASES=0
 
 kubectl --context "$CTX" get ns berth-system >/dev/null 2>&1 && { echo "berth-system already exists (hand-made policy?). Delete it first: the chart must own it." >&2; exit 2; }
 helm --kube-context "$CTX" install "$REL" charts/berth -n default -f charts/berth/ci/test-values.yaml >/dev/null || exit 1
@@ -60,12 +62,14 @@ helm template x charts/berth -f charts/berth/ci/test-values.yaml --set 'admissio
 helm template x charts/berth -f charts/berth/ci/test-values.yaml >/dev/null 2>&1; check "self-service with enforced admission renders" ok $?
 echo
 
-echo "== a restricted user runs a lease"
+echo "== a restricted user (RBAC, class, limits; a lease too unless SKIP_LEASES)"
 export KUBECONFIG="$TMP/kc-ann.yaml" BERTH_USER=ann BERTH_IMAGE="$IMAGE" BERTH_CONTEXT=$(yq '.current-context' "$TMP/kc-ann.yaml")
-timeout 180 bin/berth up tiny t1 --no-aws >/dev/null 2>&1; check "berth up as ann (RBAC, quota left alone, admission)" ok $?
-bin/berth exec t1 -- true >/dev/null 2>&1; check "berth exec as ann" ok $?
-bin/berth limits 2>&1 | grep -q 'class human'; check "berth limits reads class and policy" ok $?
-bin/berth down t1 >/dev/null 2>&1; check "berth down" ok $?
+if [ $LEASES = 1 ]; then
+  timeout 180 bin/berth up tiny t1 --no-aws >/dev/null 2>&1; check "berth up as ann (RBAC, quota left alone, admission)" ok $?
+  bin/berth exec t1 -- true >/dev/null 2>&1; check "berth exec as ann" ok $?
+fi
+out=$(bin/berth limits 2>&1); grep -q 'class human' <<<"$out"; check "berth limits reads class and policy" ok $?
+if [ $LEASES = 1 ]; then bin/berth down t1 >/dev/null 2>&1; check "berth down" ok $?; fi
 unset KUBECONFIG BERTH_USER BERTH_CONTEXT
 
 echo "== bypassing the client"
@@ -114,11 +118,19 @@ metadata: {name: $1, labels: {$2}, annotations: {$3}}
 Y
 }
 
-timeout 180 env KUBECONFIG=$JANE BERTH_IMAGE="$IMAGE" BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth up tiny j1 --no-aws >/dev/null 2>&1; check "first berth up creates the namespace, gets bound, runs a lease" ok $?
+# the first command creates her namespace and waits for the provisioner; `limits` needs no lease image, `up` also starts one
+if [ $LEASES = 1 ]; then
+  timeout 180 env KUBECONFIG=$JANE BERTH_IMAGE="$IMAGE" BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth up tiny j1 --no-aws >/dev/null 2>&1; check "first berth up creates the namespace, gets bound, runs a lease" ok $?
+else
+  timeout 120 env KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth limits >/dev/null 2>&1; check "first berth command creates the namespace and gets bound" ok $?
+fi
 [ "$(kubectl "${ADM[@]}" get ns berth-jane -o jsonpath='{.metadata.annotations.berth/subject}')" = "jane@example.com" ]; check "namespace berth-jane carries her subject" ok $?
 kubectl "${ADM[@]}" -n berth-jane get rolebinding berth-user -o jsonpath='{.subjects[*].name}' | grep -qx 'jane@example.com'; check "the provisioner bound only jane" ok $?
-env KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth exec j1 -- true >/dev/null 2>&1; check "jane can exec in her lease" ok $?
-env KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth down j1 >/dev/null 2>&1
+if [ $LEASES = 1 ]; then
+  env KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth exec j1 -- true >/dev/null 2>&1; check "jane can exec in her lease" ok $?
+  env KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth down j1 >/dev/null 2>&1
+fi
+kubectl --kubeconfig="$JANE" -n berth-jane auth can-i create pods/exec >/dev/null 2>&1; check "jane may exec in her own namespace (RBAC)" ok $?
 kubectl --kubeconfig="$CAROL" -n berth-jane get pods >/dev/null 2>&1; check "another self-service user cannot read jane's namespace" deny $?
 nsyaml berth-bob 'berth/owner: bob' 'berth/subject: jane@example.com' | policy_denies --kubeconfig="$JANE"; check "refused by admission: create another person's namespace" ok ${PIPESTATUS[1]}
 nsyaml berth-jane2 'berth/owner: jane2' 'berth/subject: jane@example.com' | policy_denies --kubeconfig="$JANE"; check "refused by admission: create a namespace with the wrong name" ok ${PIPESTATUS[1]}

@@ -8,6 +8,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 First public version.
 
 ### Added
+- CI/CD for the provisioner image and the chart: `ci.yml` builds the image and runs the chart test on kind; `release.yml` publishes a multi-arch image to GHCR with an SBOM, a provenance attestation and a vulnerability scan, and on a `v*` tag also the chart (OCI), binaries and a GitHub release. See `docs/releasing.md`.
 - Self-service principals: the first `berth up` creates `berth-<name>` (name from the person's email), a provisioner binds only that person to it, and admission limits what a person may create and set. People are not listed anywhere.
 - Class from identity-provider groups (`classes.C.groups` in the policy), read live from the cluster; two matching classes is an error.
 - `berth provisioner`, and a `Dockerfile` for the binary.
