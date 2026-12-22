@@ -10,6 +10,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Changed
 - The license is now Apache-2.0 (was MIT): the `LICENSE` file, the image label and the chart annotation.
 
+### Fixed
+- The release job listed the chart package twice and failed to create the GitHub release (found with v0.1.0-rc.1, which has a chart and image but no release).
+
 ## [0.1.0-rc.1] - 2026-12-21
 
 First public pre-release.

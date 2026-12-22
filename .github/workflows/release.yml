@@ -111,4 +111,4 @@ jobs:
           # the notes are this version's section of the changelog
           awk -v v="${VERSION}" '$0 ~ "^## \\["v"\\]" {f=1; next} f && /^## \[/ {exit} f' CHANGELOG.md > notes.md
           pre=""; case "${VERSION}" in *-*) pre="--prerelease";; esac
-          gh release create "${GITHUB_REF_NAME}" dist/berth-* dist/*.tgz dist/SHA256SUMS --title "${GITHUB_REF_NAME}" --notes-file notes.md $pre
+          gh release create "${GITHUB_REF_NAME}" dist/berth-* dist/SHA256SUMS --title "${GITHUB_REF_NAME}" --notes-file notes.md $pre
