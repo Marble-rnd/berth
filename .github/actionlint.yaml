@@ -1,0 +1,4 @@
+# Larger runners are named in the organization's settings, so actionlint cannot know them.
+self-hosted-runner:
+  labels:
+    - ubuntu-latest-16cores
