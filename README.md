@@ -6,8 +6,9 @@
 laptop. The pod runs **Docker without privileges** (rootless, in a user namespace), starts in seconds, and ends itself when the last shell closes.
 It is one static binary and a few ConfigMaps. There is no server to run.
 
-> **Status: alpha.** It works end to end (see [Tested](#tested)) but the cluster side is not hardened yet: berth refuses any cluster that is not a
-> [kind](https://kind.sigs.k8s.io/) cluster unless you set `BERTH_ALLOW_REMOTE=1`. See [Roadmap](#roadmap).
+> **Status: alpha.** It works end to end (see [Tested](#tested)) and the Helm chart enforces the policy on the cluster, but it has only been run
+> on [kind](https://kind.sigs.k8s.io/). On any other cluster berth acts only on a context you name (`BERTH_CONTEXT=...` or `--context`), not on
+> whatever your current kubectl context happens to be. See [Roadmap](#roadmap).
 
 ```console
 $ berth up 4cores work

@@ -5,6 +5,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Changed
+- A cluster that is not kind is used when you name it (`BERTH_CONTEXT` or `--context`). Before, any non-kind cluster needed `BERTH_ALLOW_REMOTE=1`, even a named one. When you name nothing and the current kubectl context is not kind, berth still refuses, now saying which context it is and how to confirm it; `BERTH_ALLOW_REMOTE=1` still confirms the current context. The shell client follows the same rule.
+
 ### Added
 - Private lease images: `image_pull_secrets` in the policy, and the provisioner copies the named Secrets from `berth-system` into every berth namespace and keeps them equal to the source, so a rotated credential propagates. The client adds them to lease pods. The chart gets `pullSecret` with three sources: a plain Secret (`secret.create`), an ExternalSecret, or one you make yourself. The provisioner gets write access to Secrets one namespace at a time (`berth-pull-sync`), not cluster-wide. The provisioner now also runs without self-service when only `pullSecret` is on. A new admission policy, `berth-provisioner-scope`, limits what the provisioner itself may create (role bindings only in `berth-<name>` namespaces and only to `berth-user` or `berth-pull-sync`; only the pull secret as a Secret), and its Secret access is limited to the pull secret by name.
 

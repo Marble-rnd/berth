@@ -91,6 +91,17 @@ bound one namespace at a time, so it cannot read Secrets cluster-wide.
 `berth-user` role lets a person read Secrets there. So the token must be able to read the lease image and nothing else: use a machine user that has
 read access to that one package, not a personal token that can read every private package. With ECR on EKS, node IAM roles pull without any secret.
 
+## EKS
+
+Map IAM identities with [access entries](https://docs.aws.amazon.com/eks/latest/userguide/access-entries.html): `kubernetesGroups` on the entry give the
+groups that `selfService.groups` and the policy's `classes.*.groups` match on, and a role (for example an IAM Identity Center permission set) can
+be bound as a `principals[].subjects` entry.
+
+**Known limitation: self-service by email.** berth names a person's namespace from a Kubernetes username that is an email. EKS cannot give a role
+session such a username: a custom username that uses `{{SessionNameRaw}}` must have a colon before it (`prefix:jane@example.com`), and the
+default username is an ARN. berth does not accept a prefixed username yet, so on EKS use listed `principals` for now, or add an identity provider
+(OIDC) whose username claim is the email. See the CHANGELOG for when prefixed usernames are supported.
+
 ## Notes
 
 - The chart owns `berth-system`. If the policy was applied by hand (`berth policy apply`), delete that namespace first: Helm will not adopt it.

@@ -47,5 +47,9 @@ A value above the policy maximum is clamped, with a note.
 
 `BERTH_CONTEXT` (kubeconfig context), `BERTH_USER` (the principal; default `$USER`), `BERTH_IMAGE`, `BERTH_WORKDIR` (default
 `/home/runner/work`; must be under `/home/runner`), `BERTH_WORK_SIZE`, `BERTH_HOME_SIZE`, `BERTH_HOME_SC`, `BERTH_HOME_ACCESS`,
-`BERTH_HOST_GATEWAY`, `BERTH_JOB_KEEP`, `BERTH_QUIET`, `BERTH_ALLOW_REMOTE`, and `BERTH_MAX_PODS`, `BERTH_MAX_CPU`, `BERTH_MAX_MEM`,
+`BERTH_HOST_GATEWAY`, `BERTH_JOB_KEEP`, `BERTH_QUIET`, and `BERTH_MAX_PODS`, `BERTH_MAX_CPU`, `BERTH_MAX_MEM`,
 `BERTH_MAX_STORAGE` (quota used when the policy sets none).
+
+**Which cluster berth acts on.** A kind cluster is always fine. Any other cluster is used when you name it (`BERTH_CONTEXT`, or `--context`).
+If you name nothing and your current kubectl context is not kind, berth refuses and says which context it was: it is easy to be in staging or
+production without noticing, and `berth up` creates a namespace and a pod. `BERTH_ALLOW_REMOTE=1` confirms the current context instead.

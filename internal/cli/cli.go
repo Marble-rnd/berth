@@ -52,27 +52,30 @@ func principal() string {
 	return "unknown"
 }
 
-// manager connects to the cluster. berth refuses clusters that are not kind unless told otherwise: this is a spike with real credentials in it.
+// checkContext decides whether berth may act on a cluster. A kind cluster is always fine. Any other cluster is fine when the person named it
+// (BERTH_CONTEXT or --context): that is a choice. A cluster that is only the current kubectl context is refused, because it is easy to be
+// in the wrong one (staging, production) and `berth up` creates a namespace and a pod. BERTH_ALLOW_REMOTE=1 confirms the current context.
+func checkContext(ctx string, explicit, allowRemote bool) error {
+	if ctx == "" || strings.HasPrefix(ctx, "kind-") || explicit || allowRemote {
+		return nil
+	}
+	return fmt.Errorf("your current kubectl context is '%s', which is not a kind cluster. Name the cluster you mean with BERTH_CONTEXT='%s' (or --context), "+
+		"or set BERTH_ALLOW_REMOTE=1 to use the current context", ctx, ctx)
+}
+
+// manager connects to the cluster.
 func (a *app) manager() (*lease.Manager, error) {
 	name := a.contextName
 	if name == "" {
 		name = os.Getenv("BERTH_CONTEXT")
 	}
-	refuse := func(ctx string) error {
-		if ctx != "" && !strings.HasPrefix(ctx, "kind-") && os.Getenv("BERTH_ALLOW_REMOTE") != "1" {
-			return fmt.Errorf("context '%s' is not a kind cluster; set BERTH_CONTEXT=kind-... (or BERTH_ALLOW_REMOTE=1 to really use it)", ctx)
-		}
-		return nil
-	}
-	// an explicit context is judged by its name, before anything connects; the current context is judged once it is known
-	if err := refuse(name); err != nil {
-		return nil, err
-	}
+	allow := os.Getenv("BERTH_ALLOW_REMOTE") == "1"
 	kc, err := kube.New(name)
 	if err != nil {
 		return nil, err
 	}
-	if err := refuse(kc.Context); err != nil {
+	// with no name given the context in use is the kubeconfig's current one, known only after connecting; nothing is changed before this check
+	if err := checkContext(kc.Context, name != "", allow); err != nil {
 		return nil, err
 	}
 	m := lease.NewManager(kc, principal(), os.Stdout, os.Stderr)

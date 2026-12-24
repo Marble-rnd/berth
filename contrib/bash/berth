@@ -28,7 +28,8 @@ if [ -z "${BASH_VERSINFO:-}" ] || [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
 fi
 set -euo pipefail
 CTX=${BERTH_CONTEXT:-$(kubectl config current-context)}
-guard_ctx() { [[ $CTX == kind-* || ${BERTH_ALLOW_REMOTE:-} == 1 ]] || { echo "berth: context '$CTX' is not a kind cluster; set BERTH_CONTEXT=kind-berth (or BERTH_ALLOW_REMOTE=1 to really use it)" >&2; exit 1; }; }
+# kind is always fine, and so is a cluster you named (BERTH_CONTEXT); the kubeconfig's current context on any other cluster is refused: it is easy to be in the wrong one
+guard_ctx() { [[ $CTX == kind-* || -n ${BERTH_CONTEXT:-} || ${BERTH_ALLOW_REMOTE:-} == 1 ]] || { echo "berth: your current kubectl context is '$CTX', which is not a kind cluster. Name the cluster you mean with BERTH_CONTEXT='$CTX', or set BERTH_ALLOW_REMOTE=1 to use the current context" >&2; exit 1; }; }
 IMAGE=${BERTH_IMAGE:-ghcr.io/marble-rnd/berth-base:latest}
 WORKDIR=${BERTH_WORKDIR:-/home/runner/work}   # where the ephemeral work volume is mounted; must be under /home/runner
 case $WORKDIR in /home/runner/?*) ;; *) echo "berth: BERTH_WORKDIR must be under /home/runner (got $WORKDIR)" >&2; exit 1;; esac
