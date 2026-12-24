@@ -6,6 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ## [0.1.0-rc.4] - 2026-12-24
+
 ### Added
 - `tun_path` in the policy, and the chart's `tunDevice` DaemonSet: on a real node a user-namespace pod cannot mount `/dev/net/tun` (devtmpfs cannot be idmapped), so the device is made on the node's root disk (`/var/lib/berth-dev/net/tun`) and the lease mounts it from there. Admission allows exactly that path. Not `/run`: it is mounted `nodev`, so the device mounts but cannot be opened. Found and verified on EKS (AL2023, kernel 6.18); kind was never affected.
 
