@@ -51,3 +51,18 @@ admission:
   validationActions: [Deny]
   # Image prefixes lease pods may use, e.g. ["123456789012.dkr.ecr.us-east-2.amazonaws.com/custom-images/"]. Empty: any image.
   allowedImagePrefixes: []
+
+# Credential for pulling lease images from a private registry (for example private GHCR). The chart makes one dockerconfigjson Secret,
+# berth-system/<name>, that the cluster keeps in step with a secret store; the provisioner copies it into each berth namespace
+# and the policy lists it under imagePullSecrets, so lease pods can pull.
+pullSecret:
+  name: berth-pull
+  registry: ghcr.io
+  username: berth            # GHCR accepts any user name with a token; ECR-style registries need the real one
+  # External Secrets Operator reads the token from the store. Needs the external-secrets CRDs, so it is off by default (kind has none).
+  externalSecret:
+    enabled: false
+    store: {kind: ClusterSecretStore, name: vault-backend}
+    key: ""                  # the path in the store, e.g. workers/berth-system/berth-ghcr-pull (the store's mount, kv, is not part of it)
+    property: token          # the field of that secret that holds the token
+    refreshInterval: 1h

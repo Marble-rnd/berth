@@ -5,6 +5,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+- Chart: `pullSecret.externalSecret` makes an External Secrets `ExternalSecret` that builds a registry credential (`berth-system/berth-pull`, a dockerconfigjson) from a secret store such as Vault, for pulling lease images from a private registry. Off by default.
+
 ## [0.1.0-rc.2] - 2026-12-21
 
 ### Changed
