@@ -1,0 +1,58 @@
+{{- /* Makes the tun device where a user-namespace pod can mount it. On a real node /dev is devtmpfs, which cannot be idmapped, so a lease cannot
+       mount /dev/net/tun (runc: "failed to set MOUNT_ATTR_IDMAP"). This DaemonSet creates the device node on a tmpfs (/run) on every node it runs
+       on, and the policy's tun_path points the lease at it. It needs no privilege beyond the MKNOD capability and write access to one directory. */ -}}
+{{- if .Values.tunDevice.enabled }}
+{{- $t := .Values.tunDevice }}
+{{- if not (.Values.policy | default dict).tun_path }}
+{{- fail "tunDevice.enabled needs policy.tun_path (the path the lease mounts the device from, for example /run/berth-dev/net/tun)" }}
+{{- end }}
+{{- $dir := dir (dir .Values.policy.tun_path) }}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: berth-tun
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: berth-tun, app.kubernetes.io/instance: {{ .Release.Name }}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: berth-tun, app.kubernetes.io/instance: {{ .Release.Name }}}
+    spec:
+      {{- with $t.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      tolerations:
+        {{- toYaml ($t.tolerations | default (list (dict "operator" "Exists"))) | nindent 8 }}
+      priorityClassName: system-node-critical
+      initContainers:
+        - name: mknod
+          image: {{ $t.image | quote }}
+          command:
+            - sh
+            - -ec
+            - |
+              d=/node{{ $dir }}
+              mkdir -p "$d/net"
+              [ -e "$d/net/tun" ] || mknod "$d/net/tun" c 10 200
+              chmod 666 "$d/net/tun"
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL], add: [MKNOD, CHOWN, DAC_OVERRIDE, FOWNER]}
+          volumeMounts:
+            - {name: node, mountPath: /node{{ $dir }}}
+          resources: {requests: {cpu: 5m, memory: 8Mi}, limits: {memory: 32Mi}}
+      containers:
+        - name: pause
+          image: {{ $t.pauseImage | quote }}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 1m, memory: 4Mi}, limits: {memory: 16Mi}}
+      volumes:
+        - name: node
+          hostPath: {path: {{ $dir | quote }}, type: DirectoryOrCreate}
+{{- end }}

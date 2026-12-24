@@ -138,7 +138,7 @@ func (m *Manager) Up(ctx context.Context, o UpOptions) error {
 		Name: o.Name, Tier: o.Tier, Who: m.Who, Namespace: m.NS, Image: image,
 		Home: o.Home, Local: m.KC.IsLocal(), Limits: limits, Region: d.AWS.Region,
 		WorkSize: m.Getenv("BERTH_WORK_SIZE"), WorkDir: m.Getenv("BERTH_WORKDIR"), HostGateway: m.Getenv("BERTH_HOST_GATEWAY"),
-		HasDelegation: rawCfg != "", FileEnv: map[string]string{}, ImagePullSecrets: pr.Policy.PullSecrets(),
+		HasDelegation: rawCfg != "", FileEnv: map[string]string{}, ImagePullSecrets: pr.Policy.PullSecrets(), TunPath: pr.Policy.TunHostPath(),
 	}
 
 	// --- AWS credentials

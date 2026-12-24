@@ -44,8 +44,11 @@ spec:
       message: "a lease may not use the host network, PID or IPC namespace"
     - expression: {{ "variables.containers.all(c, !has(c.securityContext) || ((!has(c.securityContext.privileged) || !c.securityContext.privileged) && (!has(c.securityContext.capabilities) || !has(c.securityContext.capabilities.add) || size(c.securityContext.capabilities.add) == 0)))" | toJson }}
       message: "a lease may not be privileged or add capabilities"
-    - expression: {{ "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath) || v.hostPath.path == '/dev/net/tun')" | toJson }}
-      message: "the only hostPath a lease may mount is /dev/net/tun"
+{{- /* The tun device is the only hostPath a lease may mount: /dev/net/tun, or the path the policy names (tun_path). */}}
+{{- $tun := list "/dev/net/tun" }}
+{{- if (.Values.policy | default dict).tun_path }}{{- $tun = append $tun .Values.policy.tun_path }}{{- end }}
+    - expression: {{ printf "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath) || v.hostPath.path in %s)" ($tun | toJson | replace "\"" "'") | toJson }}
+      message: {{ printf "the only hostPath a lease may mount is the tun device (%s)" (join ", " $tun) | quote }}
     - expression: {{ "variables.tier in variables.allowedTiers" | toJson }}
       messageExpression: {{ "'tier \"' + variables.tier + '\" is not allowed for class \"' + variables.class + '\" (label berth/tier, see berth limits)'" | toJson }}
     - expression: {{ "has(object.spec.activeDeadlineSeconds) && object.spec.activeDeadlineSeconds <= duration(variables.maxTTL[(variables.class + '/' + variables.tier) in variables.maxTTL ? variables.class + '/' + variables.tier : '*/' + variables.tier]).getSeconds() + 60" | toJson }}

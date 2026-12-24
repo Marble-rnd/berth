@@ -68,6 +68,23 @@ See [values.yaml](values.yaml). `principals[].subjects` take Kubernetes `User`, 
 users or groups with access entries. `policy:` is the document `berth policy apply` takes ([docs/policy.md](../../docs/policy.md)); durations are
 seconds or `30s` / `5m` / `8h`.
 
+## The tun device on real nodes
+
+Rootless Docker needs `/dev/net/tun`. A user-namespace pod cannot mount it from the node's `/dev`: that is devtmpfs, which cannot be idmapped, and
+runc fails with `failed to set MOUNT_ATTR_IDMAP on /dev/net/tun`. kind is not affected, because `/dev` in a kind node is a tmpfs. On EKS and other
+real clusters, put the device on a tmpfs and point the policy at it:
+
+```yaml
+policy:
+  tun_path: /run/berth-dev/net/tun
+tunDevice:
+  enabled: true              # a DaemonSet that creates the device node on every node (MKNOD, write access to /run/berth-dev only)
+  nodeSelector: {}           # for example {role: lease}
+```
+
+Or create the node yourself in the node image or user data, and leave `tunDevice` off. Admission allows exactly `/dev/net/tun` and `tun_path` as a
+`hostPath`.
+
 ## Private lease images
 
 If the lease image is in a private registry (for example private GHCR), set `pullSecret`. The chart then keeps one registry credential,

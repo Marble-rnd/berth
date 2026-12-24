@@ -156,7 +156,12 @@ func LintPolicy(raw []byte) []string {
 		return []string{"not valid YAML: " + err.Error()}
 	}
 	var w []string
-	w = append(w, unknownKeys(top, "", "defaults", "classes", "image_pull_secrets")...)
+	w = append(w, unknownKeys(top, "", "defaults", "classes", "image_pull_secrets", "tun_path")...)
+	if tp, ok := top["tun_path"]; ok {
+		if s, _ := tp.(string); !strings.HasPrefix(s, "/") {
+			w = append(w, "tun_path must be an absolute path on the node")
+		}
+	}
 	for _, v := range asList(top["image_pull_secrets"]) {
 		n, _ := v.(string)
 		if errs := validation.IsDNS1123Subdomain(n); len(errs) > 0 {

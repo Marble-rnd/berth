@@ -128,3 +128,20 @@ func TestLintImage(t *testing.T) {
 		t.Errorf("an empty image should warn once: %v", w)
 	}
 }
+
+func TestTunPath(t *testing.T) {
+	var none *Policy
+	if none.TunHostPath() != "/dev/net/tun" {
+		t.Error("no policy: the default path")
+	}
+	p, _ := ParsePolicy([]byte("tun_path: /run/berth-dev/net/tun\n"))
+	if p.TunHostPath() != "/run/berth-dev/net/tun" {
+		t.Errorf("got %q", p.TunHostPath())
+	}
+	if w := LintPolicy([]byte("tun_path: /run/x\n")); len(w) != 0 {
+		t.Errorf("valid path warned: %v", w)
+	}
+	if w := LintPolicy([]byte("tun_path: relative/path\n")); len(w) != 1 {
+		t.Errorf("a relative path should warn once: %v", w)
+	}
+}

@@ -269,3 +269,34 @@ func TestImageIsTheClustersChoice(t *testing.T) {
 		t.Errorf("a policy without an image must say so: %v", err)
 	}
 }
+
+func TestTunDeviceHostPathFollowsThePolicy(t *testing.T) {
+	hostPath := func(p Params) string {
+		pod, err := BuildPod(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range pod.Spec.Volumes {
+			if v.Name == "tun" {
+				return v.HostPath.Path
+			}
+		}
+		t.Fatal("no tun volume")
+		return ""
+	}
+	if got := hostPath(base()); got != "/dev/net/tun" {
+		t.Errorf("default = %q", got)
+	}
+	p := base()
+	p.TunPath = "/run/berth-dev/net/tun"
+	if got := hostPath(p); got != "/run/berth-dev/net/tun" {
+		t.Errorf("policy path = %q", got)
+	}
+	// inside the pod the device is always where Docker expects it
+	pod, _ := BuildPod(p)
+	for _, m := range pod.Spec.Containers[0].VolumeMounts {
+		if m.Name == "tun" && m.MountPath != "/dev/net/tun" {
+			t.Errorf("mounted at %q", m.MountPath)
+		}
+	}
+}

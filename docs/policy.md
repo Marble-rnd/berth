@@ -36,6 +36,10 @@ classes:
       16cores: { ttl: 30m, max_ttl: 1h }
 ```
 
+`tun_path:` (top level) is where on the node the lease mounts `/dev/net/tun` from; the default is `/dev/net/tun`. On a real node (EKS and others) `/dev` is
+devtmpfs, which cannot be idmapped, so a user-namespace pod cannot mount from it. Put the device on a tmpfs and name it here, for example
+`/run/berth-dev/net/tun`; the chart's `tunDevice` DaemonSet creates it on every node. Admission then allows exactly that path as a `hostPath`.
+
 `image:` is the lease image (`defaults.image`, or per class or tier). The client uses it and nobody picks their own: there is no flag or variable
 for it (except `BERTH_IMAGE` on a kind cluster, to try an image that is not in a policy yet). The chart makes admission allow exactly the images a
 policy names. With no image in the policy `berth up` says so; there is no built-in default.

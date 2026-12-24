@@ -62,6 +62,9 @@ echo "== the chart refuses unsafe combinations"
 helm template x charts/berth -f charts/berth/ci/test-values.yaml --set admission.enabled=false >/dev/null 2>&1; check "self-service without admission does not render" deny $?
 helm template x charts/berth -f charts/berth/ci/test-values.yaml --set 'admission.validationActions={Warn}' >/dev/null 2>&1; check "self-service with admission only warning does not render" deny $?
 helm template x charts/berth -f charts/berth/ci/test-values.yaml >/dev/null 2>&1; check "self-service with enforced admission renders" ok $?
+helm template x charts/berth -f charts/berth/ci/test-values.yaml --set tunDevice.enabled=true >/dev/null 2>&1; check "tunDevice without policy.tun_path does not render" deny $?
+helm template x charts/berth -f charts/berth/ci/test-values.yaml --set tunDevice.enabled=true --set policy.tun_path=/run/berth-dev/net/tun >/dev/null 2>&1; check "tunDevice with policy.tun_path renders" ok $?
+helm template x charts/berth -f charts/berth/ci/test-values.yaml --set policy.tun_path=/run/berth-dev/net/tun -s templates/admission.yaml | grep -q "'/dev/net/tun','/run/berth-dev/net/tun'"; check "admission allows exactly the policy's tun path as a hostPath" ok $?
 echo
 
 echo "== a restricted user (RBAC, class, limits; a lease too unless SKIP_LEASES)"

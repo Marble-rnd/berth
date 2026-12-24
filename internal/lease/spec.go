@@ -76,6 +76,7 @@ type Params struct {
 	WorkDir                           string // where the ephemeral work volume is mounted; under /home/runner
 	HostGateway                       string
 	ImagePullSecrets                  []string // Secrets in the namespace, from the policy
+	TunPath                           string   // where on the node the tun device is mounted from; empty is /dev/net/tun
 }
 
 const initScript = `rm -rf /home/runner/.run; mkdir -p /home/runner/.local/share/docker "$BERTH_WORKDIR"
@@ -165,7 +166,7 @@ func BuildPod(p Params) (*corev1.Pod, error) {
 		{Name: "docker-data", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 		{Name: "work", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &workSize}}},
 		{Name: "gen", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumMemory, SizeLimit: &genSize}}},
-		{Name: "tun", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/dev/net/tun", Type: ptr.To(corev1.HostPathCharDev)}}},
+		{Name: "tun", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: tunHostPath(p.TunPath), Type: ptr.To(corev1.HostPathCharDev)}}},
 		{Name: "docker-config", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
 			LocalObjectReference: corev1.LocalObjectReference{Name: "docker-" + p.Name}, DefaultMode: ptr.To(int32(0o444))}}},
 	}
@@ -286,4 +287,11 @@ func pullRefs(names []string) []corev1.LocalObjectReference {
 		refs = append(refs, corev1.LocalObjectReference{Name: n})
 	}
 	return refs
+}
+
+func tunHostPath(p string) string {
+	if p == "" {
+		return config.DefaultTunPath
+	}
+	return p
 }

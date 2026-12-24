@@ -5,6 +5,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+- `tun_path` in the policy, and the chart's `tunDevice` DaemonSet: on a real node a user-namespace pod cannot mount `/dev/net/tun` (devtmpfs cannot be idmapped), so the device is made on a tmpfs (`/run/berth-dev/net/tun`) and the lease mounts it from there. Admission allows exactly that path. Found on EKS (AL2023, kernel 6.18); kind was never affected.
+
+### Fixed
+- `berth up` no longer gives up after 30 seconds on an unschedulable pod: on an autoscaled cluster that is the normal first state. It waits up to 4 minutes for a node and says what it is waiting for; the overall start timeout is 10 minutes.
+
 ## [0.1.0-rc.3] - 2026-12-24
 
 ### Added
