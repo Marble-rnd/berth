@@ -64,6 +64,9 @@ jobs:
           provenance: mode=max
       - name: scan the pushed image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          # the pushed index holds this architecture only (plus attestations); Trivy looks for amd64 unless told
+          TRIVY_PLATFORM: linux/${{ matrix.arch }}
         with:
           image-ref: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
           severity: CRITICAL,HIGH
