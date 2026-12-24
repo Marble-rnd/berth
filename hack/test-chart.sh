@@ -13,7 +13,7 @@ fails=0
 LEASES=1; [ -n "${SKIP_LEASES:-}" ] && LEASES=0
 
 kubectl --context "$CTX" get ns berth-system >/dev/null 2>&1 && { echo "berth-system already exists (hand-made policy?). Delete it first: the chart must own it." >&2; exit 2; }
-helm --kube-context "$CTX" install "$REL" charts/berth -n default -f charts/berth/ci/test-values.yaml >/dev/null || exit 1
+helm --kube-context "$CTX" install "$REL" charts/berth -n default -f charts/berth/ci/test-values.yaml --set policy.defaults.image="$IMAGE" >/dev/null || exit 1
 # the pull secret: a real cluster gets it from External Secrets; the test values make a plain Secret (pullSecret.secret) with token-1
 pullcfg() { printf '{"auths":{"ghcr.io":{"username":"berth","password":"%s"}}}' "$1"; }
 # policies take effect a moment after they are created: wait until the API server has observed every one, then a little more
@@ -122,12 +122,15 @@ Y
 
 # the first command creates her namespace and waits for the provisioner; `limits` needs no lease image, `up` also starts one
 if [ $LEASES = 1 ]; then
-  timeout 180 env KUBECONFIG=$JANE BERTH_IMAGE="$IMAGE" BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth up tiny j1 --no-aws >/dev/null 2>&1; check "first berth up creates the namespace, gets bound, runs a lease" ok $?
+  # no BERTH_IMAGE: the lease runs the image the policy names
+  timeout 180 env -u BERTH_IMAGE KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth up tiny j1 --no-aws >/dev/null 2>&1; check "first berth up creates the namespace, gets bound, runs a lease from the policy's image" ok $?
 [ "$(kubectl "${ADM[@]}" -n berth-jane get pod -l berth/lease=j1 -o jsonpath='{.items[0].spec.imagePullSecrets[0].name}')" = berth-pull ]; check "the lease pod pulls with the policy's pull secret" ok $?
+[ "$(kubectl "${ADM[@]}" -n berth-jane get pod -l berth/lease=j1 -o jsonpath='{.items[0].spec.containers[0].image}')" = "$IMAGE" ]; check "the lease pod runs the policy's image" ok $?
 else
   timeout 120 env KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth limits >/dev/null 2>&1; check "first berth command creates the namespace and gets bound" ok $?
 fi
 [ "$(kubectl "${ADM[@]}" get ns berth-jane -o jsonpath='{.metadata.annotations.berth/subject}')" = "jane@example.com" ]; check "namespace berth-jane carries her subject" ok $?
+env -u BERTH_IMAGE KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth limits 2>&1 | grep -q "$IMAGE"; check "berth limits shows the image from the policy" ok $?
 kubectl "${ADM[@]}" -n berth-jane get rolebinding berth-user -o jsonpath='{.subjects[*].name}' | grep -qx 'jane@example.com'; check "the provisioner bound only jane" ok $?
 if [ $LEASES = 1 ]; then
   env KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth exec j1 -- true >/dev/null 2>&1; check "jane can exec in her lease" ok $?

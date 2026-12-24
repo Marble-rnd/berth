@@ -45,10 +45,13 @@ A value above the policy maximum is clamped, with a note.
 
 ## Environment variables of the client
 
-`BERTH_CONTEXT` (kubeconfig context), `BERTH_USER` (the principal; default `$USER`), `BERTH_IMAGE`, `BERTH_WORKDIR` (default
+`BERTH_CONTEXT` (kubeconfig context), `BERTH_USER` (the principal; default `$USER`), `BERTH_WORKDIR` (default
 `/home/runner/work`; must be under `/home/runner`), `BERTH_WORK_SIZE`, `BERTH_HOME_SIZE`, `BERTH_HOME_SC`, `BERTH_HOME_ACCESS`,
 `BERTH_HOST_GATEWAY`, `BERTH_JOB_KEEP`, `BERTH_QUIET`, and `BERTH_MAX_PODS`, `BERTH_MAX_CPU`, `BERTH_MAX_MEM`,
 `BERTH_MAX_STORAGE` (quota used when the policy sets none).
+
+**The lease image** comes from the policy (`image:`, see [policy.md](policy.md)), never from the person. `BERTH_IMAGE` is honored only on a kind
+cluster, to try an image that is not in a policy yet; anywhere else it is ignored and `berth up` says so.
 
 **Which cluster berth acts on.** A kind cluster is always fine. Any other cluster is used when you name it (`BERTH_CONTEXT`, or `--context`).
 If you name nothing and your current kubectl context is not kind, berth refuses and says which context it was: it is easy to be in staging or

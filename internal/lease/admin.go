@@ -234,7 +234,7 @@ func (m *Manager) ShowLimits(ctx context.Context, only string) error {
 	}
 	fmt.Fprintf(m.Out, "principal %s · class %s · policy: %s\n", m.Who, pr.Class, src)
 	tw := tabwriter.NewWriter(m.Out, 0, 4, 3, ' ', 0)
-	fmt.Fprintln(tw, "  TIER\tGRACE\tIDLE\tTTL\tALLOWED")
+	fmt.Fprintln(tw, "  TIER\tGRACE\tIDLE\tTTL\tALLOWED\tIMAGE")
 	tiers := []string{"tiny", "4cores", "16cores"}
 	if only != "" {
 		tiers = []string{only}
@@ -252,7 +252,11 @@ func (m *Manager) ShowLimits(ctx context.Context, only string) error {
 		if !pr.Policy.AllowedTier(pr.Class, t) {
 			allowed = "NO"
 		}
-		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s (max %s)\t%s\n", t, config.FormatSeconds(l.Grace), config.FormatSeconds(l.Idle), config.FormatSeconds(l.TTL), config.FormatSeconds(l.MaxTTL), allowed)
+		img, ierr := m.ImageFor(pr, t)
+		if ierr != nil {
+			img = "none (the policy names no image)"
+		}
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s (max %s)\t%s\t%s\n", t, config.FormatSeconds(l.Grace), config.FormatSeconds(l.Idle), config.FormatSeconds(l.TTL), config.FormatSeconds(l.MaxTTL), allowed, img)
 	}
 	return tw.Flush()
 }

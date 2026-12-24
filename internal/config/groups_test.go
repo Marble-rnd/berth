@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -76,5 +77,54 @@ func TestLintPullSecretNames(t *testing.T) {
 	}
 	if w := LintPolicy([]byte("image_pull_secrets: [Not_Valid]\n")); len(w) != 1 {
 		t.Errorf("an invalid name should warn once: %v", w)
+	}
+}
+
+func TestImageComesFromTheMostSpecificScope(t *testing.T) {
+	p, err := ParsePolicy([]byte(`
+defaults:
+  image: img/default:1
+  tiers:
+    16cores: {image: img/big:1}
+classes:
+  agent:
+    image: img/agent:1
+    tiers:
+      16cores: {image: img/agent-big:1}
+  human: {}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ class, tier, want string }{
+		{"human", "tiny", "img/default:1"},      // defaults
+		{"human", "16cores", "img/big:1"},       // defaults.tiers
+		{"agent", "tiny", "img/agent:1"},        // the class
+		{"agent", "16cores", "img/agent-big:1"}, // class.tiers beats everything
+		{"unknown", "tiny", "img/default:1"},    // a class the policy does not list
+	} {
+		if got := p.ImageFor(c.class, c.tier); got != c.want {
+			t.Errorf("%s/%s: got %q, want %q", c.class, c.tier, got, c.want)
+		}
+	}
+	want := []string{"img/agent-big:1", "img/agent:1", "img/big:1", "img/default:1"}
+	if got := p.Images(); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("Images() = %v, want %v", got, want)
+	}
+}
+
+func TestNoPolicyNoImage(t *testing.T) {
+	var p *Policy
+	if p.ImageFor("human", "tiny") != "" || len(p.Images()) != 0 {
+		t.Error("no policy must name no image")
+	}
+}
+
+func TestLintImage(t *testing.T) {
+	if w := LintPolicy([]byte("defaults: {image: a/b:1}\nclasses: {agent: {tiers: {tiny: {image: c/d:2}}}}\n")); len(w) != 0 {
+		t.Errorf("valid images warned: %v", w)
+	}
+	if w := LintPolicy([]byte("defaults: {image: \"\"}\n")); len(w) != 1 {
+		t.Errorf("an empty image should warn once: %v", w)
 	}
 }

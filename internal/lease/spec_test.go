@@ -1,12 +1,14 @@
 package lease
 
 import (
+	"io"
 	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/Marble-rnd/berth/internal/config"
+	"github.com/Marble-rnd/berth/internal/kube"
 )
 
 func base() Params {
@@ -230,5 +232,40 @@ func TestPodPullsWithThePolicysSecrets(t *testing.T) {
 	}
 	if len(pod.Spec.ImagePullSecrets) != 1 || pod.Spec.ImagePullSecrets[0].Name != "berth-pull" {
 		t.Fatalf("imagePullSecrets = %v", pod.Spec.ImagePullSecrets)
+	}
+}
+
+func TestImageIsTheClustersChoice(t *testing.T) {
+	pol, err := config.ParsePolicy([]byte("defaults: {image: reg/policy:1}\nclasses: {agent: {image: reg/agent:1}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	human := &Principal{Class: "human", Policy: pol}
+	agent := &Principal{Class: "agent", Policy: pol}
+
+	// a remote cluster: the person's BERTH_IMAGE is not used, and the person is told
+	t.Setenv("BERTH_IMAGE", "docker.io/anything")
+	m := NewManager(&kube.Client{Context: "arn:aws:eks:us-east-2:1:cluster/x"}, "u", io.Discard, io.Discard)
+	if m.Image != "" || !m.ImageEnvIgnored {
+		t.Fatalf("remote: Image=%q ignored=%v", m.Image, m.ImageEnvIgnored)
+	}
+	if img, err := m.ImageFor(human, "tiny"); err != nil || img != "reg/policy:1" {
+		t.Errorf("human: %q, %v", img, err)
+	}
+	if img, _ := m.ImageFor(agent, "tiny"); img != "reg/agent:1" {
+		t.Errorf("agent: %q", img)
+	}
+
+	// kind: the override tries an image that is not in a policy yet
+	k := NewManager(&kube.Client{Context: "kind-berth"}, "u", io.Discard, io.Discard)
+	if img, _ := k.ImageFor(human, "tiny"); img != "docker.io/anything" {
+		t.Errorf("kind: %q", img)
+	}
+
+	// no image anywhere: an error that says where to set it, never a guessed default
+	t.Setenv("BERTH_IMAGE", "")
+	r := NewManager(&kube.Client{Context: "arn:aws:eks:us-east-2:1:cluster/x"}, "u", io.Discard, io.Discard)
+	if _, err := r.ImageFor(&Principal{Class: "human"}, "tiny"); err == nil || !strings.Contains(err.Error(), "image:") {
+		t.Errorf("a policy without an image must say so: %v", err)
 	}
 }

@@ -6,6 +6,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Changed
+- The lease image is part of the policy: `image:` in `defaults`, a class or a tier (the most specific wins). The client takes it from there; `berth limits` shows it. `BERTH_IMAGE` is now honored only on a kind cluster, to try an image that is not in a policy yet, and is ignored (with a note) elsewhere. The built-in default image is gone: a policy without an image makes `berth up` say so. The chart's admission policy allows exactly the images the policy names, plus `admission.allowedImagePrefixes`.
+
+### Changed
 - A cluster that is not kind is used when you name it (`BERTH_CONTEXT` or `--context`). Before, any non-kind cluster needed `BERTH_ALLOW_REMOTE=1`, even a named one. When you name nothing and the current kubectl context is not kind, berth still refuses, now saying which context it is and how to confirm it; `BERTH_ALLOW_REMOTE=1` still confirms the current context. The shell client follows the same rule.
 
 ### Added

@@ -30,7 +30,6 @@ set -euo pipefail
 CTX=${BERTH_CONTEXT:-$(kubectl config current-context)}
 # kind is always fine, and so is a cluster you named (BERTH_CONTEXT); the kubeconfig's current context on any other cluster is refused: it is easy to be in the wrong one
 guard_ctx() { [[ $CTX == kind-* || -n ${BERTH_CONTEXT:-} || ${BERTH_ALLOW_REMOTE:-} == 1 ]] || { echo "berth: your current kubectl context is '$CTX', which is not a kind cluster. Name the cluster you mean with BERTH_CONTEXT='$CTX', or set BERTH_ALLOW_REMOTE=1 to use the current context" >&2; exit 1; }; }
-IMAGE=${BERTH_IMAGE:-ghcr.io/marble-rnd/berth-base:latest}
 WORKDIR=${BERTH_WORKDIR:-/home/runner/work}   # where the ephemeral work volume is mounted; must be under /home/runner
 case $WORKDIR in /home/runner/?*) ;; *) echo "berth: BERTH_WORKDIR must be under /home/runner (got $WORKDIR)" >&2; exit 1;; esac
 WHO=$(printf %s "${BERTH_USER:-$USER}" | tr 'A-Z_.' 'a-z--' | tr -cd 'a-z0-9-')
@@ -334,6 +333,11 @@ printf %s "$BERTH_LINKS" | while IFS="|" read -r l t; do [ -n "$l" ] || continue
   if [ -e "$l" ] && [ ! -L "$l" ]; then echo "berth: $l exists and is not a link; not replaced"; else ln -sfn "$t" "$l"; fi
 done'
     INIT_JSON=$(printf %s "$INIT_SH" | jq -Rs .); LINKS_JSON=$(printf %s "$LINKS" | jq -Rs .)
+    # the image is the cluster owner's choice, in the policy; BERTH_IMAGE only tries an image on a kind cluster
+    IMAGE=""; [[ $CTX == kind-* ]] && IMAGE=${BERTH_IMAGE:-}
+    [ -n "$IMAGE" ] || IMAGE=$(pol image)
+    [ -n "$IMAGE" ] || { echo "berth: the policy names no image for class $CLASS, tier $tier: an admin sets image: in berth-system/berth-policy" >&2; exit 1; }
+    [[ $CTX != kind-* && -n ${BERTH_IMAGE:-} ]] && echo "note: BERTH_IMAGE is ignored on this cluster; the image comes from the policy" >&2
     req_cpu=${CPU[$tier]}; req_mem=${MEM[$tier]}
     [ $LOCAL = 1 ] && { req_cpu=100m; req_mem=256Mi; }
     $K -n "$NS" apply -f - >/dev/null <<YAML

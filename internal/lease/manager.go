@@ -28,10 +28,12 @@ type Manager struct {
 	Subject string
 	Groups  []string
 	NS      string
-	Image   string
-	Getenv  func(string) string
-	Out     io.Writer // data a command prints for its caller
-	Err     io.Writer // messages for the person
+	// Image overrides the policy's image; only set on a kind cluster (BERTH_IMAGE). ImageEnvIgnored says BERTH_IMAGE was set and not used.
+	Image           string
+	ImageEnvIgnored bool
+	Getenv          func(string) string
+	Out             io.Writer // data a command prints for its caller
+	Err             io.Writer // messages for the person
 
 	// SessionCount and Now exist so tests can stand in for a running lease and for the clock
 	SessionCount func(ctx context.Context, lease string) int
@@ -40,11 +42,14 @@ type Manager struct {
 
 func NewManager(kc *kube.Client, user string, out, errw io.Writer) *Manager {
 	who := Who(user)
-	img := os.Getenv("BERTH_IMAGE")
-	if img == "" {
-		img = DefaultImage
+	// The image is the cluster owner's choice, in the policy (image:). A person cannot pick one, except on a kind cluster, where BERTH_IMAGE tries
+	// an image that is not in a policy yet. Elsewhere the variable is ignored (see Up), and admission would refuse an image outside the policy anyway.
+	env := os.Getenv("BERTH_IMAGE")
+	img := ""
+	if kc.IsLocal() {
+		img = env
 	}
-	return &Manager{KC: kc, Who: who, NS: Namespace(who), Image: img, Getenv: os.Getenv, Out: out, Err: errw}
+	return &Manager{KC: kc, Who: who, NS: Namespace(who), Image: img, ImageEnvIgnored: env != "" && !kc.IsLocal(), Getenv: os.Getenv, Out: out, Err: errw}
 }
 
 func (m *Manager) logf(format string, a ...any) { fmt.Fprintf(m.Err, format+"\n", a...) }
@@ -100,6 +105,19 @@ func (m *Manager) Delegation(ctx context.Context) (*config.Delegation, string, e
 	}
 	d, err := config.ParseDelegation([]byte(raw))
 	return d, raw, err
+}
+
+// ImageFor is the image a lease of this tier runs: the override on a kind cluster, otherwise the policy's. There is no built-in default, so a
+// cluster whose owner has not named an image says so, and nothing runs something nobody chose.
+func (m *Manager) ImageFor(pr *Principal, tier string) (string, error) {
+	if m.Image != "" {
+		return m.Image, nil
+	}
+	if img := pr.Policy.ImageFor(pr.Class, tier); img != "" {
+		return img, nil
+	}
+	return "", fmt.Errorf("the policy names no image for class %s, tier %s: an admin sets image: in %s/%s (defaults.image, or per class or tier)",
+		pr.Class, tier, PolicyNamespace, PolicyName)
 }
 
 // BuiltinQuota is a principal's quota when neither the policy nor the environment says otherwise.

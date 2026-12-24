@@ -406,11 +406,28 @@ func TestShellWithATerminal(t *testing.T) {
 	}
 }
 
-func TestNonKindContextIsRefused(t *testing.T) {
-	cmd := exec.Command(bin, "ls")
-	cmd.Env = append(os.Environ(), "BERTH_CONTEXT=arn:aws:eks:us-east-2:1:cluster/production")
-	out, err := cmd.CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "not a kind cluster") {
-		t.Errorf("a non-kind context must be refused by default: %s", out)
+// A cluster that is only the current kubectl context is refused unless it is kind; a cluster the person names is theirs to use.
+func TestNonKindContextIsRefusedUnlessNamed(t *testing.T) {
+	kc := filepath.Join(t.TempDir(), "kubeconfig")
+	cfg := "apiVersion: v1\nkind: Config\ncurrent-context: arn:aws:eks:us-east-2:1:cluster/production\n" +
+		"clusters: [{name: c, cluster: {server: \"https://127.0.0.1:1\"}}]\nusers: [{name: u, user: {token: x}}]\n" +
+		"contexts: [{name: arn:aws:eks:us-east-2:1:cluster/production, context: {cluster: c, user: u}}]\n"
+	if err := os.WriteFile(kc, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(env ...string) string {
+		cmd := exec.Command(bin, "ls")
+		cmd.Env = append(os.Environ(), append([]string{"KUBECONFIG=" + kc, "BERTH_CONTEXT=", "BERTH_ALLOW_REMOTE="}, env...)...)
+		out, _ := cmd.CombinedOutput()
+		return string(out)
+	}
+	if out := run(); !strings.Contains(out, "not a kind cluster") || !strings.Contains(out, "BERTH_CONTEXT=") {
+		t.Errorf("an implicit non-kind context must be refused, naming it and how to confirm: %s", out)
+	}
+	if out := run("BERTH_CONTEXT=arn:aws:eks:us-east-2:1:cluster/production"); strings.Contains(out, "not a kind cluster") {
+		t.Errorf("a context the person named must get past the check: %s", out)
+	}
+	if out := run("BERTH_ALLOW_REMOTE=1"); strings.Contains(out, "not a kind cluster") {
+		t.Errorf("BERTH_ALLOW_REMOTE=1 must confirm the current context: %s", out)
 	}
 }

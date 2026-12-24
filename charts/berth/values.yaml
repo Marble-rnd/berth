@@ -29,6 +29,10 @@ tiers:
   4cores:  {cpu: 3500m,   memory: 6Gi}
   16cores: {cpu: "15",    memory: 26Gi}
 
+# The lease image belongs in the policy, set by whoever runs the cluster: `policy.defaults.image`, or per class (`classes.C.image`) or tier
+# (`classes.C.tiers.T.image`, `defaults.tiers.T.image`); the most specific wins. The client takes it from there, a person cannot choose one, and
+# admission then allows exactly the images the policy names (plus `admission.allowedImagePrefixes`).
+
 # Self-service: people create their own namespace the first time they run `berth up`; nobody edits this file per person.
 # The client names it after the person's email ("jane@example.com" -> berth-jane). Admission lets a member of `groups` create exactly that
 # namespace and nothing else, and the provisioner then gives that person (and only them) the right to use it. A person's class comes from the

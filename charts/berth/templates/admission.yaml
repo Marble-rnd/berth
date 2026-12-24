@@ -55,9 +55,21 @@ spec:
     - expression: {{ printf "variables.tier != '%s' || variables.containers.all(c, has(c.resources) && has(c.resources.limits) && 'cpu' in c.resources.limits && 'memory' in c.resources.limits && quantity(c.resources.limits['cpu']).compareTo(quantity('%s')) <= 0 && quantity(c.resources.limits['memory']).compareTo(quantity('%s')) <= 0)" $t (toString $cap.cpu) (toString $cap.memory) | toJson }}
       message: {{ printf "tier %s: every container needs cpu and memory limits of at most %s CPU and %s" $t (toString $cap.cpu) (toString $cap.memory) | quote }}
 {{- end }}
-{{- if .Values.admission.allowedImagePrefixes }}
-    - expression: {{ printf "variables.containers.all(c, %s.exists(p, c.image.startsWith(p)))" (.Values.admission.allowedImagePrefixes | toJson | replace "\"" "'") | toJson }}
-      message: {{ printf "a lease may only use images that start with: %s" (join ", " .Values.admission.allowedImagePrefixes) | quote }}
+{{- /* The images the policy names are allowed exactly; allowedImagePrefixes adds more. With neither, any image is allowed. */}}
+{{- $policy := .Values.policy | default dict }}
+{{- $defs := $policy.defaults | default dict }}
+{{- $images := list }}
+{{- if $defs.image }}{{- $images = append $images $defs.image }}{{- end }}
+{{- range $t, $s := ($defs.tiers | default dict) }}{{- if $s.image }}{{- $images = append $images $s.image }}{{- end }}{{- end }}
+{{- range $c, $cs := ($policy.classes | default dict) }}
+{{- if $cs.image }}{{- $images = append $images $cs.image }}{{- end }}
+{{- range $t, $s := ($cs.tiers | default dict) }}{{- if $s.image }}{{- $images = append $images $s.image }}{{- end }}{{- end }}
+{{- end }}
+{{- $images = $images | uniq | sortAlpha }}
+{{- $prefixes := .Values.admission.allowedImagePrefixes | default list }}
+{{- if or $images $prefixes }}
+    - expression: {{ printf "variables.containers.all(c, c.image in %s || %s.exists(p, c.image.startsWith(p)))" ($images | toJson | replace "\"" "'") ($prefixes | toJson | replace "\"" "'") | toJson }}
+      message: {{ printf "a lease may only use the images the policy names (%s) or images that start with: %s" (join ", " $images) (join ", " $prefixes) | quote }}
 {{- end }}
 ---
 apiVersion: admissionregistration.k8s.io/v1

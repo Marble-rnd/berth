@@ -36,7 +36,11 @@ classes:
       16cores: { ttl: 30m, max_ttl: 1h }
 ```
 
-**Precedence**, most specific first: `classes.<class>.tiers.<tier>`, `classes.<class>`, `defaults.tiers.<tier>`, `defaults`. Each field is looked up
+`image:` is the lease image (`defaults.image`, or per class or tier). The client uses it and nobody picks their own: there is no flag or variable
+for it (except `BERTH_IMAGE` on a kind cluster, to try an image that is not in a policy yet). The chart makes admission allow exactly the images a
+policy names. With no image in the policy `berth up` says so; there is no built-in default.
+
+**Precedence**, most specific first: `classes.<class>.tiers.<tier>`, `classes.<class>`, `defaults.tiers.<tier>`, `defaults`. Each field, `image` included, is looked up
 separately. `allowed_tiers` and `quota` are per class (falling back to `defaults`). A person may ask for less than the maximum (`BERTH_TTL`, or `lease:`
 in their config); a larger request is clamped to `max_*` with a note. `berth limits` shows what applies to you.
 

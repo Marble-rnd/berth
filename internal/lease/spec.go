@@ -30,7 +30,6 @@ const (
 	QuotaName       = "berth-limits"
 	Container       = "main"
 
-	DefaultImage   = "ghcr.io/marble-rnd/berth-base:latest"
 	DefaultWorkDir = "/home/runner/work"
 	HostGateway    = "10.0.2.2"
 )

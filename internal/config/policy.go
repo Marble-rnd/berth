@@ -36,6 +36,8 @@ type Scope struct {
 	AllowedTiers []string         `json:"allowed_tiers,omitempty"`
 	Quota        *Quota           `json:"quota,omitempty"`
 	Tiers        map[string]Scope `json:"tiers,omitempty"`
+	// Image is the lease image. Like the timers it is looked up from the most specific scope: classes.C.tiers.T, classes.C, defaults.tiers.T, defaults.
+	Image string `json:"image,omitempty"`
 	// Groups (classes only): the identity-provider groups whose members are of this class.
 	Groups []string `json:"groups,omitempty"`
 }
@@ -89,6 +91,43 @@ func (p *Policy) scopes(class, tier string) []Scope {
 		out = append(out, t)
 	}
 	return append(out, p.Defaults)
+}
+
+// ImageFor is the lease image for a class and tier: the most specific scope that names one. Empty when the policy names none.
+func (p *Policy) ImageFor(class, tier string) string {
+	for _, s := range p.scopes(class, tier) {
+		if s.Image != "" {
+			return s.Image
+		}
+	}
+	return ""
+}
+
+// Images lists every image the policy names, once each, so an admission policy can allow exactly those.
+func (p *Policy) Images() []string {
+	if p == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(s Scope) {
+		if s.Image != "" && !seen[s.Image] {
+			seen[s.Image] = true
+			out = append(out, s.Image)
+		}
+		for _, t := range s.Tiers {
+			if t.Image != "" && !seen[t.Image] {
+				seen[t.Image] = true
+				out = append(out, t.Image)
+			}
+		}
+	}
+	add(p.Defaults)
+	for _, c := range p.Classes {
+		add(c)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func first(scopes []Scope, get func(Scope) *Scalar) (string, bool) {

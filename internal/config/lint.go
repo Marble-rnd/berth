@@ -177,6 +177,10 @@ func LintPolicy(raw []byte) []string {
 				default:
 					w = append(w, fmt.Sprintf("%s.%s is not a duration", path, k))
 				}
+			case "image":
+				if s, _ := m[k].(string); s == "" {
+					w = append(w, fmt.Sprintf("%s.image must be an image reference", path))
+				}
 			case "allowed_tiers":
 				checkNames(&w, strList(m[k]), Tiers, "tier")
 			case "groups":

@@ -127,8 +127,15 @@ func (m *Manager) Up(ctx context.Context, o UpOptions) error {
 	if o.Home {
 		mode = "home"
 	}
+	image, err := m.ImageFor(pr, o.Tier)
+	if err != nil {
+		return err
+	}
+	if m.ImageEnvIgnored {
+		m.logf("note: BERTH_IMAGE is ignored on this cluster; the image comes from the policy")
+	}
 	params := Params{
-		Name: o.Name, Tier: o.Tier, Who: m.Who, Namespace: m.NS, Image: m.Image,
+		Name: o.Name, Tier: o.Tier, Who: m.Who, Namespace: m.NS, Image: image,
 		Home: o.Home, Local: m.KC.IsLocal(), Limits: limits, Region: d.AWS.Region,
 		WorkSize: m.Getenv("BERTH_WORK_SIZE"), WorkDir: m.Getenv("BERTH_WORKDIR"), HostGateway: m.Getenv("BERTH_HOST_GATEWAY"),
 		HasDelegation: rawCfg != "", FileEnv: map[string]string{}, ImagePullSecrets: pr.Policy.PullSecrets(),
