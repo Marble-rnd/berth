@@ -1,6 +1,6 @@
 name: Release
 
-# main: publish the provisioner image as :main and :sha-<commit>.
+# main: publish the provisioner image (amd64 and arm64, each built natively) as :main and :sha-<commit>.
 # v*:   the same, plus the version tags, the chart (OCI), the binaries and a GitHub release. One version for all: the tag v0.2.0 is image 0.2.0,
 #       chart 0.2.0 (appVersion 0.2.0, which is the image tag the chart defaults to), and the binaries.
 on:
@@ -20,19 +20,21 @@ env:
   CHART_REPO: oci://ghcr.io/marble-rnd/charts
 
 jobs:
-  image:
-    name: Image
-    runs-on: ubuntu-latest
+  # One native build per architecture (no QEMU), each pushed under a build tag; the image job below makes them one multi-arch image.
+  build:
+    name: Build ${{ matrix.arch }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-latest}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write        # push to GHCR with the workflow's own token
-      id-token: write        # sign the provenance attestation
-      attestations: write
-    outputs:
-      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -52,9 +54,10 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
+          platforms: linux/${{ matrix.arch }}
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          # a build tag per commit and architecture; the image job turns the pair into :main, :sha-..., :X.Y.Z
+          tags: ${{ env.IMAGE }}:build-${{ github.sha }}-${{ matrix.arch }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: VERSION=${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
           sbom: true
@@ -66,11 +69,51 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: '1'
+
+  image:
+    name: Image
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write        # push the tags
+      id-token: write        # sign the provenance attestation
+      attestations: write
+    outputs:
+      digest: ${{ steps.merge.outputs.digest }}
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=sha,prefix=sha-,format=short
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+      - id: merge
+        name: one multi-architecture image under every tag
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          SHA: ${{ github.sha }}
+        run: |
+          args=(); first=""
+          while read -r t; do [ -n "$t" ] || continue; args+=(-t "$t"); [ -n "$first" ] || first=$t; done <<< "$TAGS"
+          docker buildx imagetools create "${args[@]}" "$IMAGE:build-$SHA-amd64" "$IMAGE:build-$SHA-arm64"
+          digest=$(docker buildx imagetools inspect "$first" --format '{{json .Manifest}}' | jq -r .digest)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          docker buildx imagetools inspect "$first"
       - name: attest the image
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.build.outputs.digest }}
+          subject-digest: ${{ steps.merge.outputs.digest }}
           push-to-registry: true
 
   release:
