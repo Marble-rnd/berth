@@ -13,6 +13,17 @@ import (
 type Policy struct {
 	Defaults Scope            `json:"defaults,omitempty"`
 	Classes  map[string]Scope `json:"classes,omitempty"`
+	// ImagePullSecrets names Secrets that lease pods use to pull their image from a private registry. Each lives in berth-system; the
+	// provisioner copies it into every berth namespace, and the client adds it to the pod.
+	ImagePullSecrets []string `json:"image_pull_secrets,omitempty"`
+}
+
+// PullSecrets is the list of pull secret names, none when there is no policy.
+func (p *Policy) PullSecrets() []string {
+	if p == nil {
+		return nil
+	}
+	return p.ImagePullSecrets
 }
 
 type Scope struct {

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	authv1 "k8s.io/api/authentication/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/Marble-rnd/berth/internal/kube"
 	"github.com/Marble-rnd/berth/internal/provisioner"
@@ -30,6 +32,12 @@ func (a *app) provisioner() *cobra.Command {
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			p := &provisioner.Provisioner{CS: kc.CS, UserRole: role, Logf: func(f string, v ...any) { fmt.Fprintf(os.Stderr, f+"\n", v...) }}
+			// the provisioner's own name, so it can give itself the right to write pull secrets in one namespace at a time
+			if res, err := kc.CS.AuthenticationV1().SelfSubjectReviews().Create(ctx, &authv1.SelfSubjectReview{}, metav1.CreateOptions{}); err == nil {
+				p.Self = res.Status.UserInfo.Username
+			} else {
+				p.Logf("cannot learn my own user name (%v); pull secrets are written with the rights I already have", err)
+			}
 			return p.Run(ctx, resync)
 		},
 	}

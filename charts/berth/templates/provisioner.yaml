@@ -1,0 +1,125 @@
+{{- /* The provisioner runs for self-service (it binds people to the namespace they created) and to copy the registry pull secret into every berth
+       namespace. Either one is enough to need it. */ -}}
+{{- if or .Values.selfService.enabled (include "berth.pullEnabled" .) }}
+{{- $img := .Values.provisioner.image }}
+{{- $_ := required "provisioner.image.repository is required when the provisioner runs" $img.repository }}
+{{- if include "berth.pullEnabled" . }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: berth-pull-sync
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, create, update]
+---
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: berth-provisioner
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: berth-provisioner
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, list, watch]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: [rolebindings]
+    verbs: [get, create, update, delete]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: [clusterroles, clusterrolebindings]
+    verbs: [get, create, update]
+  # bind lets it point a RoleBinding at berth-user without holding every permission in it
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: [clusterroles]
+    resourceNames: [berth-user]
+    verbs: [bind]
+  - apiGroups: [""]
+    resources: [resourcequotas]
+    verbs: [get, create]
+{{- if include "berth.pullEnabled" . }}
+  # bind lets it give itself the right to write pull secrets in one berth namespace at a time (berth-pull-sync), instead of holding that
+  # right in every namespace of the cluster
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: [clusterroles]
+    resourceNames: [berth-pull-sync]
+    verbs: [bind]
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: berth-provisioner
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: berth-provisioner}
+subjects:
+  - {kind: ServiceAccount, name: berth-provisioner, namespace: {{ .Release.Namespace | quote }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: berth-provisioner
+  namespace: berth-system
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [berth-policy]
+    verbs: [get]
+{{- if include "berth.pullEnabled" . }}
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ .Values.pullSecret.name | quote }}]
+    verbs: [get]
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: berth-provisioner
+  namespace: berth-system
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: berth-provisioner}
+subjects:
+  - {kind: ServiceAccount, name: berth-provisioner, namespace: {{ .Release.Namespace | quote }}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: berth-provisioner
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: berth-provisioner, app.kubernetes.io/instance: {{ .Release.Name }}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: berth-provisioner, app.kubernetes.io/instance: {{ .Release.Name }}}
+    spec:
+      serviceAccountName: berth-provisioner
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: provisioner
+          image: {{ printf "%s:%s" $img.repository ($img.tag | default .Chart.AppVersion) | quote }}
+          imagePullPolicy: {{ $img.pullPolicy }}
+          args: [provisioner, --user-role=berth-user, --resync={{ .Values.provisioner.resync }}]
+          resources:
+            {{- toYaml .Values.provisioner.resources | nindent 12 }}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+{{- end }}

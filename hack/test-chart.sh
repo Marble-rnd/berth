@@ -14,6 +14,8 @@ LEASES=1; [ -n "${SKIP_LEASES:-}" ] && LEASES=0
 
 kubectl --context "$CTX" get ns berth-system >/dev/null 2>&1 && { echo "berth-system already exists (hand-made policy?). Delete it first: the chart must own it." >&2; exit 2; }
 helm --kube-context "$CTX" install "$REL" charts/berth -n default -f charts/berth/ci/test-values.yaml >/dev/null || exit 1
+# the pull secret: a real cluster gets it from External Secrets; the test values make a plain Secret (pullSecret.secret) with token-1
+pullcfg() { printf '{"auths":{"ghcr.io":{"username":"berth","password":"%s"}}}' "$1"; }
 # policies take effect a moment after they are created: wait until the API server has observed every one, then a little more
 for p in $(kubectl --context "$CTX" get validatingadmissionpolicy -l "app.kubernetes.io/instance=$REL" -o name); do
   for i in $(seq 30); do [ "$(kubectl --context "$CTX" get "$p" -o jsonpath='{.status.observedGeneration}' 2>/dev/null)" ] && break; sleep 1; done
@@ -121,6 +123,7 @@ Y
 # the first command creates her namespace and waits for the provisioner; `limits` needs no lease image, `up` also starts one
 if [ $LEASES = 1 ]; then
   timeout 180 env KUBECONFIG=$JANE BERTH_IMAGE="$IMAGE" BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth up tiny j1 --no-aws >/dev/null 2>&1; check "first berth up creates the namespace, gets bound, runs a lease" ok $?
+[ "$(kubectl "${ADM[@]}" -n berth-jane get pod -l berth/lease=j1 -o jsonpath='{.items[0].spec.imagePullSecrets[0].name}')" = berth-pull ]; check "the lease pod pulls with the policy's pull secret" ok $?
 else
   timeout 120 env KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth limits >/dev/null 2>&1; check "first berth command creates the namespace and gets bound" ok $?
 fi
@@ -144,6 +147,17 @@ kubectl --kubeconfig="$JANE" -n berth-jane patch resourcequota berth-limits --ty
 kubectl --kubeconfig="$JANE" -n berth-jane patch resourcequota berth-limits --type merge -p '{"spec":{"hard":{"pods":"2"}}}' --dry-run=server >/dev/null 2>&1; check "lower her quota" ok $?
 kubectl --kubeconfig="$JANE" -n berth-jane patch resourcequota berth-limits --type merge -p '{"spec":{"scopes":["BestEffort"]}}' --dry-run=server >/dev/null 2>&1; check "scope her quota so it limits less" deny $?
 kubectl --kubeconfig="$JANE" -n berth-jane delete resourcequota berth-limits --dry-run=server >/dev/null 2>&1; check "delete her quota" deny $?
+
+echo "== private registry: the pull secret reaches every berth namespace"
+pulled() { kubectl "${ADM[@]}" -n "$1" get secret berth-pull -o jsonpath='{.data.\.dockerconfigjson}' 2>/dev/null | base64 -d 2>/dev/null | yq -p=json '.auths["ghcr.io"].password' 2>/dev/null; }
+waitfor() { local i; for i in $(seq 40); do eval "$1" && return 0; sleep 1; done; return 1; } # a command that succeeds when the wait is over
+waitfor '[ "$(pulled berth-ann)" = token-1 ]'; check "copied into a namespace the chart made (berth-ann)" ok $?
+waitfor '[ -n "$(pulled berth-carol)" ]'; check "copied into a self-service namespace (berth-carol)" ok $?
+kubectl "${ADM[@]}" -n berth-system patch secret berth-pull --type merge -p "{\"data\":{\".dockerconfigjson\":\"$(pullcfg token-2 | base64 -w0)\"}}" >/dev/null
+waitfor '[ "$(pulled berth-ann)" = token-2 ] && [ "$(pulled berth-carol)" = token-2 ]'; check "a rotated credential reaches the namespaces" ok $?
+kubectl "${ADM[@]}" auth can-i get secrets -n kube-system --as=system:serviceaccount:default:berth-provisioner >/dev/null 2>&1; check "the provisioner cannot read secrets in other namespaces" deny $?
+kubectl "${ADM[@]}" auth can-i update secrets -n kube-system --as=system:serviceaccount:default:berth-provisioner >/dev/null 2>&1; check "the provisioner cannot write secrets in other namespaces" deny $?
+kubectl "${ADM[@]}" auth can-i update secrets -n berth-ann --as=system:serviceaccount:default:berth-provisioner >/dev/null 2>&1; check "the provisioner can write secrets in a berth namespace" ok $?
 
 echo "== class from groups"
 env KUBECONFIG=$CAROL BERTH_CONTEXT=$(yq '.current-context' "$CAROL") bin/berth limits 2>&1 | grep -q 'class agent'; check "carol (group ci-bots) is class agent" ok $?

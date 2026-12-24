@@ -6,6 +6,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- Private lease images: `image_pull_secrets` in the policy, and the provisioner copies the named Secrets from `berth-system` into every berth namespace and keeps them equal to the source, so a rotated credential propagates. The client adds them to lease pods. The chart gets `pullSecret` with three sources: a plain Secret (`secret.create`), an ExternalSecret, or one you make yourself. The provisioner gets write access to Secrets one namespace at a time (`berth-pull-sync`), not cluster-wide. The provisioner now also runs without self-service when only `pullSecret` is on.
+
+### Added
 - Chart: `pullSecret.externalSecret` makes an External Secrets `ExternalSecret` that builds a registry credential (`berth-system/berth-pull`, a dockerconfigjson) from a secret store such as Vault, for pulling lease images from a private registry. Off by default.
 
 ## [0.1.0-rc.2] - 2026-12-21

@@ -213,3 +213,22 @@ func TestWorkDirIsConfigurableAndStaysUnderHome(t *testing.T) {
 		t.Fatal("a work directory outside /home/runner must be refused: the init step only prepares paths below it")
 	}
 }
+
+func TestPodPullsWithThePolicysSecrets(t *testing.T) {
+	pod, err := BuildPod(base())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pod.Spec.ImagePullSecrets) != 0 {
+		t.Fatalf("no pull secret unless the policy lists one: %v", pod.Spec.ImagePullSecrets)
+	}
+	p := base()
+	p.ImagePullSecrets = []string{"berth-pull"}
+	pod, err = BuildPod(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pod.Spec.ImagePullSecrets) != 1 || pod.Spec.ImagePullSecrets[0].Name != "berth-pull" {
+		t.Fatalf("imagePullSecrets = %v", pod.Spec.ImagePullSecrets)
+	}
+}

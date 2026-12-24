@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/yaml"
 )
 
@@ -155,7 +156,13 @@ func LintPolicy(raw []byte) []string {
 		return []string{"not valid YAML: " + err.Error()}
 	}
 	var w []string
-	w = append(w, unknownKeys(top, "", "defaults", "classes")...)
+	w = append(w, unknownKeys(top, "", "defaults", "classes", "image_pull_secrets")...)
+	for _, v := range asList(top["image_pull_secrets"]) {
+		n, _ := v.(string)
+		if errs := validation.IsDNS1123Subdomain(n); len(errs) > 0 {
+			w = append(w, fmt.Sprintf("image_pull_secrets: %q is not a valid Secret name: %s", n, errs[0]))
+		}
+	}
 	var scope func(m map[string]any, path string)
 	scope = func(m map[string]any, path string) {
 		for _, k := range sortedKeys(m) {

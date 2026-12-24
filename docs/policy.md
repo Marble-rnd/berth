@@ -42,5 +42,8 @@ in their config); a larger request is clamped to `max_*` with a note. `berth lim
 
 The quota is applied to the principal's namespace on every `berth up`.
 
+`image_pull_secrets: [berth-pull]` (top level, not per class) names Secrets in `berth-system` that lease pods use to pull a private image. The
+provisioner copies each into every berth namespace and the client adds them to the pod. The chart sets it for you; see the chart README.
+
 **This is advisory until you enforce it.** The client applies the policy, but anyone who can create pods in their own namespace can bypass it.
 Bind them with RBAC (no edit rights on their own `ResourceQuota` or on namespace labels) and an admission policy.

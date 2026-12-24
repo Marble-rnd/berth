@@ -28,7 +28,10 @@ policy:
 selfService:
   enabled: true
   groups: [berth-users]
+pullSecret:
+  secret: {create: true, token: token-1}   # a plain Secret: External Secrets is not on the test cluster
 provisioner:
   image: {repository: berth/berth, tag: dev, pullPolicy: Never}   # make chart-test builds and loads it
+  resync: 10s
 admission:
   allowedImagePrefixes: ["spike/", "123.dkr.ecr.us-east-2.amazonaws.com/custom-images/"]

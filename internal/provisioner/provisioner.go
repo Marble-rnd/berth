@@ -29,11 +29,15 @@ const (
 	// UserRoleBinding is the RoleBinding created in each namespace; it points at the cluster's ClusterRole UserRole.
 	UserRoleBinding = "berth-user"
 	DefaultUserRole = "berth-user"
+	// PullSyncRole is the ClusterRole that lets the provisioner write the pull secrets, bound in each berth namespace and not cluster-wide.
+	PullSyncRole    = "berth-pull-sync"
+	PullSyncBinding = "berth-pull-sync"
 )
 
 type Provisioner struct {
 	CS       kubernetes.Interface
 	UserRole string // ClusterRole bound in each namespace
+	Self     string // the provisioner's own user name; set so it can give itself the right to write pull secrets in a namespace
 	Logf     func(string, ...any)
 }
 
@@ -60,11 +64,20 @@ func (p *Provisioner) Reconcile(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	subject := ns.Annotations[lease.AnnoSubject]
-	if subject == "" || ns.DeletionTimestamp != nil {
+	if ns.DeletionTimestamp != nil {
 		return nil
 	}
 	who := ns.Labels[lease.LabelOwner]
+	// Pull secrets go to every berth namespace, chart-managed or self-service, but only to one whose name matches its owner label, so a
+	// label put on some other namespace does not make it receive the credential.
+	var pullErr error
+	if who != "" && lease.Namespace(who) == ns.Name {
+		pullErr = p.syncPullSecrets(ctx, ns.Name)
+	}
+	subject := ns.Annotations[lease.AnnoSubject]
+	if subject == "" {
+		return pullErr
+	}
 	if want, err := lease.SubjectName(subject); err != nil || want != who || lease.Namespace(who) != ns.Name {
 		p.logf("refusing %s: subject %q does not own a namespace of that name", ns.Name, subject)
 		return nil
@@ -80,7 +93,113 @@ func (p *Provisioner) Reconcile(ctx context.Context, name string) error {
 		return fmt.Errorf("quota in %s: %w", ns.Name, err)
 	}
 	p.logf("provisioned %s for %s", ns.Name, subject)
+	return pullErr // the person gets their access either way; a missing credential is retried
+}
+
+// policy is the stored policy, nil when there is none.
+func (p *Provisioner) policy(ctx context.Context) (*config.Policy, error) {
+	cm, err := p.CS.CoreV1().ConfigMaps(lease.PolicyNamespace).Get(ctx, lease.PolicyName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	pol, err := config.ParsePolicy([]byte(cm.Data["policy.yaml"]))
+	if err != nil {
+		return nil, fmt.Errorf("the stored policy does not parse: %w", err)
+	}
+	return pol, nil
+}
+
+// syncPullSecrets copies each Secret the policy lists under image_pull_secrets from berth-system into the namespace, so lease pods can pull a
+// private image. It keeps them equal to the source, which is how a rotated credential reaches every namespace at the next resync.
+func (p *Provisioner) syncPullSecrets(ctx context.Context, ns string) error {
+	pol, err := p.policy(ctx)
+	if err != nil {
+		return err
+	}
+	names := pol.PullSecrets()
+	if len(names) == 0 {
+		return nil
+	}
+	if err := p.ensurePullAccess(ctx, ns); err != nil {
+		return fmt.Errorf("pull secret access in %s: %w", ns, err)
+	}
+	dst := p.CS.CoreV1().Secrets(ns)
+	for _, name := range names {
+		src, err := p.CS.CoreV1().Secrets(lease.PolicyNamespace).Get(ctx, name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return fmt.Errorf("pull secret %s/%s does not exist yet", lease.PolicyNamespace, name)
+		}
+		if err != nil {
+			return err
+		}
+		want := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, Labels: map[string]string{"app.kubernetes.io/managed-by": "berth-provisioner"}},
+			Type:       src.Type,
+			Data:       src.Data,
+		}
+		have, err := dst.Get(ctx, name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			if _, err = dst.Create(ctx, want, metav1.CreateOptions{}); err != nil {
+				return fmt.Errorf("copy %s to %s: %w", name, ns, err)
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if have.Type != want.Type { // a Secret's type cannot be changed in place
+			if err := dst.Delete(ctx, name, metav1.DeleteOptions{}); err != nil {
+				return err
+			}
+			if _, err = dst.Create(ctx, want, metav1.CreateOptions{}); err != nil {
+				return fmt.Errorf("copy %s to %s: %w", name, ns, err)
+			}
+			continue
+		}
+		if !reflect.DeepEqual(have.Data, want.Data) || have.Labels["app.kubernetes.io/managed-by"] != "berth-provisioner" {
+			have.Data = want.Data
+			if have.Labels == nil {
+				have.Labels = map[string]string{}
+			}
+			have.Labels["app.kubernetes.io/managed-by"] = "berth-provisioner"
+			if _, err = dst.Update(ctx, have, metav1.UpdateOptions{}); err != nil {
+				return fmt.Errorf("update %s in %s: %w", name, ns, err)
+			}
+		}
+	}
 	return nil
+}
+
+// ensurePullAccess lets the provisioner write Secrets in this namespace only. Without Self (tests, or a run that could not learn its own name)
+// it does nothing and the writes use whatever rights the provisioner already has.
+func (p *Provisioner) ensurePullAccess(ctx context.Context, ns string) error {
+	if p.Self == "" {
+		return nil
+	}
+	want := &rbacv1.RoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: PullSyncBinding, Namespace: ns, Labels: map[string]string{"app.kubernetes.io/managed-by": "berth-provisioner"}},
+		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: PullSyncRole},
+		Subjects:   []rbacv1.Subject{userSubject(p.Self)},
+	}
+	api := p.CS.RbacV1().RoleBindings(ns)
+	have, err := api.Get(ctx, want.Name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		_, err = api.Create(ctx, want, metav1.CreateOptions{})
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	if have.RoleRef != want.RoleRef || !reflect.DeepEqual(have.Subjects, want.Subjects) {
+		if err := api.Delete(ctx, want.Name, metav1.DeleteOptions{}); err != nil {
+			return err
+		}
+		_, err = api.Create(ctx, want, metav1.CreateOptions{})
+	}
+	return err
 }
 
 func userSubject(name string) rbacv1.Subject {
@@ -167,13 +286,8 @@ func (p *Provisioner) ensureQuota(ctx context.Context, ns string) error {
 	} else if !apierrors.IsNotFound(err) {
 		return err
 	}
-	var pol *config.Policy
-	cm, err := p.CS.CoreV1().ConfigMaps(lease.PolicyNamespace).Get(ctx, lease.PolicyName, metav1.GetOptions{})
-	if err == nil {
-		if pol, err = config.ParsePolicy([]byte(cm.Data["policy.yaml"])); err != nil {
-			return fmt.Errorf("the stored policy does not parse: %w", err)
-		}
-	} else if !apierrors.IsNotFound(err) {
+	pol, err := p.policy(ctx)
+	if err != nil {
 		return err
 	}
 	_, err = api.Create(ctx, lease.BuildQuota(ns, pol.QuotaFor("human", lease.BuiltinQuota)), metav1.CreateOptions{})

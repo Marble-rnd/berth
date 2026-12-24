@@ -1,4 +1,10 @@
-{{- if .Values.policy }}
+{{- /* The policy the client reads. When lease pods pull from a private registry, the chart adds the secret's name to it, so the one value
+       (pullSecret) drives the Secret, its copies and the pod. */ -}}
+{{- $policy := deepCopy (.Values.policy | default dict) }}
+{{- if include "berth.pullEnabled" . }}
+{{- $_ := set $policy "image_pull_secrets" (list .Values.pullSecret.name) }}
+{{- end }}
+{{- if $policy }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -8,5 +14,5 @@ metadata:
     {{- include "berth.labels" . | nindent 4 }}
 data:
   policy.yaml: |
-    {{- .Values.policy | toYaml | nindent 4 }}
+    {{- $policy | toYaml | nindent 4 }}
 {{- end }}

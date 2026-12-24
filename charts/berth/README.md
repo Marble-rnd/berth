@@ -68,6 +68,25 @@ See [values.yaml](values.yaml). `principals[].subjects` take Kubernetes `User`, 
 users or groups with access entries. `policy:` is the document `berth policy apply` takes ([docs/policy.md](../../docs/policy.md)); durations are
 seconds or `30s` / `5m` / `8h`.
 
+## Private lease images
+
+If the lease image is in a private registry (for example private GHCR), set `pullSecret`. The chart then keeps one registry credential,
+`berth-system/berth-pull`, adds `image_pull_secrets: [berth-pull]` to the policy, and runs the provisioner to copy the Secret into every berth
+namespace (chart-made and self-service). The client puts it on lease pods. A rotated credential reaches the namespaces at the next provisioner
+resync (`provisioner.resync`, 10 minutes by default).
+
+Where the credential comes from, pick one:
+
+| Value | Use for |
+|---|---|
+| `pullSecret.externalSecret.enabled` | Production. An `ExternalSecret` builds it from your secret store (Vault); the token is never in Helm values. Needs External Secrets Operator. |
+| `pullSecret.secret.create` | kind and tests. A plain Secret made from `secret.token` (or a whole `secret.dockerconfigjson`). The token is in the release values. |
+| `pullSecret.enabled` | You make `berth-system/berth-pull` yourself. |
+
+**Anyone who can read Secrets in a berth namespace can read this credential.** Kubernetes needs a pull secret in the pod's own namespace, and the
+`berth-user` role lets a person read Secrets there. So the token must be able to read the lease image and nothing else: use a machine user that has
+read access to that one package, not a personal token that can read every private package. With ECR on EKS, node IAM roles pull without any secret.
+
 ## Notes
 
 - The chart owns `berth-system`. If the policy was applied by hand (`berth policy apply`), delete that namespace first: Helm will not adopt it.

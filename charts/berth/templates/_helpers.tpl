@@ -115,3 +115,8 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
   resources: [leases]
   verbs: [create, get, list, watch, update, patch, delete]
 {{- end -}}
+
+{{/* "true" (a non-empty string) when lease pods pull from a private registry; the empty string otherwise. */}}
+{{- define "berth.pullEnabled" -}}
+{{- if or .Values.pullSecret.enabled .Values.pullSecret.secret.create .Values.pullSecret.externalSecret.enabled -}}true{{- end -}}
+{{- end -}}

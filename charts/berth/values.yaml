@@ -56,9 +56,16 @@ admission:
 # berth-system/<name>, that the cluster keeps in step with a secret store; the provisioner copies it into each berth namespace
 # and the policy lists it under imagePullSecrets, so lease pods can pull.
 pullSecret:
+  enabled: false             # on when you make the Secret yourself (it must exist in berth-system); secret.create and externalSecret.enabled turn it on too
   name: berth-pull
   registry: ghcr.io
   username: berth            # GHCR accepts any user name with a token; ECR-style registries need the real one
+  # A plain Secret made by the chart. The token is then in the release values (and in Helm's release Secret), so use this for kind and tests, or
+  # pass it with --set from a pipeline; production clusters should use externalSecret. Give `token`, or a whole `dockerconfigjson`.
+  secret:
+    create: false
+    token: ""
+    dockerconfigjson: ""     # instead of token: the complete .dockerconfigjson text (for a registry that needs more than user and token)
   # External Secrets Operator reads the token from the store. Needs the external-secrets CRDs, so it is off by default (kind has none).
   externalSecret:
     enabled: false

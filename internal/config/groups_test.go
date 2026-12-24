@@ -69,3 +69,12 @@ classes:
 		t.Errorf("a clean policy warned: %v", w2)
 	}
 }
+
+func TestLintPullSecretNames(t *testing.T) {
+	if w := LintPolicy([]byte("image_pull_secrets: [berth-pull]\n")); len(w) != 0 {
+		t.Errorf("a valid name warned: %v", w)
+	}
+	if w := LintPolicy([]byte("image_pull_secrets: [Not_Valid]\n")); len(w) != 1 {
+		t.Errorf("an invalid name should warn once: %v", w)
+	}
+}

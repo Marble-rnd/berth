@@ -76,6 +76,7 @@ type Params struct {
 	WorkSize                          string
 	WorkDir                           string // where the ephemeral work volume is mounted; under /home/runner
 	HostGateway                       string
+	ImagePullSecrets                  []string // Secrets in the namespace, from the policy
 }
 
 const initScript = `rm -rf /home/runner/.run; mkdir -p /home/runner/.local/share/docker "$BERTH_WORKDIR"
@@ -198,6 +199,7 @@ func BuildPod(p Params) (*corev1.Pod, error) {
 		Spec: corev1.PodSpec{
 			ActiveDeadlineSeconds:         ptr.To(int64(p.Limits.TTL + 60)), // enforced by Kubernetes itself, even if berth-init is bypassed
 			HostUsers:                     ptr.To(false),
+			ImagePullSecrets:              pullRefs(p.ImagePullSecrets),
 			RestartPolicy:                 corev1.RestartPolicyNever,
 			TerminationGracePeriodSeconds: ptr.To(int64(5)),
 			SecurityContext: &corev1.PodSecurityContext{
@@ -277,4 +279,12 @@ func BuildPVC(ns, size, storageClass, access string) *corev1.PersistentVolumeCla
 		pvc.Spec.StorageClassName = &storageClass
 	}
 	return pvc
+}
+
+func pullRefs(names []string) []corev1.LocalObjectReference {
+	var refs []corev1.LocalObjectReference
+	for _, n := range names {
+		refs = append(refs, corev1.LocalObjectReference{Name: n})
+	}
+	return refs
 }
