@@ -149,12 +149,15 @@ kubectl --kubeconfig="$JANE" -n berth-jane patch resourcequota berth-limits --ty
 kubectl --kubeconfig="$JANE" -n berth-jane delete resourcequota berth-limits --dry-run=server >/dev/null 2>&1; check "delete her quota" deny $?
 
 echo "== private registry: the pull secret reaches every berth namespace"
-pulled() { kubectl "${ADM[@]}" -n "$1" get secret berth-pull -o jsonpath='{.data.\.dockerconfigjson}' 2>/dev/null | base64 -d 2>/dev/null | yq -p=json '.auths["ghcr.io"].password' 2>/dev/null; }
+pulled() { # the token in a berth namespace's copy; empty when there is no copy
+  local raw; raw=$(kubectl "${ADM[@]}" -n "$1" get secret berth-pull -o jsonpath='{.data.\.dockerconfigjson}' 2>/dev/null) && [ -n "$raw" ] || return 0
+  base64 -d <<<"$raw" | yq -p=json '.auths["ghcr.io"].password' 2>/dev/null
+}
 waitfor() { local i; for i in $(seq 40); do eval "$1" && return 0; sleep 1; done; return 1; } # a command that succeeds when the wait is over
 waitfor '[ "$(pulled berth-ann)" = token-1 ]'; check "copied into a namespace the chart made (berth-ann)" ok $?
-waitfor '[ -n "$(pulled berth-carol)" ]'; check "copied into a self-service namespace (berth-carol)" ok $?
+waitfor '[ "$(pulled berth-jane)" = token-1 ]'; check "copied into a self-service namespace (berth-jane)" ok $?
 kubectl "${ADM[@]}" -n berth-system patch secret berth-pull --type merge -p "{\"data\":{\".dockerconfigjson\":\"$(pullcfg token-2 | base64 -w0)\"}}" >/dev/null
-waitfor '[ "$(pulled berth-ann)" = token-2 ] && [ "$(pulled berth-carol)" = token-2 ]'; check "a rotated credential reaches the namespaces" ok $?
+waitfor '[ "$(pulled berth-ann)" = token-2 ] && [ "$(pulled berth-jane)" = token-2 ]'; check "a rotated credential reaches the namespaces" ok $?
 kubectl "${ADM[@]}" auth can-i get secrets -n kube-system --as=system:serviceaccount:default:berth-provisioner >/dev/null 2>&1; check "the provisioner cannot read secrets in other namespaces" deny $?
 kubectl "${ADM[@]}" auth can-i update secrets -n kube-system --as=system:serviceaccount:default:berth-provisioner >/dev/null 2>&1; check "the provisioner cannot write secrets in other namespaces" deny $?
 kubectl "${ADM[@]}" auth can-i update secret/berth-pull -n berth-ann --as=system:serviceaccount:default:berth-provisioner >/dev/null 2>&1; check "the provisioner can update the pull secret in a berth namespace" ok $?
