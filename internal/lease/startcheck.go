@@ -80,7 +80,13 @@ func (m *Manager) findStartProblem(ctx context.Context, p *corev1.Pod, now time.
 		}
 	}
 	if last != nil {
-		return &startProblem{Key: "event/" + last.Reason, Detail: fmt.Sprintf("%s: %s", last.Reason, oneLine(last.Message))}
+		sp := &startProblem{Key: "event/" + last.Reason, Detail: fmt.Sprintf("%s: %s", last.Reason, oneLine(last.Message))}
+		// On a node the autoscaler has just added, the tun device is made by the chart's DaemonSet a few seconds after the node joins; until then the
+		// hostPath check fails and kubelet retries with a growing delay. That is the same kind of wait as "no node yet".
+		if last.Reason == "FailedMount" && strings.Contains(last.Message, "hostPath type check failed") {
+			sp.Grace = scheduleGrace
+		}
+		return sp
 	}
 	return nil
 }

@@ -141,3 +141,30 @@ func TestUnschedulableForTooLongIsAnError(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestAMissingTunDeviceOnAFreshNodeIsWaitedOutAndOtherMountErrorsAreNot(t *testing.T) {
+	oldG, oldS := startGrace, scheduleGrace
+	startGrace, scheduleGrace = time.Millisecond, time.Hour
+	defer func() { startGrace, scheduleGrace = oldG, oldS }()
+	problem := func(msg string) *startProblem {
+		m := newMgr(t, nil)
+		p := pending("l1")
+		p.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Minute))
+		ev := &corev1.Event{
+			ObjectMeta:     metav1.ObjectMeta{Name: "e1", Namespace: testNS},
+			InvolvedObject: corev1.ObjectReference{Name: "l1"}, Type: corev1.EventTypeWarning, Reason: "FailedMount", Message: msg,
+		}
+		if _, err := m.KC.CS.CoreV1().Events(testNS).Create(context.Background(), ev, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		return m.findStartProblem(context.Background(), p, time.Now())
+	}
+	pr := problem(`MountVolume.SetUp failed for volume "tun" : hostPath type check failed, /var/lib/berth-dev/net/tun is not a character device`)
+	if pr == nil || pr.Grace != scheduleGrace {
+		t.Fatalf("the missing tun device should get the long grace: %+v", pr)
+	}
+	pr2 := problem(`MountVolume.SetUp failed for volume "creds" : secret "creds-l1" not found`)
+	if pr2 == nil || pr2.Grace != 0 {
+		t.Fatalf("another mount error must keep the short grace: %+v", pr2)
+	}
+}
