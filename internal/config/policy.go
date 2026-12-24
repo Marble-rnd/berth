@@ -14,8 +14,8 @@ type Policy struct {
 	Defaults Scope            `json:"defaults,omitempty"`
 	Classes  map[string]Scope `json:"classes,omitempty"`
 	// TunPath is where on the node the /dev/net/tun device is mounted from. The default is /dev/net/tun. On a real node /dev is devtmpfs, which cannot
-	// be idmapped, so a user-namespace pod cannot mount from it: a node that has the device somewhere on a tmpfs (for example /run/berth-dev/net/tun,
-	// made by the chart's tunDevice DaemonSet) is named here.
+	// be idmapped, so a user-namespace pod cannot mount from it. The device has to sit on a filesystem that supports idmapped mounts and is not mounted
+	// nodev (so not /run, and not /dev): the node's root disk, for example /var/lib/berth-dev/net/tun, made by the chart's tunDevice DaemonSet.
 	TunPath string `json:"tun_path,omitempty"`
 	// ImagePullSecrets names Secrets that lease pods use to pull their image from a private registry. Each lives in berth-system; the
 	// provisioner copies it into every berth namespace, and the client adds it to the pod.

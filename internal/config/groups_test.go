@@ -134,8 +134,8 @@ func TestTunPath(t *testing.T) {
 	if none.TunHostPath() != "/dev/net/tun" {
 		t.Error("no policy: the default path")
 	}
-	p, _ := ParsePolicy([]byte("tun_path: /run/berth-dev/net/tun\n"))
-	if p.TunHostPath() != "/run/berth-dev/net/tun" {
+	p, _ := ParsePolicy([]byte("tun_path: /var/lib/berth-dev/net/tun\n"))
+	if p.TunHostPath() != "/var/lib/berth-dev/net/tun" {
 		t.Errorf("got %q", p.TunHostPath())
 	}
 	if w := LintPolicy([]byte("tun_path: /run/x\n")); len(w) != 0 {

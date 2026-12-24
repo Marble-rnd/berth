@@ -1,10 +1,12 @@
-{{- /* Makes the tun device where a user-namespace pod can mount it. On a real node /dev is devtmpfs, which cannot be idmapped, so a lease cannot
-       mount /dev/net/tun (runc: "failed to set MOUNT_ATTR_IDMAP"). This DaemonSet creates the device node on a tmpfs (/run) on every node it runs
-       on, and the policy's tun_path points the lease at it. It needs no privilege beyond the MKNOD capability and write access to one directory. */ -}}
+{{- /* Makes the tun device where a user-namespace pod can mount AND open it. On a real node /dev is devtmpfs, which cannot be idmapped, so a lease
+       cannot mount /dev/net/tun (runc: "failed to set MOUNT_ATTR_IDMAP"); /run is a tmpfs but mounted nodev, so a device node there mounts but
+       cannot be opened ("Permission denied"). The node's root disk (xfs or ext4) supports idmapped mounts and allows device nodes. This DaemonSet
+       creates the device node under /var/lib on every node it runs on, and the policy's tun_path points the lease at it. It needs no privilege
+       beyond the MKNOD capability and write access to one directory. */ -}}
 {{- if .Values.tunDevice.enabled }}
 {{- $t := .Values.tunDevice }}
 {{- if not (.Values.policy | default dict).tun_path }}
-{{- fail "tunDevice.enabled needs policy.tun_path (the path the lease mounts the device from, for example /run/berth-dev/net/tun)" }}
+{{- fail "tunDevice.enabled needs policy.tun_path (the path the lease mounts the device from, for example /var/lib/berth-dev/net/tun)" }}
 {{- end }}
 {{- $dir := dir (dir .Values.policy.tun_path) }}
 apiVersion: apps/v1

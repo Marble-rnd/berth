@@ -288,8 +288,8 @@ func TestTunDeviceHostPathFollowsThePolicy(t *testing.T) {
 		t.Errorf("default = %q", got)
 	}
 	p := base()
-	p.TunPath = "/run/berth-dev/net/tun"
-	if got := hostPath(p); got != "/run/berth-dev/net/tun" {
+	p.TunPath = "/var/lib/berth-dev/net/tun"
+	if got := hostPath(p); got != "/var/lib/berth-dev/net/tun" {
 		t.Errorf("policy path = %q", got)
 	}
 	// inside the pod the device is always where Docker expects it

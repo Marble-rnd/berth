@@ -34,7 +34,7 @@ tiers:
 # admission then allows exactly the images the policy names (plus `admission.allowedImagePrefixes`).
 
 # The tun device. Rootless Docker needs /dev/net/tun, and a user-namespace pod cannot mount it from the node's /dev (devtmpfs cannot be idmapped:
-# runc fails with "failed to set MOUNT_ATTR_IDMAP"). Put the device on a tmpfs instead: set `policy.tun_path` (for example /run/berth-dev/net/tun)
+# runc fails with "failed to set MOUNT_ATTR_IDMAP"). Put the device on the node's root disk instead (not /run: it is mounted nodev, so the device mounts but cannot be opened): set `policy.tun_path` (for example /var/lib/berth-dev/net/tun)
 # and let this DaemonSet create it on every node it runs on, or create it yourself in the node image or user data. kind needs neither.
 tunDevice:
   enabled: false

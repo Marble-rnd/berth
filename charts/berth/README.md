@@ -72,13 +72,13 @@ seconds or `30s` / `5m` / `8h`.
 
 Rootless Docker needs `/dev/net/tun`. A user-namespace pod cannot mount it from the node's `/dev`: that is devtmpfs, which cannot be idmapped, and
 runc fails with `failed to set MOUNT_ATTR_IDMAP on /dev/net/tun`. kind is not affected, because `/dev` in a kind node is a tmpfs. On EKS and other
-real clusters, put the device on a tmpfs and point the policy at it:
+real clusters, put the device on the node's root disk (xfs or ext4: they support idmapped mounts and allow device nodes) and point the policy at it. Not on `/run`: it is mounted `nodev`, so the device mounts but opening it fails with `Permission denied`:
 
 ```yaml
 policy:
-  tun_path: /run/berth-dev/net/tun
+  tun_path: /var/lib/berth-dev/net/tun
 tunDevice:
-  enabled: true              # a DaemonSet that creates the device node on every node (MKNOD, write access to /run/berth-dev only)
+  enabled: true              # a DaemonSet that creates the device node on every node (MKNOD, write access to /var/lib/berth-dev only)
   nodeSelector: {}           # for example {role: lease}
 ```
 
