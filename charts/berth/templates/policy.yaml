@@ -4,6 +4,10 @@
 {{- if include "berth.pullEnabled" . }}
 {{- $_ := set $policy "image_pull_secrets" (list .Values.pullSecret.name) }}
 {{- end }}
+{{- $tun := include "berth.tunPath" . }}
+{{- if $tun }}
+{{- $_ := set $policy "tun_path" $tun }}
+{{- end }}
 {{- if $policy }}
 apiVersion: v1
 kind: ConfigMap

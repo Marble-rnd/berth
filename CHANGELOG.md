@@ -5,6 +5,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.1.0-rc.5] - 2026-12-24
+
+### Changed
+- `tunDevice.enabled` is the only setting for the tun device: the chart derives the policy's `tun_path` from `tunDevice.hostDir` (default `/var/lib/berth-dev`), and a `policy.tun_path` that differs is refused. `policy.tun_path` alone is still how you name a device you made yourself.
+
 ## [0.1.0-rc.4] - 2026-12-24
 
 ### Added

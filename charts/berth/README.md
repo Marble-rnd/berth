@@ -72,18 +72,20 @@ seconds or `30s` / `5m` / `8h`.
 
 Rootless Docker needs `/dev/net/tun`. A user-namespace pod cannot mount it from the node's `/dev`: that is devtmpfs, which cannot be idmapped, and
 runc fails with `failed to set MOUNT_ATTR_IDMAP on /dev/net/tun`. kind is not affected, because `/dev` in a kind node is a tmpfs. On EKS and other
-real clusters, put the device on the node's root disk (xfs or ext4: they support idmapped mounts and allow device nodes) and point the policy at it. Not on `/run`: it is mounted `nodev`, so the device mounts but opening it fails with `Permission denied`:
+real clusters, put the device on the node's root disk (xfs or ext4: they support idmapped mounts and allow device nodes), and let the chart make it. Not on `/run`: it is mounted `nodev`, so the device mounts but opening it fails with `Permission denied`:
 
 ```yaml
-policy:
-  tun_path: /var/lib/berth-dev/net/tun
 tunDevice:
-  enabled: true              # a DaemonSet that creates the device node on every node (MKNOD, write access to /var/lib/berth-dev only)
+  enabled: true              # a DaemonSet that creates the device node on every node (MKNOD, write access to hostDir only)
+  hostDir: /var/lib/berth-dev   # the device is made at <hostDir>/net/tun
   nodeSelector: {}           # for example {role: lease}
 ```
 
-Or create the node yourself in the node image or user data, and leave `tunDevice` off. Admission allows exactly `/dev/net/tun` and `tun_path` as a
-`hostPath`.
+That is the only setting: the chart puts `tun_path` into the policy for you, and a `policy.tun_path` that says something else is refused, so the two can
+never disagree.
+
+Or create the device yourself in the node image or user data and leave `tunDevice` off; then set `policy.tun_path` to where you made it. Admission allows
+exactly `/dev/net/tun` and the tun path as a `hostPath`.
 
 ## Private lease images
 

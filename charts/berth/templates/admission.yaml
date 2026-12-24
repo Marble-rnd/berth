@@ -46,7 +46,8 @@ spec:
       message: "a lease may not be privileged or add capabilities"
 {{- /* The tun device is the only hostPath a lease may mount: /dev/net/tun, or the path the policy names (tun_path). */}}
 {{- $tun := list "/dev/net/tun" }}
-{{- if (.Values.policy | default dict).tun_path }}{{- $tun = append $tun .Values.policy.tun_path }}{{- end }}
+{{- $tunPath := include "berth.tunPath" . }}
+{{- if $tunPath }}{{- $tun = append $tun $tunPath }}{{- end }}
     - expression: {{ printf "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath) || v.hostPath.path in %s)" ($tun | toJson | replace "\"" "'") | toJson }}
       message: {{ printf "the only hostPath a lease may mount is the tun device (%s)" (join ", " $tun) | quote }}
     - expression: {{ "variables.tier in variables.allowedTiers" | toJson }}

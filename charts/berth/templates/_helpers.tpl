@@ -120,3 +120,18 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 {{- define "berth.pullEnabled" -}}
 {{- if or .Values.pullSecret.enabled .Values.pullSecret.secret.create .Values.pullSecret.externalSecret.enabled -}}true{{- end -}}
 {{- end -}}
+
+{{/* berth.tunPath: where the lease mounts the tun device from, or "" for the client's default (/dev/net/tun). With tunDevice on, the chart makes the
+     device itself, so the path follows from tunDevice.hostDir and a policy.tun_path that says otherwise is refused: two settings for one fact. */}}
+{{- define "berth.tunPath" -}}
+{{- $own := (.Values.policy | default dict).tun_path | default "" -}}
+{{- if .Values.tunDevice.enabled -}}
+{{- $dev := printf "%s/net/tun" (trimSuffix "/" .Values.tunDevice.hostDir) -}}
+{{- if and $own (ne $own $dev) -}}
+{{- fail (printf "policy.tun_path (%s) contradicts tunDevice, which makes the device at %s: set only tunDevice, or turn tunDevice off and keep tun_path" $own $dev) -}}
+{{- end -}}
+{{- $dev -}}
+{{- else -}}
+{{- $own -}}
+{{- end -}}
+{{- end -}}

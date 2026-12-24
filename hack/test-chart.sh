@@ -62,8 +62,11 @@ echo "== the chart refuses unsafe combinations"
 helm template x charts/berth -f charts/berth/ci/test-values.yaml --set admission.enabled=false >/dev/null 2>&1; check "self-service without admission does not render" deny $?
 helm template x charts/berth -f charts/berth/ci/test-values.yaml --set 'admission.validationActions={Warn}' >/dev/null 2>&1; check "self-service with admission only warning does not render" deny $?
 helm template x charts/berth -f charts/berth/ci/test-values.yaml >/dev/null 2>&1; check "self-service with enforced admission renders" ok $?
-helm template x charts/berth -f charts/berth/ci/test-values.yaml --set tunDevice.enabled=true >/dev/null 2>&1; check "tunDevice without policy.tun_path does not render" deny $?
-helm template x charts/berth -f charts/berth/ci/test-values.yaml --set tunDevice.enabled=true --set policy.tun_path=/var/lib/berth-dev/net/tun >/dev/null 2>&1; check "tunDevice with policy.tun_path renders" ok $?
+TUN=/var/lib/berth-dev/net/tun
+helm template x charts/berth -f charts/berth/ci/test-values.yaml --set tunDevice.enabled=true -s templates/policy.yaml 2>/dev/null | grep -q "tun_path: $TUN"; check "tunDevice alone sets the policy's tun_path" ok $?
+helm template x charts/berth -f charts/berth/ci/test-values.yaml --set tunDevice.enabled=true --set policy.tun_path=$TUN >/dev/null 2>&1; check "tunDevice with the same tun_path renders" ok $?
+helm template x charts/berth -f charts/berth/ci/test-values.yaml --set tunDevice.enabled=true --set policy.tun_path=/run/x/net/tun >/dev/null 2>&1; check "tunDevice with a different tun_path does not render" deny $?
+helm template x charts/berth -f charts/berth/ci/test-values.yaml --set tunDevice.enabled=true -s templates/admission.yaml 2>/dev/null | grep -q "'/dev/net/tun','$TUN'"; check "admission allows exactly the derived tun path as a hostPath" ok $?
 helm template x charts/berth -f charts/berth/ci/test-values.yaml --set policy.tun_path=/var/lib/berth-dev/net/tun -s templates/admission.yaml | grep -q "'/dev/net/tun','/var/lib/berth-dev/net/tun'"; check "admission allows exactly the policy's tun path as a hostPath" ok $?
 echo
 

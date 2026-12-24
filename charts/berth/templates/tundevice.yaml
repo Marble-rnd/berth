@@ -5,10 +5,9 @@
        beyond the MKNOD capability and write access to one directory. */ -}}
 {{- if .Values.tunDevice.enabled }}
 {{- $t := .Values.tunDevice }}
-{{- if not (.Values.policy | default dict).tun_path }}
-{{- fail "tunDevice.enabled needs policy.tun_path (the path the lease mounts the device from, for example /var/lib/berth-dev/net/tun)" }}
-{{- end }}
-{{- $dir := dir (dir .Values.policy.tun_path) }}
+{{- /* the policy's tun_path is derived from hostDir (berth.tunPath), so the DaemonSet and the lease cannot disagree */}}
+{{- $_ := include "berth.tunPath" . }}
+{{- $dir := trimSuffix "/" $t.hostDir }}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:

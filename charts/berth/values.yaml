@@ -36,8 +36,10 @@ tiers:
 # The tun device. Rootless Docker needs /dev/net/tun, and a user-namespace pod cannot mount it from the node's /dev (devtmpfs cannot be idmapped:
 # runc fails with "failed to set MOUNT_ATTR_IDMAP"). Put the device on the node's root disk instead (not /run: it is mounted nodev, so the device mounts but cannot be opened): set `policy.tun_path` (for example /var/lib/berth-dev/net/tun)
 # and let this DaemonSet create it on every node it runs on, or create it yourself in the node image or user data. kind needs neither.
+# With tunDevice.enabled the policy's tun_path is set for you (to <hostDir>/net/tun): do not set both; a policy.tun_path that differs is refused.
 tunDevice:
   enabled: false
+  hostDir: /var/lib/berth-dev   # the device is made at <hostDir>/net/tun; the node's root disk (xfs/ext4), not /run (nodev) and not /dev (devtmpfs)
   image: public.ecr.aws/docker/library/busybox:1.36
   pauseImage: registry.k8s.io/pause:3.10
   nodeSelector: {}           # for example {role: lease}, so only nodes that run leases get it
