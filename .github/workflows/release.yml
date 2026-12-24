@@ -22,8 +22,7 @@ env:
 jobs:
   image:
     name: Image
-    # the slow job (multi-arch, arm64 under QEMU): the 16-core runner. A release only runs on push, never for a fork's pull request.
-    runs-on: ubuntu-latest-16cores
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write        # push to GHCR with the workflow's own token
