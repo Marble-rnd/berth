@@ -297,13 +297,15 @@ func (m *Manager) Up(ctx context.Context, o UpOptions) error {
 	return nil
 }
 
-const readyTimeout = 5 * time.Minute
+// long enough for a cold start on an autoscaled cluster: a node is launched, joins, and then pulls a multi-gigabyte image
+const readyTimeout = 10 * time.Minute
 
 // waitReady waits until the lease's Docker daemon answers. A pod that cannot start (image will not pull, no sandbox,
-// no node) is reported as a *StartError once the same problem has lasted startGrace, instead of waiting it out.
+// no node) is reported as a *StartError once the same problem has lasted its grace (startGrace, or scheduleGrace when no node has room yet), instead of waiting it out.
 func (m *Manager) waitReady(ctx context.Context, name string) error {
 	var problem *startProblem
 	var since time.Time
+	var noted bool
 	phase := corev1.PodPending
 	err := wait.PollUntilContextTimeout(ctx, time.Second, readyTimeout, true, func(ctx context.Context) (bool, error) {
 		p, err := m.KC.CS.CoreV1().Pods(m.NS).Get(ctx, name, metav1.GetOptions{})
@@ -323,9 +325,19 @@ func (m *Manager) waitReady(ctx context.Context, name string) error {
 			}
 			if problem == nil || problem.Key != pr.Key {
 				since = now
+				noted = false
 			}
 			problem = pr
-			if now.Sub(since) >= startGrace {
+			grace := pr.Grace
+			if grace == 0 {
+				grace = startGrace
+			}
+			// say what it is waiting for once, so a slow start is not silent (a node being added can take minutes)
+			if !noted && now.Sub(since) >= 10*time.Second {
+				m.logf("waiting: %s", pr.Detail)
+				noted = true
+			}
+			if now.Sub(since) >= grace {
 				return false, &StartError{Detail: pr.Detail, Waited: now.Sub(p.CreationTimestamp.Time)}
 			}
 			return false, nil

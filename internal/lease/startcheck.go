@@ -14,6 +14,11 @@ import (
 // pull that fails once and is retried, a node that the autoscaler is still adding.
 var startGrace = 30 * time.Second
 
+// scheduleGrace is how long a pod may stay unschedulable. It is much longer because "no node has room" is the normal first state on a cluster
+// with an autoscaler: Karpenter has to launch an instance, which joins, and then pulls the image. Without one the pod waits until readyTimeout
+// and the error names the scheduler's reason.
+var scheduleGrace = 4 * time.Minute
+
 // StartError says why a lease pod cannot start.
 type StartError struct {
 	Detail string
@@ -29,7 +34,10 @@ func (e *StartError) Error() string {
 
 // startProblem is one reason a pod is not starting. Key stays the same while the problem is the same (event messages
 // carry changing ids, so they cannot be compared); Detail is what the user reads.
-type startProblem struct{ Key, Detail string }
+type startProblem struct {
+	Key, Detail string
+	Grace       time.Duration // how long this problem may last before `up` gives up; zero is startGrace
+}
 
 // stuckWaiting are the waiting reasons that no amount of waiting will fix, or that a retry loop keeps repeating.
 var stuckWaiting = map[string]bool{
@@ -47,7 +55,8 @@ func (m *Manager) findStartProblem(ctx context.Context, p *corev1.Pod, now time.
 	}
 	for _, c := range p.Status.Conditions {
 		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse {
-			return &startProblem{Key: "unscheduled/" + c.Reason, Detail: fmt.Sprintf("not scheduled: %s: %s", c.Reason, oneLine(c.Message))}
+			return &startProblem{Key: "unscheduled/" + c.Reason, Grace: scheduleGrace,
+				Detail: fmt.Sprintf("not scheduled: %s: %s", c.Reason, oneLine(c.Message))}
 		}
 	}
 	// the node could not build the pod's sandbox (runtime or kernel trouble); the pod itself shows only Init:0/1

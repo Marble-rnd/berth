@@ -112,3 +112,32 @@ func TestWaitReadyFailsFastOnAStuckPod(t *testing.T) {
 		t.Fatalf("took %s; it should not wait out the %s timeout", time.Since(start), readyTimeout)
 	}
 }
+
+func TestAnUnschedulablePodWaitsForTheAutoscaler(t *testing.T) {
+	// a pod no node has room for is the normal first state with Karpenter: it must not be given up on after startGrace
+	oldG, oldS := startGrace, scheduleGrace
+	startGrace, scheduleGrace = time.Millisecond, time.Hour
+	defer func() { startGrace, scheduleGrace = oldG, oldS }()
+	p := pending("l1")
+	p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: "Unschedulable", Message: "0/3 nodes are available: 1 Insufficient cpu"}}
+	m := newMgr(t, nil, p)
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	err := m.waitReady(ctx, "l1")
+	if isStartError(err) {
+		t.Fatalf("gave up on an unschedulable pod after the short grace: %v", err)
+	}
+}
+
+func TestUnschedulableForTooLongIsAnError(t *testing.T) {
+	oldS := scheduleGrace
+	scheduleGrace = time.Millisecond
+	defer func() { scheduleGrace = oldS }()
+	p := pending("l1")
+	p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: "Unschedulable", Message: "0/3 nodes are available: 1 Insufficient cpu"}}
+	m := newMgr(t, nil, p)
+	err := m.waitReady(context.Background(), "l1")
+	if !isStartError(err) || !strings.Contains(err.Error(), "Insufficient cpu") {
+		t.Fatalf("err = %v", err)
+	}
+}
