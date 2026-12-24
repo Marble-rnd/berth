@@ -11,9 +11,15 @@ metadata:
   labels:
     {{- include "berth.labels" . | nindent 4 }}
 rules:
+  # reading and changing is limited to the pull secret by name; create cannot be limited by name in RBAC, so the berth-provisioner-scope
+  # admission policy allows only that one name, and the role is bound in berth namespaces only
   - apiGroups: [""]
     resources: [secrets]
-    verbs: [get, create, update]
+    resourceNames: [{{ .Values.pullSecret.name | quote }}]
+    verbs: [get, update, delete]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
 ---
 {{- end }}
 apiVersion: v1

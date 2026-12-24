@@ -83,6 +83,10 @@ Where the credential comes from, pick one:
 | `pullSecret.secret.create` | kind and tests. A plain Secret made from `secret.token` (or a whole `secret.dockerconfigjson`). The token is in the release values. |
 | `pullSecret.enabled` | You make `berth-system/berth-pull` yourself. |
 
+The provisioner is itself held in by an admission policy, `berth-provisioner-scope`: whatever its RBAC says, it may bind only `berth-user` and
+`berth-pull-sync`, only in `berth-<name>` namespaces, and write only the pull secret (as a dockerconfigjson) there. Its right to write Secrets is
+bound one namespace at a time, so it cannot read Secrets cluster-wide.
+
 **Anyone who can read Secrets in a berth namespace can read this credential.** Kubernetes needs a pull secret in the pod's own namespace, and the
 `berth-user` role lets a person read Secrets there. So the token must be able to read the lease image and nothing else: use a machine user that has
 read access to that one package, not a personal token that can read every private package. With ECR on EKS, node IAM roles pull without any secret.

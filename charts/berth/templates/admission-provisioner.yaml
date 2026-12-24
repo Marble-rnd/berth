@@ -1,0 +1,46 @@
+{{- /* What the provisioner may create, whatever its RBAC says. RBAC cannot say "RoleBindings only in berth-* namespaces" or "only this Secret", and the
+       provisioner can bind roles that hold Secret access (berth-user, berth-pull-sync), so a mistake or a stolen token there would reach every
+       namespace. Only requests from the provisioner's own service account are matched. */ -}}
+{{- if and .Values.admission.enabled (or .Values.selfService.enabled (include "berth.pullEnabled" .)) }}
+{{- $sa := printf "system:serviceaccount:%s:berth-provisioner" .Release.Namespace }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: berth-provisioner-scope
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["rbac.authorization.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["rolebindings", "clusterrolebindings"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["secrets"]
+  matchConditions:
+    - name: from-the-provisioner
+      expression: {{ printf "has(request.userInfo.username) && request.userInfo.username == '%s'" $sa | toJson }}
+  validations:
+    - expression: {{ "request.resource.resource != 'rolebindings' || (request.namespace.startsWith('berth-') && request.namespace != 'berth-system')" | toJson }}
+      message: "the provisioner binds roles only in berth-<name> namespaces"
+    - expression: {{ "request.resource.resource != 'rolebindings' || (object.roleRef.kind == 'ClusterRole' && object.roleRef.name in ['berth-user', 'berth-pull-sync'])" | toJson }}
+      message: "the provisioner binds only berth-user and berth-pull-sync"
+    - expression: {{ "request.resource.resource != 'clusterrolebindings' || (object.metadata.name.startsWith('berth-namespace-') && object.roleRef.kind == 'ClusterRole' && object.roleRef.name == object.metadata.name)" | toJson }}
+      message: "the provisioner makes only berth-namespace-<name> cluster role bindings, each to its own role"
+    - expression: {{ printf "request.resource.resource != 'secrets' || (request.namespace.startsWith('berth-') && request.namespace != 'berth-system' && object.metadata.name == '%s' && object.type == 'kubernetes.io/dockerconfigjson')" .Values.pullSecret.name | toJson }}
+      message: "the provisioner writes only the pull secret, as a dockerconfigjson, in berth-<name> namespaces"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: berth-provisioner-scope
+  labels:
+    {{- include "berth.labels" . | nindent 4 }}
+spec:
+  policyName: berth-provisioner-scope
+  validationActions: {{ .Values.admission.validationActions | toJson }}
+{{- end }}

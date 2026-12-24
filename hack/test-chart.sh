@@ -157,7 +157,37 @@ kubectl "${ADM[@]}" -n berth-system patch secret berth-pull --type merge -p "{\"
 waitfor '[ "$(pulled berth-ann)" = token-2 ] && [ "$(pulled berth-carol)" = token-2 ]'; check "a rotated credential reaches the namespaces" ok $?
 kubectl "${ADM[@]}" auth can-i get secrets -n kube-system --as=system:serviceaccount:default:berth-provisioner >/dev/null 2>&1; check "the provisioner cannot read secrets in other namespaces" deny $?
 kubectl "${ADM[@]}" auth can-i update secrets -n kube-system --as=system:serviceaccount:default:berth-provisioner >/dev/null 2>&1; check "the provisioner cannot write secrets in other namespaces" deny $?
-kubectl "${ADM[@]}" auth can-i update secrets -n berth-ann --as=system:serviceaccount:default:berth-provisioner >/dev/null 2>&1; check "the provisioner can write secrets in a berth namespace" ok $?
+kubectl "${ADM[@]}" auth can-i update secret/berth-pull -n berth-ann --as=system:serviceaccount:default:berth-provisioner >/dev/null 2>&1; check "the provisioner can update the pull secret in a berth namespace" ok $?
+kubectl "${ADM[@]}" auth can-i update secret/other -n berth-ann --as=system:serviceaccount:default:berth-provisioner >/dev/null 2>&1; check "the provisioner cannot update another secret there (RBAC, by name)" deny $?
+
+echo "== the provisioner can only do its own job (admission, whatever its RBAC allows)"
+PROV=(--context "$CTX" --as=system:serviceaccount:default:berth-provisioner)
+rbyaml() { cat <<Y
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: $1, namespace: $2}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: $3}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: User, name: x@example.com}]
+Y
+}
+secyaml() { cat <<Y
+apiVersion: v1
+kind: Secret
+metadata: {name: $1, namespace: $2}
+type: $3
+data: {.dockerconfigjson: e30=}
+Y
+}
+rbyaml probe berth-ann berth-user | admit "${PROV[@]}"; check "control: it may bind berth-user in a berth namespace" ok ${PIPESTATUS[1]}
+secyaml berth-pull berth-ann kubernetes.io/dockerconfigjson | kubectl "${PROV[@]}" replace --dry-run=server -f - >/dev/null 2>&1; check "control: it may update the pull secret in a berth namespace" ok ${PIPESTATUS[1]}
+rbyaml probe kube-system berth-user | policy_denies "${PROV[@]}"; check "refused by admission: bind berth-user outside berth namespaces" ok ${PIPESTATUS[1]}
+rbyaml probe berth-system berth-user | policy_denies "${PROV[@]}"; check "refused by admission: bind in berth-system" ok ${PIPESTATUS[1]}
+rbyaml probe berth-ann berth-pull-sync | admit "${PROV[@]}"; check "control: it may bind berth-pull-sync in a berth namespace" ok ${PIPESTATUS[1]}
+rbyaml probe kube-system berth-pull-sync | policy_denies "${PROV[@]}"; check "refused by admission: bind berth-pull-sync outside berth namespaces" ok ${PIPESTATUS[1]}
+rbyaml probe berth-ann cluster-admin | admit "${PROV[@]}"; check "it cannot bind cluster-admin (RBAC or admission)" deny ${PIPESTATUS[1]}
+secyaml other berth-ann kubernetes.io/dockerconfigjson | policy_denies "${PROV[@]}"; check "refused by admission: write a secret with another name" ok ${PIPESTATUS[1]}
+secyaml berth-pull berth-ann Opaque | policy_denies "${PROV[@]}"; check "refused by admission: write the pull secret with another type" ok ${PIPESTATUS[1]}
+secyaml berth-pull kube-system kubernetes.io/dockerconfigjson | kubectl "${PROV[@]}" create --dry-run=server -f - >/dev/null 2>&1; check "write the pull secret outside berth namespaces (RBAC or admission)" deny ${PIPESTATUS[1]}
 
 echo "== class from groups"
 env KUBECONFIG=$CAROL BERTH_CONTEXT=$(yq '.current-context' "$CAROL") bin/berth limits 2>&1 | grep -q 'class agent'; check "carol (group ci-bots) is class agent" ok $?
