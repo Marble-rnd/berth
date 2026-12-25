@@ -83,6 +83,8 @@ func buildOverlayPod(p Params) (*corev1.Pod, error) {
 		{Name: "XDG_RUNTIME_DIR", Value: "/tmp/xdg"}, // runtime state must never live in a persistent home
 		{Name: "DOCKER_HOST", Value: "unix:///tmp/xdg/docker.sock"},
 		{Name: "DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK", Value: "false"}, // lets containers reach host.docker.internal
+		{Name: "AWS_CONFIG_FILE", Value: "/run/berth/gen/aws-config"},                // written by berth-init from the delivered credentials (the older image baked these in)
+		{Name: "KUBECONFIG", Value: "/run/berth/gen/kube-config"},
 		{Name: "BERTH_RO", Value: overlayRO(mode)},
 		{Name: "BERTH_HOST_GATEWAY", Value: gw}, // berth-init puts it into the daemon's host-gateway-ip
 		{Name: "BERTH_GRACE", Value: fmt.Sprint(p.Limits.Grace)},

@@ -14,6 +14,23 @@ PATH="/opt/berth/libexec:$R/libexec:/opt/berth/bin:$R/bin:$PATH:/opt/berth/sbin"
 : "${DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK:=false}"; export DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK
 mkdir -p "$XDG_RUNTIME_DIR" "$HOME/.local/share/docker" /tmp/berth-sessions "$HOME/.docker"
 chmod 700 "$XDG_RUNTIME_DIR"
+# --- delegated credentials (berth up): generated into /run/berth/gen (a memory volume), never into the home ---
+: "${AWS_CONFIG_FILE:=/run/berth/gen/aws-config}"; : "${KUBECONFIG:=/run/berth/gen/kube-config}"; export AWS_CONFIG_FILE KUBECONFIG
+if [ -s /run/berth/creds/aws.json ]; then
+  { echo "[default]"; echo "credential_process = cat /run/berth/creds/aws.json"
+    [ -n "${AWS_DEFAULT_REGION:-}" ] && echo "region = $AWS_DEFAULT_REGION"; } > "$AWS_CONFIG_FILE"
+  if [ -f /run/berth/config/delegation.yaml ]; then
+    # kubeconfigs for the clusters named in the delegation config need the aws CLI and yq, which the overlay does not carry (tool packs will): say so, do not fail
+    if command -v aws >/dev/null 2>&1 && command -v yq >/dev/null 2>&1; then
+      yq -r '.kube.eks[]? | .name + " " + (.region // "us-east-2")' /run/berth/config/delegation.yaml 2>/dev/null | while read -r cn cr; do
+        aws eks update-kubeconfig --name "$cn" --region "$cr" --alias "$cn" --kubeconfig "$KUBECONFIG" >/dev/null 2>&1 \
+          && echo "kube: $cn" || echo "kube: $cn unavailable (no access or no network)"
+      done
+    else
+      echo "kube: delegation needs aws and yq in the image; skipped"
+    fi
+  fi
+fi
 # the docker CLI finds compose and buildx here; a minimal image has no CA bundle, so the daemon uses ours
 [ -s "$HOME/.docker/config.json" ] || echo '{"cliPluginsExtraDirs":["'"$R"'/cli-plugins"]}' > "$HOME/.docker/config.json"
 [ -s /etc/ssl/certs/ca-certificates.crt ] || export SSL_CERT_FILE=$R/etc/ssl/ca-certificates.crt

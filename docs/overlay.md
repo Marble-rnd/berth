@@ -79,6 +79,13 @@ in volume mode). The two modes pass the same tests.
 The image's own `PATH` is kept. `berth-session` builds a person's PATH as `bin`, then the image's PATH, then the busybox applets; `berth-init` gives the daemon
 `libexec` as well.
 
+## Delegated credentials
+
+`berth-init` turns the credentials berth delivers (`/run/berth/creds/aws.json`) into an AWS config in `/run/berth/gen` (a memory volume, never the home), a
+`credential_process` that prints the delivered file; the pod's environment points `AWS_CONFIG_FILE` and `KUBECONFIG` there. Kubeconfigs for the EKS clusters named
+in the delegation config need the `aws` CLI and `yq`, which the overlay does not carry (tool packs will): without them `berth-init` says
+`kube: delegation needs aws and yq in the image; skipped` and carries on.
+
 ## What an image must provide
 
 A Linux userland with a C library of any kind: that is all. Not needed: a shell (the scripts run on the bundled busybox), `useradd`, `sudo`, `ip`,
@@ -131,6 +138,20 @@ and `berth-prepare`, with exactly berth's commands; one container, `main`, runni
 image; the images of `main` and `berth-prepare` follow the tier's rules; and a pod that asks for sudo (the annotation, or `BERTH_SUDO=1` in any container)
 is refused unless its class allows it, so the check holds for someone who does not use the client. These rules need Kubernetes 1.31 or newer (the chart
 refuses to render otherwise); `mode: volume` also needs the kubelet's `ImageVolume` support (Kubernetes 1.33 or newer).
+
+The environment and the mounts are pinned too, because `berth-overlay` is the one process that reads `BERTH_SUDO` (it gives `sudo` its capabilities) and `berth-prepare`
+runs as root in the person's image:
+
+- **No `envFrom` in any container** (admission cannot see which keys a ConfigMap or Secret would inject). `berth-overlay` takes exactly two literal variables,
+  `BERTH_SUDO` (`0` or `1`) and `BERTH_MODE`, and `berth-prepare` only `BERTH_LINKS` and `BERTH_WORKDIR`, never from `valueFrom`; no other container may set
+  `BERTH_SUDO` at all.
+- **Sudo fails closed.** It counts as asked unless `BERTH_SUDO` is an explicit literal `0` on `berth-overlay`: a missing value, a `valueFrom`, or the
+  `berth/sudo` annotation all mean "asked", so the class check cannot be skipped by hiding the request.
+- **Mounts.** `berth-overlay` mounts only the `berth` volume at `/opt/berth`, with no `subPath`; `berth-prepare` only the client's own mounts, `berth` read-only;
+  nothing may be mounted over `/`, `/opt`, `/opt/berth` or `/opt/berth-ro` except berth's own mounts (read-only where berth makes them read-only); only berth's
+  four `/etc` files may use a `subPath`, and `subPathExpr` never; mount paths must be absolute and clean (no `..`, `//`, `/./`, trailing `/`); the `berth` and
+  `etc-overlay` volumes are emptyDir volumes; the only image volume is the overlay's, named `tools` (none in copy mode). The one mount the API server adds by
+  itself, the service account token, is allowed as that exact read-only mount.
 
 ## Building and testing
 

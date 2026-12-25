@@ -66,6 +66,9 @@ func TestOverlayPodShapeInBothModes(t *testing.T) {
 		if env, _ := envOf(main, "PATH"); env.Name != "" {
 			t.Errorf("%s: the image's own PATH must be kept, not set by berth", mode)
 		}
+		if envOf2(main, "AWS_CONFIG_FILE") != "/run/berth/gen/aws-config" || envOf2(main, "KUBECONFIG") != "/run/berth/gen/kube-config" {
+			t.Errorf("%s: the delivered credentials are read from /run/berth/gen (the overlay's berth-init writes them there)", mode)
+		}
 		if volumeByName(pod, "docker-config") != nil {
 			t.Errorf("%s: the overlay carries the daemon's configuration; no docker-config volume", mode)
 		}
