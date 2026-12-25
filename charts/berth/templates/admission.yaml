@@ -44,8 +44,10 @@ spec:
       expression: {{ printf "{%s}" (join ", " $sudo) | toJson }}
     - name: sudoAllowed
       expression: {{ "variables.sudoByClass[variables.class in variables.sudoByClass ? variables.class : '*']" | toJson }}
+    # sudo is asked unless BERTH_SUDO is an explicit literal '0' on the first init container: a missing value, a valueFrom, or the annotation all count as asked,
+    # so the class check cannot be skipped by hiding the request (berth-overlay is the only reader of BERTH_SUDO). Only used with the overlay.
     - name: sudoAsked
-      expression: {{ "(has(object.metadata.annotations) && 'berth/sudo' in object.metadata.annotations && object.metadata.annotations['berth/sudo'] == 'true') || variables.containers.exists(c, has(c.env) && c.env.exists(e, e.name == 'BERTH_SUDO' && has(e.value) && e.value == '1'))" | toJson }}
+      expression: {{ if $ov }}{{ "(has(object.metadata.annotations) && 'berth/sudo' in object.metadata.annotations && object.metadata.annotations['berth/sudo'] == 'true') || !(has(object.spec.initContainers) && size(object.spec.initContainers) > 0 && has(object.spec.initContainers[0].env) && object.spec.initContainers[0].env.exists(e, e.name == 'BERTH_SUDO' && has(e.value) && !has(e.valueFrom) && e.value == '0')) || variables.containers.exists(c, has(c.env) && c.env.exists(e, e.name == 'BERTH_SUDO' && !(has(e.value) && !has(e.valueFrom) && e.value == '0')))" | toJson }}{{ else }}{{ "false" | toJson }}{{ end }}
     - name: allowedByClass
       expression: {{ printf "{%s}" (join ", " $allowed) | toJson }}
     - name: allowedTiers
@@ -136,6 +138,44 @@ spec:
       message: {{ printf "the only image volume a lease may mount is the overlay image %s" $ov | quote }}
     - expression: {{ "!variables.sudoAsked || variables.sudoAllowed" | toJson }}
       messageExpression: {{ "'sudo is not allowed for class ' + variables.class + ' (policy sudo: allow, per class)'" | toJson }}
+
+{{- /* The environment and the mounts are part of the shape too. berth-overlay is the only reader of BERTH_SUDO and BERTH_MODE (and gives sudo its
+       capabilities), berth-prepare runs as root in the person's image and reads BERTH_USER and BERTH_UID, and a mount over /opt/berth would replace the
+       files that carry capabilities: so their environment and mounts are pinned to exactly what the client sets, and nothing may reach them through
+       envFrom (whose keys admission cannot see) or valueFrom. The one thing the API server adds on its own, the service account token, is allowed as
+       that one exact read-only mount. */}}
+{{- $sa := "(m.name.startsWith('kube-api-access-') && m.mountPath == '/var/run/secrets/kubernetes.io/serviceaccount' && has(m.readOnly) && m.readOnly)" }}
+{{- $nosub := "(!has(m.subPath) || m.subPath == '') && (!has(m.subPathExpr) || m.subPathExpr == '')" }}
+{{- $etc := "m.name == 'etc-overlay' && has(m.subPath) && m.subPath in ['passwd', 'group', 'subuid', 'subgid'] && m.mountPath == '/etc/' + m.subPath && (!has(m.subPathExpr) || m.subPathExpr == '')" }}
+    - expression: {{ "variables.containers.all(c, !has(c.envFrom) || size(c.envFrom) == 0)" | toJson }}
+      message: "no container of a lease may use envFrom: berth sets every variable itself"
+    - expression: {{ printf "has(object.spec.initContainers) && size(object.spec.initContainers) > 0 && has(object.spec.initContainers[0].env) && size(object.spec.initContainers[0].env) == 2 && object.spec.initContainers[0].env.all(e, !has(e.valueFrom) && has(e.value) && ((e.name == 'BERTH_SUDO' && e.value in ['0', '1']) || (e.name == 'BERTH_MODE' && e.value == %s)))" (include "berth.q" $ovMode) | toJson }}
+      message: {{ printf "berth-overlay takes exactly BERTH_SUDO (a literal 0 or 1) and BERTH_MODE (a literal %s), and nothing from valueFrom" $ovMode | quote }}
+    - expression: {{ "has(object.spec.initContainers) && size(object.spec.initContainers) > 1 && (!has(object.spec.initContainers[1].env) || object.spec.initContainers[1].env.all(e, !has(e.valueFrom) && e.name in ['BERTH_LINKS', 'BERTH_WORKDIR']))" | toJson }}
+      message: "berth-prepare takes only BERTH_LINKS and BERTH_WORKDIR, as literal values (an empty one is omitted by the API, and is still a literal)"
+    - expression: {{ "object.spec.containers.all(c, !has(c.env) || c.env.all(e, e.name != 'BERTH_SUDO'))" | toJson }}
+      message: "BERTH_SUDO belongs to berth-overlay only: no other container may set it"
+    - expression: {{ "variables.containers.all(c, !has(c.volumeMounts) || c.volumeMounts.all(m, m.mountPath.startsWith('/') && !m.mountPath.contains('..') && !m.mountPath.contains('//') && !m.mountPath.contains('/./') && !m.mountPath.endsWith('/.') && (m.mountPath == '/' || !m.mountPath.endsWith('/'))))" | toJson }}
+      message: "mount paths must be absolute and clean: no .., //, /./ or trailing /"
+    - expression: {{ printf "has(object.spec.initContainers) && size(object.spec.initContainers) > 0 && object.spec.initContainers[0].volumeMounts.exists(m, m.name == 'berth') && object.spec.initContainers[0].volumeMounts.all(m, (m.name == 'berth' && m.mountPath == '/opt/berth' && %s && (!has(m.readOnly) || !m.readOnly)) || %s)" $nosub $sa | toJson }}
+      message: "berth-overlay mounts only the berth volume at /opt/berth, with no subPath"
+    - expression: {{ printf "has(object.spec.initContainers) && size(object.spec.initContainers) > 1 && object.spec.initContainers[1].volumeMounts.all(m, (%s && ((m.name == 'berth' && m.mountPath == '/opt/berth' && has(m.readOnly) && m.readOnly) || (m.name == 'etc-overlay' && m.mountPath == '/etc-overlay') || (m.name == 'home' && m.mountPath == '/home/runner') || (m.name == 'docker-data' && m.mountPath == '/home/runner/.local/share/docker') || (m.name == 'work' && m.mountPath.startsWith('/home/runner/')))) || %s)" $nosub $sa | toJson }}
+      message: "berth-prepare mounts only what the client gives it: berth (read-only), etc-overlay, home, docker-data and work, with no subPath"
+    - expression: {{ printf "variables.containers.all(c, !has(c.volumeMounts) || c.volumeMounts.all(m, !(m.mountPath in ['/', '/opt'] || m.mountPath == '/opt/berth' || m.mountPath.startsWith('/opt/berth/') || m.mountPath.startsWith('/opt/berth-ro')) || (m.name == 'berth' && m.mountPath == '/opt/berth' && %s) || (m.name == 'tools' && m.mountPath == '/opt/berth-ro' && has(m.readOnly) && m.readOnly && (!has(m.subPath) || m.subPath == ''))))" (printf "(c.name == 'berth-overlay' ? (!has(m.readOnly) || !m.readOnly) : (has(m.readOnly) && m.readOnly))") | toJson }}
+      message: "nothing may be mounted over /opt/berth, /opt or / except berth's own mounts (read-only where berth makes them read-only)"
+    - expression: {{ printf "object.spec.containers[0].volumeMounts.all(m, (%s) || (%s) || %s)" $nosub $etc $sa | toJson }}
+      message: "only berth's own /etc files (passwd, group, subuid, subgid) may use a subPath, and none may use subPathExpr"
+    - expression: {{ "!has(object.spec.volumes) || object.spec.volumes.all(v, (v.name != 'berth' && v.name != 'etc-overlay') || has(v.emptyDir))" | toJson }}
+      message: "the berth and etc-overlay volumes are emptyDir volumes"
+    - expression: {{ "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.image) || v.name == 'tools')" | toJson }}
+      message: "the only image volume is the overlay's, named tools"
+{{- if eq $ovMode "volume" }}
+    - expression: {{ printf "has(object.spec.volumes) && object.spec.volumes.exists(v, v.name == 'tools' && has(v.image) && v.image.reference == %s)" (include "berth.q" $ov) | toJson }}
+      message: {{ printf "in volume mode the overlay image %s is mounted as the image volume tools" $ov | quote }}
+{{- else }}
+    - expression: {{ "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.image))" | toJson }}
+      message: "in copy mode a lease has no image volume"
+{{- end }}
 {{- end }}
 ---
 apiVersion: admissionregistration.k8s.io/v1

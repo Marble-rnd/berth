@@ -244,10 +244,16 @@ done
 sleep 8
 kubectl "${ADM[@]}" -n berth-system get cm berth-policy -o jsonpath='{.data.policy\.yaml}' | grep -q "image: $OVIMG"; check "the policy the client reads names the overlay image" ok $?
 ONOSTD='[/opt/berth/libexec/busybox, sh, /opt/berth/libexec/berth-init]'
-opod() { # tier ns sudo(0|1) [overlay-image] [main command] [extra init container (yaml lines)] [extra volume (yaml line)] [sudo annotation 0|1]
-  local tier=$1 ns=$2 sudo=$3 oimg=${4:-$OVIMG} main=${5:-$ONOSTD} extrainit=${6:-} extravol=${7:-} anno=${8:-$3}
+# denied by the admission policy AND with this rule's message (so a denial cannot pass for another reason)
+denies_with() { local want=$1 out; shift; out=$(kubectl "$@" create --dry-run=server -f - 2>&1); [ $? -ne 0 ] && grep -q 'ValidatingAdmissionPolicy' <<<"$out" && grep -qF -- "$want" <<<"$out"; }
+# an overlay pod the way the client builds it. Knobs (set per call, in the environment of the call): X_OVIMG X_MAIN X_OVENV X_OVENVFROM X_PREPENV X_MAINENV
+# X_MAINENVFROM X_OVMOUNTS X_MAINMOUNTS X_EXTRAINIT X_VOLS X_ANNO (0|1, default the sudo argument)
+opod() { # tier ns sudo(0|1)
+  local tier=$1 ns=$2 sudo=$3 oimg=${X_OVIMG:-$OVIMG} main=${X_MAIN:-$ONOSTD} anno=${X_ANNO:-$3}
   local cpu=1 mem=1Gi; [ "$tier" = 4cores ] && { cpu=3; mem=4Gi; }
   local an=""; [ "$anno" = 1 ] && an=', annotations: {berth/sudo: "true"}'
+  local ovenv=${X_OVENV:-"[{name: BERTH_SUDO, value: \"$sudo\"}, {name: BERTH_MODE, value: volume}]"}
+  local ovmounts=${X_OVMOUNTS:-"[{name: berth, mountPath: /opt/berth}]"}
   cat <<Y
 apiVersion: v1
 kind: Pod
@@ -259,36 +265,89 @@ spec:
   - name: berth-overlay
     image: $oimg
     command: [/bundle/libexec/busybox, sh, /bundle/libexec/berth-overlay]
-    env: [{name: BERTH_SUDO, value: "$sudo"}, {name: BERTH_MODE, value: volume}]
+    env: $ovenv
+${X_OVENVFROM:+    envFrom: $X_OVENVFROM}
+    volumeMounts: $ovmounts
     resources: {limits: {cpu: "1", memory: 256Mi}}
   - name: berth-prepare
     image: $IMAGE
     command: [/opt/berth/libexec/busybox, sh, /opt/berth/libexec/berth-prepare]
+    env: ${X_PREPENV:-"[{name: BERTH_LINKS, value: \"\"}, {name: BERTH_WORKDIR, value: /home/runner/work}]"}
+    volumeMounts:
+    - {name: berth, mountPath: /opt/berth, readOnly: true}
+    - {name: etc-overlay, mountPath: /etc-overlay}
+    - {name: home, mountPath: /home/runner}
+    - {name: docker-data, mountPath: /home/runner/.local/share/docker}
+    - {name: work, mountPath: /home/runner/work}
     resources: {limits: {cpu: 500m, memory: 128Mi}}
-$extrainit
+${X_EXTRAINIT:-}
   containers:
   - name: main
     image: $IMAGE
     command: $main
+${X_MAINENV:+    env: $X_MAINENV}
+${X_MAINENVFROM:+    envFrom: $X_MAINENVFROM}
+    volumeMounts:
+    - {name: berth, mountPath: /opt/berth, readOnly: true}
+    - {name: tools, mountPath: /opt/berth-ro, readOnly: true}
+    - {name: home, mountPath: /home/runner}
+    - {name: docker-data, mountPath: /home/runner/.local/share/docker}
+    - {name: work, mountPath: /home/runner/work}
+    - {name: gen, mountPath: /run/berth/gen}
+    - {name: tun, mountPath: /dev/net/tun}
+    - {name: etc-overlay, mountPath: /etc/passwd, subPath: passwd}
+    - {name: etc-overlay, mountPath: /etc/group, subPath: group}
+    - {name: etc-overlay, mountPath: /etc/subuid, subPath: subuid}
+    - {name: etc-overlay, mountPath: /etc/subgid, subPath: subgid}
+${X_MAINMOUNTS:-}
     resources: {limits: {cpu: "$cpu", memory: $mem}}
   volumes:
+  - {name: berth, emptyDir: {}}
+  - {name: etc-overlay, emptyDir: {}}
+  - {name: home, emptyDir: {}}
+  - {name: docker-data, emptyDir: {}}
+  - {name: work, emptyDir: {}}
+  - {name: gen, emptyDir: {medium: Memory}}
+  - {name: tun, hostPath: {path: /dev/net/tun, type: CharDevice}}
   - {name: tools, image: {reference: $OVIMG, pullPolicy: IfNotPresent}}
-$extravol
+${X_VOLS:-}
 Y
 }
+# the legitimate pod, for a class that may and a class that may not use sudo. Its berth-prepare has BERTH_LINKS="" as the client sends it when nothing is
+# delivered (the API server drops an empty literal): a rule that required a value refused every real lease, which only a real lease showed.
+X_PREPENV='[{name: BERTH_LINKS, value: "/home/runner/.aws/config|/run/berth/files/aws"}, {name: BERTH_WORKDIR, value: /home/runner/work}]' opod tiny berth-ann 0 | admit "${ANN[@]}"; check "overlay: berth-prepare with a link to a delivered file is admitted" ok ${PIPESTATUS[1]}
 opod tiny berth-ann 0 | admit "${ANN[@]}"; check "overlay: the pod the client builds is admitted (sudo off)" ok ${PIPESTATUS[1]}
-opod tiny berth-ann 1 | admit "${ANN[@]}"; check "overlay: a class that allows sudo may ask for it" ok ${PIPESTATUS[1]}
+opod tiny berth-ann 1 | admit "${ANN[@]}"; check "overlay: BERTH_SUDO=1 and the annotation, for a class that allows sudo, is admitted" ok ${PIPESTATUS[1]}
 opod 4cores berth-carol 0 | admit --kubeconfig="$CAROL"; check "overlay: an agent's pod without sudo is admitted" ok ${PIPESTATUS[1]}
-opod 4cores berth-carol 1 | policy_denies --kubeconfig="$CAROL"; check "refused by admission: sudo for a class that does not allow it" ok ${PIPESTATUS[1]}
-opod 4cores berth-carol 1 "$OVIMG" "$ONOSTD" "" "" 0 | policy_denies --kubeconfig="$CAROL"; check "refused by admission: BERTH_SUDO=1 hidden without the annotation" ok ${PIPESTATUS[1]}
-opod tiny berth-ann 0 docker.io/library/alpine:3.22 | policy_denies "${ANN[@]}"; check "refused by admission: another image in the overlay's init container" ok ${PIPESTATUS[1]}
-opod tiny berth-ann 0 "$OVIMG" '[sh, -c, "sleep 1"]' | policy_denies "${ANN[@]}"; check "refused by admission: another command in the main container" ok ${PIPESTATUS[1]}
-opod tiny berth-ann 0 "$OVIMG" "$ONOSTD" '  - name: extra
-    image: '"$IMAGE"'
-    command: [sh, -c, id]
-    resources: {limits: {cpu: 100m, memory: 64Mi}}' | policy_denies "${ANN[@]}"; check "refused by admission: a third init container" ok ${PIPESTATUS[1]}
-opod tiny berth-ann 0 "$OVIMG" "$ONOSTD" "" '  - {name: other, image: {reference: docker.io/library/alpine:3.22, pullPolicy: IfNotPresent}}' | policy_denies "${ANN[@]}"; check "refused by admission: an image volume of another image" ok ${PIPESTATUS[1]}
-pod tiny berth-ann | policy_denies "${ANN[@]}"; check "refused by admission: the older shape (no overlay init containers) in overlay mode" ok ${PIPESTATUS[1]}
+# sudo
+opod 4cores berth-carol 1 | denies_with "sudo is not allowed for class" --kubeconfig="$CAROL"; check "refused by admission (sudo is not allowed for class): BERTH_SUDO=1 for a class without sudo" ok ${PIPESTATUS[1]}
+X_ANNO=0 opod 4cores berth-carol 1 | denies_with "sudo is not allowed for class" --kubeconfig="$CAROL"; check "refused by admission (sudo is not allowed for class): BERTH_SUDO=1 without the annotation" ok ${PIPESTATUS[1]}
+X_OVENV='[{name: BERTH_MODE, value: volume}]' opod 4cores berth-carol 0 | denies_with "sudo is not allowed for class" --kubeconfig="$CAROL"; check "refused by admission (sudo is not allowed for class): BERTH_SUDO missing counts as asked" ok ${PIPESTATUS[1]}
+X_OVENV='[{name: BERTH_SUDO, valueFrom: {secretKeyRef: {name: s, key: k}}}, {name: BERTH_MODE, value: volume}]' opod 4cores berth-carol 0 | denies_with "sudo is not allowed for class" --kubeconfig="$CAROL"; check "refused by admission (sudo is not allowed for class): BERTH_SUDO from valueFrom counts as asked" ok ${PIPESTATUS[1]}
+X_OVENV='[{name: BERTH_SUDO, valueFrom: {configMapKeyRef: {name: c, key: k}}}, {name: BERTH_MODE, value: volume}]' opod tiny berth-ann 0 | denies_with "berth-overlay takes exactly BERTH_SUDO" "${ANN[@]}"; check "refused by admission (berth-overlay takes exactly): BERTH_SUDO from valueFrom, even for a class that allows sudo" ok ${PIPESTATUS[1]}
+X_OVENVFROM='[{configMapRef: {name: evil}}]' opod tiny berth-ann 0 | denies_with "may use envFrom" "${ANN[@]}"; check "refused by admission (envFrom): a ConfigMap carrying BERTH_SUDO on berth-overlay" ok ${PIPESTATUS[1]}
+X_MAINENVFROM='[{secretRef: {name: evil}}]' opod tiny berth-ann 0 | denies_with "may use envFrom" "${ANN[@]}"; check "refused by admission (envFrom): a Secret on the main container" ok ${PIPESTATUS[1]}
+X_MAINENV='[{name: BERTH_SUDO, value: "1"}]' opod tiny berth-ann 0 | denies_with "BERTH_SUDO belongs to berth-overlay only" "${ANN[@]}"; check "refused by admission (belongs to berth-overlay only): BERTH_SUDO on the main container" ok ${PIPESTATUS[1]}
+X_OVENV='[{name: BERTH_SUDO, value: "0"}, {name: BERTH_MODE, value: volume}, {name: BERTH_UID, value: "0"}]' opod tiny berth-ann 0 | denies_with "berth-overlay takes exactly BERTH_SUDO" "${ANN[@]}"; check "refused by admission (berth-overlay takes exactly): an extra variable on berth-overlay" ok ${PIPESTATUS[1]}
+X_PREPENV='[{name: BERTH_UID, value: "0"}]' opod tiny berth-ann 0 | denies_with "berth-prepare takes only BERTH_LINKS" "${ANN[@]}"; check "refused by admission (berth-prepare takes only): BERTH_UID on berth-prepare" ok ${PIPESTATUS[1]}
+# shape
+X_OVIMG=docker.io/library/alpine:3.22 opod tiny berth-ann 0 | denies_with "exactly two init containers" "${ANN[@]}"; check "refused by admission (exactly two init containers): another image in the overlay's init container" ok ${PIPESTATUS[1]}
+X_MAIN='[sh, -c, "sleep 1"]' opod tiny berth-ann 0 | denies_with "runs the overlay's berth-init" "${ANN[@]}"; check "refused by admission (runs the overlay's berth-init): another command in the main container" ok ${PIPESTATUS[1]}
+X_EXTRAINIT='  - {name: extra, image: '"$IMAGE"', command: [sh, -c, id], resources: {limits: {cpu: 100m, memory: 64Mi}}}' opod tiny berth-ann 0 | denies_with "exactly two init containers" "${ANN[@]}"; check "refused by admission (exactly two init containers): a third init container" ok ${PIPESTATUS[1]}
+X_VOLS='  - {name: other, image: {reference: docker.io/library/alpine:3.22, pullPolicy: IfNotPresent}}' opod tiny berth-ann 0 | denies_with "the only image volume" "${ANN[@]}"; check "refused by admission (the only image volume): an image volume of another image" ok ${PIPESTATUS[1]}
+# (admission reports the first rule a pod fails: the older shape fails "main runs berth-init" first)
+pod tiny berth-ann | denies_with "runs the overlay's berth-init" "${ANN[@]}"; check "refused by admission (runs the overlay's berth-init): the older shape in overlay mode" ok ${PIPESTATUS[1]}
+# mounts
+X_VOLS='  - {name: evil, configMap: {name: mine}}' X_MAINMOUNTS='    - {name: evil, mountPath: /opt/berth/libexec}' opod tiny berth-ann 0 | denies_with "nothing may be mounted over /opt/berth" "${ANN[@]}"; check "refused by admission (nothing may be mounted over /opt/berth): a ConfigMap over /opt/berth/libexec" ok ${PIPESTATUS[1]}
+X_VOLS='  - {name: evil, secret: {secretName: mine}}' X_MAINMOUNTS='    - {name: evil, mountPath: /opt}' opod tiny berth-ann 0 | denies_with "nothing may be mounted over /opt/berth" "${ANN[@]}"; check "refused by admission (nothing may be mounted over /opt/berth): a Secret over /opt, which would hide it" ok ${PIPESTATUS[1]}
+X_VOLS='  - {name: evil, configMap: {name: mine}}' X_MAINMOUNTS='    - {name: evil, mountPath: /opt/berth-ro/bundle}' opod tiny berth-ann 0 | denies_with "nothing may be mounted over /opt/berth" "${ANN[@]}"; check "refused by admission (nothing may be mounted over /opt/berth): a ConfigMap over the image volume" ok ${PIPESTATUS[1]}
+# (a subPath with .. is refused by the API server itself before admission; this one is valid, and would give berth-overlay only part of the volume)
+X_OVMOUNTS='[{name: berth, mountPath: /opt/berth, subPath: libexec}]' opod tiny berth-ann 0 | denies_with "berth-overlay mounts only the berth volume" "${ANN[@]}"; check "refused by admission (berth-overlay mounts only the berth volume): a subPath on the init mount" ok ${PIPESTATUS[1]}
+X_OVMOUNTS='[{name: berth, mountPath: /opt/berth}, {name: home, mountPath: /home/runner}]' opod tiny berth-ann 0 | denies_with "berth-overlay mounts only the berth volume" "${ANN[@]}"; check "refused by admission (berth-overlay mounts only the berth volume): another volume on berth-overlay" ok ${PIPESTATUS[1]}
+X_MAINMOUNTS='    - {name: home, mountPath: /home/runner/../../opt/berth/libexec}' opod tiny berth-ann 0 | denies_with "mount paths must be absolute and clean" "${ANN[@]}"; check "refused by admission (mount paths must be clean): a .. in a mount path" ok ${PIPESTATUS[1]}
+X_MAINMOUNTS='    - {name: home, mountPath: /srv//x}' opod tiny berth-ann 0 | denies_with "mount paths must be absolute and clean" "${ANN[@]}"; check "refused by admission (mount paths must be clean): a // in a mount path" ok ${PIPESTATUS[1]}
+X_MAINMOUNTS='    - {name: home, mountPath: /srv/x, subPath: a/b}' opod tiny berth-ann 0 | denies_with "only berth's own /etc files" "${ANN[@]}"; check "refused by admission (only berth's own /etc files may use a subPath): a subPath on the main container" ok ${PIPESTATUS[1]}
+X_VOLS='' opod tiny berth-ann 0 | sed 's/- {name: berth, emptyDir: {}}/- {name: berth, configMap: {name: mine}}/' | denies_with "the berth and etc-overlay volumes are emptyDir" "${ANN[@]}"; check "refused by admission (emptyDir volumes): the berth volume as something other than an emptyDir" ok ${PIPESTATUS[2]}
 
 echo; [ "$fails" -eq 0 ] && echo "all checks passed" || echo "$fails check(s) FAILED"
 exit "$fails"
