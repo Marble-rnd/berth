@@ -117,7 +117,7 @@ func TestLintDelegation(t *testing.T) {
 aws:
   source: sso
   profile: dev
-  tiers: [tiny, 8cores]
+  tiers: [tiny, Big_Tier]
   retries: 3
 kube:
   eks:
@@ -136,7 +136,7 @@ extra: 1
 	got := strings.Join(LintDelegation([]byte(messy)), "\n")
 	for _, want := range []string{
 		"unknown key 'extra'", "aws.profile is ignored", "unknown key 'aws.retries'", "aws.source 'sso' has no effect",
-		"unknown tier '8cores'", "unknown key 'kube.eks.regoin'", "a kube.eks entry has no name", "unknown mode 'always'",
+		"tier 'Big_Tier' must be lower case letters, digits and '-'", "unknown key 'kube.eks.regoin'", "a kube.eks entry has no name", "unknown mode 'always'",
 		"env name 'AWS_ACCESS_KEY_ID' is managed by berth", "env name '9BAD' is not a valid", "an env entry has no name",
 		"AWS and kube access is delivered by berth itself", "must be under ~/",
 	} {

@@ -64,6 +64,16 @@ func checkNames(w *[]string, list []string, valid []string, what string) {
 	}
 }
 
+// checkTierNames is for a person's own config, which cannot see the policy: it checks the spelling only. Whether the tier exists is the policy's
+// business, and `berth up` says so.
+func checkTierNames(w *[]string, list []string) {
+	for _, x := range list {
+		if !TierName.MatchString(x) {
+			*w = append(*w, fmt.Sprintf("tier '%s' must be lower case letters, digits and '-'", x))
+		}
+	}
+}
+
 var reservedEnv = regexp.MustCompile(`^(PATH|HOME|USER|LOGNAME|DOCKER_HOST|KUBECONFIG|XDG_RUNTIME_DIR|BERTH_.*|AWS_.*)$`)
 
 // LintDelegation returns warnings only: the config is stored either way.
@@ -89,7 +99,7 @@ func LintDelegation(raw []byte) []string {
 	if s, _ := aws["source"].(string); s != "" && s != "none" {
 		w = append(w, fmt.Sprintf("aws.source '%s' has no effect: omit it, or use 'none' to turn AWS delivery off", s))
 	}
-	checkNames(&w, strList(aws["tiers"]), Tiers, "tier")
+	checkTierNames(&w, strList(aws["tiers"]))
 
 	kube := asMap(top["kube"])
 	w = append(w, unknownKeys(kube, "kube", "eks")...)
@@ -115,7 +125,7 @@ func LintDelegation(raw []byte) []string {
 				w = append(w, fmt.Sprintf("env name '%s' is managed by berth and would clash", name))
 			}
 		}
-		checkNames(&w, strList(m["tiers"]), Tiers, "tier")
+		checkTierNames(&w, strList(m["tiers"]))
 		checkNames(&w, strList(m["modes"]), Modes, "mode")
 		if f, _ := m["from"].(string); f != "" && f != "auto" && f != "shell" && f != "secret" {
 			w = append(w, fmt.Sprintf("unknown from '%s' (auto, shell, secret)", f))
@@ -143,7 +153,7 @@ func LintDelegation(raw []byte) []string {
 		if ev, _ := m["env"].(string); ev != "" && !varName.MatchString(ev) {
 			w = append(w, fmt.Sprintf("files env name '%s' is not a valid variable name", ev))
 		}
-		checkNames(&w, strList(m["tiers"]), Tiers, "tier")
+		checkTierNames(&w, strList(m["tiers"]))
 		checkNames(&w, strList(m["modes"]), Modes, "mode")
 	}
 	return w
@@ -156,7 +166,12 @@ func LintPolicy(raw []byte) []string {
 		return []string{"not valid YAML: " + err.Error()}
 	}
 	var w []string
-	w = append(w, unknownKeys(top, "", "defaults", "classes", "image_pull_secrets", "tun_path")...)
+	w = append(w, unknownKeys(top, "", "defaults", "classes", "image_pull_secrets", "tun_path", "tiers")...)
+	known := BuiltinTierNames()
+	if tm := asMap(top["tiers"]); len(tm) > 0 {
+		w = append(w, lintTiers(tm)...)
+		known = sortedKeys(tm)
+	}
 	if tp, ok := top["tun_path"]; ok {
 		if s, _ := tp.(string); !strings.HasPrefix(s, "/") {
 			w = append(w, "tun_path must be an absolute path on the node")
@@ -187,7 +202,7 @@ func LintPolicy(raw []byte) []string {
 					w = append(w, fmt.Sprintf("%s.image must be an image reference", path))
 				}
 			case "allowed_tiers":
-				checkNames(&w, strList(m[k]), Tiers, "tier")
+				checkNames(&w, strList(m[k]), known, "tier")
 			case "groups":
 				if !strings.HasPrefix(path, "classes.") || strings.Count(path, ".") != 1 {
 					w = append(w, fmt.Sprintf("'%s.groups' only applies to a class (classes.NAME.groups)", path))
@@ -197,8 +212,8 @@ func LintPolicy(raw []byte) []string {
 			case "tiers":
 				tm := asMap(m[k])
 				for _, t := range sortedKeys(tm) {
-					if !contains(Tiers, t) {
-						w = append(w, fmt.Sprintf("unknown tier '%s' under %s (tiers: %s)", t, path, strings.Join(Tiers, ", ")))
+					if !contains(known, t) {
+						w = append(w, fmt.Sprintf("unknown tier '%s' under %s (tiers: %s)", t, path, strings.Join(known, ", ")))
 					}
 					scope(asMap(tm[t]), fmt.Sprintf("%s.tiers.%s", path, t))
 				}

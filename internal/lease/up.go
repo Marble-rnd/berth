@@ -50,22 +50,23 @@ type shellValue struct{ name, value string }
 
 // Up creates a lease and waits until its Docker daemon is ready.
 func (m *Manager) Up(ctx context.Context, o UpOptions) error {
-	if o.Tier == "" {
-		o.Tier = "tiny"
+	pr, err := m.Setup(ctx)
+	if err != nil {
+		return err
 	}
-	if _, ok := Tiers[o.Tier]; !ok {
-		return fmt.Errorf("unknown tier %s (tiers: tiny, 4cores, 16cores)", o.Tier)
+	// the tiers are the policy's: the name is checked once the policy is read
+	if o.Tier == "" {
+		o.Tier = pr.Policy.DefaultTier()
+	}
+	tierDef, ok := pr.Policy.Tier(o.Tier)
+	if !ok {
+		return fmt.Errorf("unknown tier %s (tiers: %s)", o.Tier, strings.Join(pr.Policy.TierNames(), ", "))
 	}
 	if o.Name == "" {
 		o.Name = fmt.Sprintf("%s-%s", o.Tier, time.Now().Format("150405"))
 	}
 	if !ValidName(o.Name) {
 		return fmt.Errorf("lease name '%s' must be lowercase letters, digits and '-' (max 63)", o.Name)
-	}
-
-	pr, err := m.Setup(ctx)
-	if err != nil {
-		return err
 	}
 	if !pr.Policy.AllowedTier(pr.Class, o.Tier) {
 		return fmt.Errorf("tier %s is not allowed for class '%s' (see berth limits)", o.Tier, pr.Class)
@@ -138,7 +139,7 @@ func (m *Manager) Up(ctx context.Context, o UpOptions) error {
 		Name: o.Name, Tier: o.Tier, Who: m.Who, Namespace: m.NS, Image: image,
 		Home: o.Home, Local: m.KC.IsLocal(), Limits: limits, Region: d.AWS.Region,
 		WorkSize: m.Getenv("BERTH_WORK_SIZE"), WorkDir: m.Getenv("BERTH_WORKDIR"), HostGateway: m.Getenv("BERTH_HOST_GATEWAY"),
-		HasDelegation: rawCfg != "", FileEnv: map[string]string{}, ImagePullSecrets: pr.Policy.PullSecrets(), TunPath: pr.Policy.TunHostPath(),
+		HasDelegation: rawCfg != "", FileEnv: map[string]string{}, ImagePullSecrets: pr.Policy.PullSecrets(), TunPath: pr.Policy.TunHostPath(), TierDef: tierDef,
 	}
 
 	// --- AWS credentials

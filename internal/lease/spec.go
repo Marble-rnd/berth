@@ -34,15 +34,6 @@ const (
 	HostGateway    = "10.0.2.2"
 )
 
-type Tier struct{ CPU, Memory string }
-
-// Tiers are the sizes of a lease. They match the GitHub runner scale sets.
-var Tiers = map[string]Tier{
-	"tiny":    {"1", "1Gi"},
-	"4cores":  {"3500m", "6Gi"},
-	"16cores": {"15", "26Gi"},
-}
-
 var notName = regexp.MustCompile(`[^a-z0-9-]`)
 
 // Who turns a user name into the part of a namespace name: lower case, "_" and "." become "-", anything else is dropped.
@@ -75,8 +66,9 @@ type Params struct {
 	WorkSize                          string
 	WorkDir                           string // where the ephemeral work volume is mounted; under /home/runner
 	HostGateway                       string
-	ImagePullSecrets                  []string // Secrets in the namespace, from the policy
-	TunPath                           string   // where on the node the tun device is mounted from; empty is /dev/net/tun
+	ImagePullSecrets                  []string       // Secrets in the namespace, from the policy
+	TunPath                           string         // where on the node the tun device is mounted from; empty is /dev/net/tun
+	TierDef                           config.TierDef // the tier's size and placement, from the policy; empty takes the built-in tier of that name
 }
 
 const initScript = `rm -rf /home/runner/.run; mkdir -p /home/runner/.local/share/docker "$BERTH_WORKDIR"
@@ -101,11 +93,20 @@ func (p Params) Labels() map[string]string {
 
 // BuildPod is the lease pod. It is not privileged: Docker runs rootless in a user namespace.
 func BuildPod(p Params) (*corev1.Pod, error) {
-	tier, ok := Tiers[p.Tier]
-	if !ok {
-		return nil, fmt.Errorf("unknown tier %q", p.Tier)
+	tier := p.TierDef
+	if tier.CPU == "" || tier.Memory == "" {
+		b, ok := config.BuiltinTiers[p.Tier]
+		if !ok {
+			return nil, fmt.Errorf("unknown tier %q", p.Tier)
+		}
+		if tier.CPU == "" {
+			tier.CPU = b.CPU
+		}
+		if tier.Memory == "" {
+			tier.Memory = b.Memory
+		}
 	}
-	reqCPU, reqMem := tier.CPU, tier.Memory
+	reqCPU, reqMem := string(tier.CPU), string(tier.Memory)
 	if p.Local { // kind has no big nodes: keep the request small, keep the limit
 		reqCPU, reqMem = "100m", "256Mi"
 	}
@@ -200,6 +201,8 @@ func BuildPod(p Params) (*corev1.Pod, error) {
 			ActiveDeadlineSeconds:         ptr.To(int64(p.Limits.TTL + 60)), // enforced by Kubernetes itself, even if berth-init is bypassed
 			HostUsers:                     ptr.To(false),
 			ImagePullSecrets:              pullRefs(p.ImagePullSecrets),
+			NodeSelector:                  tier.NodeSelector,
+			Tolerations:                   tolerations(tier.Tolerations),
 			RestartPolicy:                 corev1.RestartPolicyNever,
 			TerminationGracePeriodSeconds: ptr.To(int64(5)),
 			SecurityContext: &corev1.PodSecurityContext{
@@ -222,7 +225,7 @@ func BuildPod(p Params) (*corev1.Pod, error) {
 				Env:     env,
 				Resources: corev1.ResourceRequirements{
 					Requests: corev1.ResourceList{corev1.ResourceCPU: q(reqCPU), corev1.ResourceMemory: q(reqMem)},
-					Limits:   corev1.ResourceList{corev1.ResourceCPU: q(tier.CPU), corev1.ResourceMemory: q(tier.Memory)},
+					Limits:   corev1.ResourceList{corev1.ResourceCPU: q(string(tier.CPU)), corev1.ResourceMemory: q(string(tier.Memory))},
 				},
 				SecurityContext: &corev1.SecurityContext{
 					AllowPrivilegeEscalation: ptr.To(true), // newuidmap and newgidmap carry file capabilities
@@ -294,4 +297,18 @@ func tunHostPath(p string) string {
 		return config.DefaultTunPath
 	}
 	return p
+}
+
+// tolerations turns the tier's tolerations into the pod's. An operator left out is Equal, as Kubernetes defaults it, so what admission compares is
+// what the client wrote.
+func tolerations(in []config.Toleration) []corev1.Toleration {
+	var out []corev1.Toleration
+	for _, t := range in {
+		op := corev1.TolerationOpEqual
+		if t.Operator == "Exists" {
+			op = corev1.TolerationOpExists
+		}
+		out = append(out, corev1.Toleration{Key: t.Key, Operator: op, Value: t.Value, Effect: corev1.TaintEffect(t.Effect)})
+	}
+	return out
 }

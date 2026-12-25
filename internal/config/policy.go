@@ -13,6 +13,9 @@ import (
 type Policy struct {
 	Defaults Scope            `json:"defaults,omitempty"`
 	Classes  map[string]Scope `json:"classes,omitempty"`
+	// Tiers defines the tiers: size, image and where the pod may run. Without it the built-in tiny, 4cores and 16cores apply, with no placement.
+	// (Scope.Tiers, under defaults and classes, is something else: per-tier overrides of the timers and quota.)
+	Tiers map[string]TierDef `json:"tiers,omitempty"`
 	// TunPath is where on the node the /dev/net/tun device is mounted from. The default is /dev/net/tun. On a real node /dev is devtmpfs, which cannot
 	// be idmapped, so a user-namespace pod cannot mount from it. The device has to sit on a filesystem that supports idmapped mounts and is not mounted
 	// nodev (so not /run, and not /dev): the node's root disk, for example /var/lib/berth-dev/net/tun, made by the chart's tunDevice DaemonSet.
@@ -108,8 +111,12 @@ func (p *Policy) scopes(class, tier string) []Scope {
 	return append(out, p.Defaults)
 }
 
-// ImageFor is the lease image for a class and tier: the most specific scope that names one. Empty when the policy names none.
+// ImageFor is the lease image for a class and tier: the tier's own image first, since the tier is bound to it, then the most specific scope that
+// names one. Empty when the policy names none.
 func (p *Policy) ImageFor(class, tier string) string {
+	if d, ok := p.Tier(tier); ok && d.Image != "" {
+		return d.Image
+	}
 	for _, s := range p.scopes(class, tier) {
 		if s.Image != "" {
 			return s.Image
@@ -140,6 +147,12 @@ func (p *Policy) Images() []string {
 	add(p.Defaults)
 	for _, c := range p.Classes {
 		add(c)
+	}
+	for _, t := range p.Tiers {
+		if t.Image != "" && !seen[t.Image] {
+			seen[t.Image] = true
+			out = append(out, t.Image)
+		}
 	}
 	sort.Strings(out)
 	return out

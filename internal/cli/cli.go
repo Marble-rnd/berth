@@ -133,7 +133,7 @@ func (a *app) up() *cobra.Command {
 	var o lease.UpOptions
 	c := &cobra.Command{
 		Use:   "up [tier] [name]",
-		Short: "create a lease. tier: tiny|4cores|16cores (default tiny)",
+		Short: "create a lease. tier: one of the cluster's tiers (default tiny, else the smallest; see berth limits)",
 		Args:  cobra.MaximumNArgs(2),
 	}
 	c.Flags().BoolVar(&o.Home, "home", false, "persistent per-principal home (one at a time); default is ephemeral")

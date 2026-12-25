@@ -353,9 +353,9 @@ func TestPolicyClassesAndTTL(t *testing.T) {
 func TestConfigAndPolicyCommands(t *testing.T) {
 	dir := t.TempDir()
 	messy := filepath.Join(dir, "messy.yaml")
-	os.WriteFile(messy, []byte("aws: { source: sso, profile: dev, tiers: [tiny, 8cores] }\nextra: 1\nenv:\n  - { name: AWS_ACCESS_KEY_ID }\n"), 0o644)
+	os.WriteFile(messy, []byte("aws: { source: sso, profile: dev, tiers: [tiny, Big_Tier] }\nextra: 1\nenv:\n  - { name: AWS_ACCESS_KEY_ID }\n"), 0o644)
 	r := must(t, berth(nil, "", "config", messy), "messy config is stored with warnings")
-	for _, w := range []string{"unknown key 'extra'", "aws.profile is ignored", "unknown tier '8cores'", "managed by berth"} {
+	for _, w := range []string{"unknown key 'extra'", "aws.profile is ignored", "tier 'Big_Tier' must be lower case letters", "managed by berth"} {
 		contains(t, r.err, w, "lint")
 	}
 	if r := berth(nil, "", "config", filepath.Join(dir, "nope.yaml")); r.code == 0 {

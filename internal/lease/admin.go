@@ -235,8 +235,11 @@ func (m *Manager) ShowLimits(ctx context.Context, only string) error {
 	fmt.Fprintf(m.Out, "principal %s · class %s · policy: %s\n", m.Who, pr.Class, src)
 	tw := tabwriter.NewWriter(m.Out, 0, 4, 3, ' ', 0)
 	fmt.Fprintln(tw, "  TIER\tGRACE\tIDLE\tTTL\tALLOWED\tIMAGE")
-	tiers := []string{"tiny", "4cores", "16cores"}
+	tiers := pr.Policy.TierNames()
 	if only != "" {
+		if _, ok := pr.Policy.Tier(only); !ok {
+			return fmt.Errorf("unknown tier %s (tiers: %s)", only, strings.Join(tiers, ", "))
+		}
 		tiers = []string{only}
 	}
 	for _, t := range tiers {

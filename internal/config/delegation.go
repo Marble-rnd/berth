@@ -8,7 +8,6 @@ import (
 
 // The tiers, modes and sources a delegation config may name.
 var (
-	Tiers = []string{"tiny", "4cores", "16cores"}
 	Modes = []string{"ephemeral", "home"}
 )
 

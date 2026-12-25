@@ -300,3 +300,56 @@ func TestTunDeviceHostPathFollowsThePolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestThePodTakesItsSizeAndPlacementFromTheTier(t *testing.T) {
+	p := base()
+	p.Tier = "arm-tiny"
+	p.TierDef = config.TierDef{CPU: "2", Memory: "3Gi",
+		NodeSelector: map[string]string{"kubernetes.io/arch": "arm64", "berth/lease-node": "true"},
+		Tolerations:  []config.Toleration{{Key: "berth/lease", Value: "true", Effect: "NoSchedule"}, {Key: "dedicated", Operator: "Exists"}}}
+	pod, err := BuildPod(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pod.Spec.NodeSelector["kubernetes.io/arch"] != "arm64" || pod.Spec.NodeSelector["berth/lease-node"] != "true" {
+		t.Errorf("nodeSelector = %v", pod.Spec.NodeSelector)
+	}
+	tol := pod.Spec.Tolerations
+	if len(tol) != 2 || tol[0].Operator != corev1.TolerationOpEqual || tol[0].Effect != corev1.TaintEffectNoSchedule || tol[1].Operator != corev1.TolerationOpExists {
+		t.Errorf("tolerations = %+v", tol)
+	}
+	lim := pod.Spec.Containers[0].Resources.Limits
+	if lim.Cpu().String() != "2" || lim.Memory().String() != "3Gi" {
+		t.Errorf("the tier's own size must be the limit: %v", lim)
+	}
+}
+
+func TestATierWithoutPlacementAddsNone(t *testing.T) {
+	pod, err := BuildPod(base()) // the built-in tier of that name, as before tiers were policy data
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pod.Spec.NodeSelector) != 0 || len(pod.Spec.Tolerations) != 0 {
+		t.Errorf("selector %v tolerations %v", pod.Spec.NodeSelector, pod.Spec.Tolerations)
+	}
+	p := base()
+	p.Tier = "nonexistent"
+	if _, err := BuildPod(p); err == nil {
+		t.Error("an unknown tier without a definition must be refused")
+	}
+}
+
+func TestImageIsBoundToTheTier(t *testing.T) {
+	pol, err := config.ParsePolicy([]byte("tiers:\n  tiny: {image: reg/tiny:1}\n  arm-tiny: {cpu: '1', memory: 1Gi, image: reg/tiny-arm:1}\ndefaults: {image: reg/default:1}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr := &Principal{Class: "human", Policy: pol}
+	t.Setenv("BERTH_IMAGE", "")
+	m := NewManager(&kube.Client{Context: "arn:aws:eks:us-east-2:1:cluster/x"}, "u", io.Discard, io.Discard)
+	for tier, want := range map[string]string{"tiny": "reg/tiny:1", "arm-tiny": "reg/tiny-arm:1"} {
+		if got, err := m.ImageFor(pr, tier); err != nil || got != want {
+			t.Errorf("%s: %q, %v", tier, got, err)
+		}
+	}
+}
