@@ -21,6 +21,10 @@ const (
 
 	overlayBusybox = "/opt/berth/libexec/busybox"
 	OverlayInit    = "/opt/berth/libexec/berth-init" // the main container's start script (run by the bundled busybox)
+
+	// ProfileSnippet is the file that keeps berth's tools on PATH in login shells (the image's /etc/profile resets PATH). berth-prepare writes it into
+	// the etc-overlay volume; the main container mounts it read-only. Admission allows exactly this mount and nothing else under /etc/profile.d.
+	ProfileSnippet = "/etc/profile.d/zz-berth.sh"
 )
 
 // OverlayCommands are the commands the client sets, which admission compares against.
@@ -118,6 +122,9 @@ func buildOverlayPod(p Params) (*corev1.Pod, error) {
 		{Name: "etc-overlay", MountPath: "/etc/group", SubPath: "group"},
 		{Name: "etc-overlay", MountPath: "/etc/subuid", SubPath: "subuid"},
 		{Name: "etc-overlay", MountPath: "/etc/subgid", SubPath: "subgid"},
+		// a login shell resets PATH (the image's /etc/profile); this snippet, written by berth-prepare, puts berth's tools back. Login shells source
+		// /etc/profile.d/*.sh after the reset, and zz- sorts last.
+		{Name: "etc-overlay", MountPath: ProfileSnippet, SubPath: "zz-berth.sh", ReadOnly: true},
 	}
 	if mode == config.OverlayVolume {
 		volumes = append(volumes, corev1.Volume{Name: "tools", VolumeSource: corev1.VolumeSource{

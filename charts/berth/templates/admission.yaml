@@ -146,7 +146,9 @@ spec:
        that one exact read-only mount. */}}
 {{- $sa := "(m.name.startsWith('kube-api-access-') && m.mountPath == '/var/run/secrets/kubernetes.io/serviceaccount' && has(m.readOnly) && m.readOnly)" }}
 {{- $nosub := "(!has(m.subPath) || m.subPath == '') && (!has(m.subPathExpr) || m.subPathExpr == '')" }}
-{{- $etc := "m.name == 'etc-overlay' && has(m.subPath) && m.subPath in ['passwd', 'group', 'subuid', 'subgid'] && m.mountPath == '/etc/' + m.subPath && (!has(m.subPathExpr) || m.subPathExpr == '')" }}
+{{- /* berth's own /etc files: four copies that make the lease user known, and the snippet that keeps berth's tools on PATH in login shells (read-only) */}}
+{{- $etcSnippet := "(m.subPath == 'zz-berth.sh' && m.mountPath == '/etc/profile.d/zz-berth.sh' && has(m.readOnly) && m.readOnly)" }}
+{{- $etc := printf "m.name == 'etc-overlay' && has(m.subPath) && ((m.subPath in ['passwd', 'group', 'subuid', 'subgid'] && m.mountPath == '/etc/' + m.subPath) || %s) && (!has(m.subPathExpr) || m.subPathExpr == '')" $etcSnippet }}
     - expression: {{ "variables.containers.all(c, !has(c.envFrom) || size(c.envFrom) == 0)" | toJson }}
       message: "no container of a lease may use envFrom: berth sets every variable itself"
     - expression: {{ printf "has(object.spec.initContainers) && size(object.spec.initContainers) > 0 && has(object.spec.initContainers[0].env) && size(object.spec.initContainers[0].env) == 2 && object.spec.initContainers[0].env.all(e, !has(e.valueFrom) && has(e.value) && ((e.name == 'BERTH_SUDO' && e.value in ['0', '1']) || (e.name == 'BERTH_MODE' && e.value == %s)))" (include "berth.q" $ovMode) | toJson }}
@@ -164,7 +166,9 @@ spec:
     - expression: {{ printf "variables.containers.all(c, !has(c.volumeMounts) || c.volumeMounts.all(m, !(m.mountPath in ['/', '/opt'] || m.mountPath == '/opt/berth' || m.mountPath.startsWith('/opt/berth/') || m.mountPath.startsWith('/opt/berth-ro')) || (m.name == 'berth' && m.mountPath == '/opt/berth' && %s) || (m.name == 'tools' && m.mountPath == '/opt/berth-ro' && has(m.readOnly) && m.readOnly && (!has(m.subPath) || m.subPath == ''))))" (printf "(c.name == 'berth-overlay' ? (!has(m.readOnly) || !m.readOnly) : (has(m.readOnly) && m.readOnly))") | toJson }}
       message: "nothing may be mounted over /opt/berth, /opt or / except berth's own mounts (read-only where berth makes them read-only)"
     - expression: {{ printf "object.spec.containers[0].volumeMounts.all(m, (%s) || (%s) || %s)" $nosub $etc $sa | toJson }}
-      message: "only berth's own /etc files (passwd, group, subuid, subgid) may use a subPath, and none may use subPathExpr"
+      message: "only berth's own /etc files (passwd, group, subuid, subgid, and the read-only /etc/profile.d/zz-berth.sh) may use a subPath, and none may use subPathExpr"
+    - expression: {{ printf "variables.containers.all(c, !has(c.volumeMounts) || c.volumeMounts.all(m, !(m.mountPath == '/etc' || m.mountPath == '/etc/profile.d' || m.mountPath.startsWith('/etc/profile.d/')) || (%s)))" (printf "m.name == 'etc-overlay' && has(m.subPath) && %s && (!has(m.subPathExpr) || m.subPathExpr == '')" $etcSnippet) | toJson }}
+      message: "nothing may be mounted at /etc or at /etc/profile.d, or under it, except berth's own read-only /etc/profile.d/zz-berth.sh"
     - expression: {{ "!has(object.spec.volumes) || object.spec.volumes.all(v, (v.name != 'berth' && v.name != 'etc-overlay') || has(v.emptyDir))" | toJson }}
       message: "the berth and etc-overlay volumes are emptyDir volumes"
     - expression: {{ "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.image) || v.name == 'tools')" | toJson }}

@@ -47,7 +47,7 @@ The init containers and mounts, in order:
    the home volume. It needs nothing from your image: no shell, no `useradd` (it runs the bundled busybox).
 3. **the main container**: your image, as **uid 1001, never root**. It runs `/opt/berth/libexec/busybox sh /opt/berth/libexec/berth-init`, which starts
    rootless Docker and ends the lease when the last shell is gone. The `etc-overlay` files are mounted over `/etc/passwd`, `/etc/group`, `/etc/subuid`,
-   `/etc/subgid`.
+   `/etc/subgid`, and a snippet is mounted read-only at `/etc/profile.d/zz-berth.sh` (see "Login shells").
 
 The pod needs: `hostUsers: false`; `procMount: Unmasked`; seccomp and AppArmor `Unconfined`; `allowPrivilegeEscalation: true` (the file capabilities
 need `no_new_privs` off); `/dev/net/tun` mounted at `/dev/net/tun` (on a real node that is a file on the node's root disk, see the chart README); `fsGroup`
@@ -78,6 +78,21 @@ in volume mode). The two modes pass the same tests.
 
 The image's own `PATH` is kept. `berth-session` builds a person's PATH as `bin`, then the image's PATH, then the busybox applets; `berth-init` gives the daemon
 `libexec` as well.
+
+### Login shells
+
+A stock image's `/etc/profile` **resets PATH** (Debian, Ubuntu and Alpine all do), so a login shell (`berth shell`, `bash -lc`, `su -l`, a tmux or ssh-style
+shell) would lose `docker` and the rest of `bin`, even though `berth exec` (not a login shell) finds them. `berth-prepare` therefore writes
+`zz-berth.sh` into the `etc-overlay` volume, and the main container mounts it read-only at `/etc/profile.d/zz-berth.sh`. Login shells source
+`/etc/profile.d/*.sh` after the reset (`zz-` sorts last), and the snippet puts back exactly what `berth-session` builds: `/opt/berth/bin`, the read-only
+bundle's `bin` (volume mode), and `/opt/berth/sbin` last. It is idempotent, POSIX `sh`, looks at which directories exist (the same file serves both modes),
+and also sets `DOCKER_HOST`, `XDG_RUNTIME_DIR` and, for an image with no CA bundle, `SSL_CERT_FILE`, so `su -l` (which clears the environment) still reaches the
+rootless daemon.
+
+What a base image must provide for this: an `/etc/profile` that sources `/etc/profile.d/*.sh`. Debian 13, Ubuntu 24.04 and Alpine 3.22 do. A pod made with an
+older berth-tools image (whose `berth-prepare` does not write the file) still starts: kubelet makes the missing `subPath` an empty directory, so
+nothing breaks, but the login-shell PATH is not fixed, and on Ubuntu a login shell prints one `is a directory` line (Debian and Alpine print nothing). Measured
+with the published berth-tools image from before this fix. Update berth-tools to fix it.
 
 ## Delegated credentials
 
@@ -149,7 +164,8 @@ runs as root in the person's image:
   `berth/sudo` annotation all mean "asked", so the class check cannot be skipped by hiding the request.
 - **Mounts.** `berth-overlay` mounts only the `berth` volume at `/opt/berth`, with no `subPath`; `berth-prepare` only the client's own mounts, `berth` read-only;
   nothing may be mounted over `/`, `/opt`, `/opt/berth` or `/opt/berth-ro` except berth's own mounts (read-only where berth makes them read-only); only berth's
-  four `/etc` files may use a `subPath`, and `subPathExpr` never; mount paths must be absolute and clean (no `..`, `//`, `/./`, trailing `/`); the `berth` and
+  four `/etc` files and the read-only `/etc/profile.d/zz-berth.sh` may use a `subPath`, and `subPathExpr` never; nothing may be mounted at `/etc` or
+  `/etc/profile.d`, or under it, except that one snippet; mount paths must be absolute and clean (no `..`, `//`, `/./`, trailing `/`); the `berth` and
   `etc-overlay` volumes are emptyDir volumes; the only image volume is the overlay's, named `tools` (none in copy mode). The one mount the API server adds by
   itself, the service account token, is allowed as that exact read-only mount.
 

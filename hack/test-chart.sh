@@ -299,6 +299,7 @@ ${X_MAINENVFROM:+    envFrom: $X_MAINENVFROM}
     - {name: etc-overlay, mountPath: /etc/group, subPath: group}
     - {name: etc-overlay, mountPath: /etc/subuid, subPath: subuid}
     - {name: etc-overlay, mountPath: /etc/subgid, subPath: subgid}
+    - {name: etc-overlay, mountPath: /etc/profile.d/zz-berth.sh, subPath: zz-berth.sh, readOnly: true}
 ${X_MAINMOUNTS:-}
     resources: {limits: {cpu: "$cpu", memory: $mem}}
   volumes:
@@ -348,6 +349,16 @@ X_MAINMOUNTS='    - {name: home, mountPath: /home/runner/../../opt/berth/libexec
 X_MAINMOUNTS='    - {name: home, mountPath: /srv//x}' opod tiny berth-ann 0 | denies_with "mount paths must be absolute and clean" "${ANN[@]}"; check "refused by admission (mount paths must be clean): a // in a mount path" ok ${PIPESTATUS[1]}
 X_MAINMOUNTS='    - {name: home, mountPath: /srv/x, subPath: a/b}' opod tiny berth-ann 0 | denies_with "only berth's own /etc files" "${ANN[@]}"; check "refused by admission (only berth's own /etc files may use a subPath): a subPath on the main container" ok ${PIPESTATUS[1]}
 X_VOLS='' opod tiny berth-ann 0 | sed 's/- {name: berth, emptyDir: {}}/- {name: berth, configMap: {name: mine}}/' | denies_with "the berth and etc-overlay volumes are emptyDir" "${ANN[@]}"; check "refused by admission (emptyDir volumes): the berth volume as something other than an emptyDir" ok ${PIPESTATUS[2]}
+
+# the login-shell PATH snippet (berth-prepare writes it, the main container mounts it read-only at /etc/profile.d/zz-berth.sh): that exact mount is admitted
+# (every overlay pod above carries it), and nothing else may be put at /etc, at /etc/profile.d or under it
+X_VOLS='  - {name: evil, configMap: {name: mine}}' X_MAINMOUNTS='    - {name: evil, mountPath: /etc/profile.d}' opod tiny berth-ann 0 | denies_with "nothing may be mounted at /etc or at /etc/profile.d" "${ANN[@]}"; check "refused by admission (/etc/profile.d): a ConfigMap mounted as the whole directory" ok ${PIPESTATUS[1]}
+X_VOLS='  - {name: evil, configMap: {name: mine}}' X_MAINMOUNTS='    - {name: evil, mountPath: /etc}' opod tiny berth-ann 0 | denies_with "nothing may be mounted at /etc or at /etc/profile.d" "${ANN[@]}"; check "refused by admission (/etc): a ConfigMap mounted over /etc" ok ${PIPESTATUS[1]}
+X_VOLS='  - {name: evil, configMap: {name: mine}}' X_MAINMOUNTS='    - {name: evil, mountPath: /etc/profile.d/x.sh, subPath: k, readOnly: true}' opod tiny berth-ann 0 | denies_with "only berth's own /etc files" "${ANN[@]}"; check "refused by admission (/etc/profile.d): a ConfigMap file next to the snippet" ok ${PIPESTATUS[1]}
+X_VOLS='  - {name: evil, configMap: {name: mine}}' X_MAINMOUNTS='    - {name: evil, mountPath: /etc/profile.d/zz-berth.sh, subPath: k, readOnly: true}' opod tiny berth-ann 0 | sed '/- {name: etc-overlay, mountPath: \/etc\/profile.d\/zz-berth.sh/d' | denies_with "only berth's own /etc files" "${ANN[@]}"; check "refused by admission (/etc/profile.d): the snippet's own name taken by a ConfigMap" ok ${PIPESTATUS[2]}
+X_MAINMOUNTS='    - {name: etc-overlay, mountPath: /etc/profile.d/evil.sh, subPath: zz-berth.sh, readOnly: true}' opod tiny berth-ann 0 | denies_with "only berth's own /etc files" "${ANN[@]}"; check "refused by admission (/etc/profile.d): the snippet mounted at another path" ok ${PIPESTATUS[1]}
+X_MAINMOUNTS='    - {name: etc-overlay, mountPath: /etc/profile.d/evil.sh, subPath: passwd, readOnly: true}' opod tiny berth-ann 0 | denies_with "only berth's own /etc files" "${ANN[@]}"; check "refused by admission (/etc/profile.d): another etc-overlay file placed there" ok ${PIPESTATUS[1]}
+opod tiny berth-ann 0 | sed 's#subPath: zz-berth.sh, readOnly: true}#subPath: zz-berth.sh}#' | denies_with "only berth's own /etc files" "${ANN[@]}"; check "refused by admission (/etc/profile.d): the snippet mounted writable" ok ${PIPESTATUS[2]}
 
 echo; [ "$fails" -eq 0 ] && echo "all checks passed" || echo "$fails check(s) FAILED"
 exit "$fails"

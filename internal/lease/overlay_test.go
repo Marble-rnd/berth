@@ -88,6 +88,15 @@ func TestOverlayPodShapeInBothModes(t *testing.T) {
 				t.Errorf("%s: /etc/%s is not overlaid", mode, sub)
 			}
 		}
+		snippet := false
+		for _, m := range main.VolumeMounts {
+			if m.MountPath == "/etc/profile.d/zz-berth.sh" {
+				snippet = m.Name == "etc-overlay" && m.SubPath == "zz-berth.sh" && m.ReadOnly
+			}
+		}
+		if !snippet {
+			t.Errorf("%s: login shells lose berth's PATH unless /etc/profile.d/zz-berth.sh is mounted read-only from etc-overlay", mode)
+		}
 		ro, _ := envOf(main, "BERTH_RO")
 		tools := volumeByName(pod, "tools")
 		if mode == "volume" {
