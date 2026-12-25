@@ -70,6 +70,9 @@ jobs:
         run: |
           # kind nodes die at boot with "Too many open files" on the runner's default inotify limit
           sudo sysctl -w fs.inotify.max_user_instances=1024 fs.inotify.max_user_watches=1048576
+          # Ubuntu 24.04 (the runners) stops unprivileged processes from creating user namespaces unless AppArmor allows it, even from an unconfined pod;
+          # rootless Docker in a lease then fails with "fork/exec /proc/self/exe: permission denied". A node of a real cluster does not have this.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           docker build -q -t berth/kind-node hack/kind-node
           curl -fsSL -o kind "https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-${{ matrix.arch }}"
           sudo install -m0755 kind /usr/local/bin/kind
