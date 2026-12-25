@@ -7,6 +7,15 @@ principals:
     class: agent
     subjects: [{kind: ServiceAccount, name: berth, namespace: ci}]
 policy:
+  # Two extra tiers for the admission checks (no real lease uses them): `pinned` is bound to its image, a node label and a taint; `other` to another image.
+  tiers:
+    pinned:
+      cpu: "1"
+      memory: 1Gi
+      image: docker.io/library/busybox:1.36
+      node_selector: {berth/lease-node: "true"}
+      tolerations: [{key: berth/lease, operator: Equal, value: "true", effect: NoSchedule}]
+    other: {cpu: "1", memory: 1Gi, image: docker.io/library/alpine:3.20}
   defaults:
     ttl: 8h
     max_ttl: 12h

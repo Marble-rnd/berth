@@ -38,7 +38,7 @@ lease work has no sessions left: it ends in 30s unless you reattach (berth shell
 
 - **Rootless Docker in an unprivileged pod** (`hostUsers: false`, no `privileged: true`). `docker`, `docker compose` and containers that publish
   ports all work; `host.docker.internal` reaches them.
-- **Sizes ("tiers")** and **limits per principal class**: how long a lease lives, how many you may have, which tiers you may use. An admin sets
+- **Sizes ("tiers")**, each with its own image and the nodes it runs on, and **limits per principal class**: how long a lease lives, how many you may have, which tiers you may use. An admin sets
   them in one ConfigMap; a person may ask for less, never more.
 - **Credentials delegation** that never touches the home: your AWS session (SSO, assume-role; long-lived keys are refused unless you insist),
   environment variables you name, and files you name (an `.npmrc`) are delivered to a memory-backed volume.

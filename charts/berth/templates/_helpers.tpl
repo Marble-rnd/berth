@@ -41,7 +41,7 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 {{- $p := .root.Values.policy | default dict -}}
 {{- $classes := $p.classes | default dict -}}
 {{- $defs := $p.defaults | default dict -}}
-{{- $list := $defs.allowed_tiers | default (keys .root.Values.tiers | sortAlpha) -}}
+{{- $list := $defs.allowed_tiers | default (keys (include "berth.tiers" .root | fromYaml) | sortAlpha) -}}
 {{- if ne .class "*" -}}
 {{- $c := get $classes .class | default dict -}}
 {{- if $c.allowed_tiers -}}{{- $list = $c.allowed_tiers -}}{{- end -}}
@@ -134,4 +134,27 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 {{- else -}}
 {{- $own -}}
 {{- end -}}
+{{- end -}}
+
+{{/* berth.tiers: the tier definitions as YAML. The sizes in `tiers` (the built-in tiny, 4cores and 16cores) with `policy.tiers` laid over them field by
+     field, so `policy.tiers.tiny.image` adds an image and keeps the size, and a new tier brings its own. A built-in tier is removed with `tiers.NAME: null`.
+     The names go into CEL expressions and into the client's policy, so they are checked here. */}}
+{{- define "berth.tiers" -}}
+{{- $m := mergeOverwrite (deepCopy (.Values.tiers | default dict)) (deepCopy ((.Values.policy | default dict).tiers | default dict)) -}}
+{{- range $name, $d := $m -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" $name) -}}{{- fail (printf "tier name %q: use lower case letters, digits and '-'" $name) -}}{{- end -}}
+{{- if or (not $d.cpu) (not $d.memory) -}}{{- fail (printf "tier %s needs cpu and memory (the container limits)" $name) -}}{{- end -}}
+{{- end -}}
+{{- toYaml $m -}}
+{{- end -}}
+
+{{/* berth.q: a CEL string literal. */}}
+{{- define "berth.q" -}}
+{{- printf "'%s'" (toString . | replace "\\" "\\\\" | replace "'" "\\'") -}}
+{{- end -}}
+
+{{/* berth.tolMatch: CEL that is true when the pod toleration `x` equals the tier toleration given (operator defaults to Equal, as Kubernetes does). */}}
+{{- define "berth.tolMatch" -}}
+{{- $op := .operator | default "Equal" -}}
+{{- printf "(has(x.key) ? x.key : '') == %s && (has(x.operator) ? x.operator : 'Equal') == %s && (has(x.value) ? x.value : '') == %s && (has(x.effect) ? x.effect : '') == %s" (include "berth.q" (.key | default "")) (include "berth.q" $op) (include "berth.q" (.value | default "")) (include "berth.q" (.effect | default "")) -}}
 {{- end -}}

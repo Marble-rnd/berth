@@ -1,7 +1,8 @@
 {{- if .Values.admission.enabled }}
 {{- /* Enforces the policy against people who bypass the client: every pod created in a berth namespace (label berth/owner) must look like a
        lease the client would build, and stay inside what the principal's class allows. RBAC stops edits to quotas and labels. */ -}}
-{{- $tiers := keys .Values.tiers | sortAlpha }}
+{{- $tierDefs := include "berth.tiers" . | fromYaml }}
+{{- $tiers := keys $tierDefs | sortAlpha }}
 {{- $p := .Values.policy | default dict }}
 {{- $names := keys ($p.classes | default dict) | sortAlpha }}
 {{- $keys := prepend $names "*" }}
@@ -55,9 +56,36 @@ spec:
     - expression: {{ "has(object.spec.activeDeadlineSeconds) && object.spec.activeDeadlineSeconds <= duration(variables.maxTTL[(variables.class + '/' + variables.tier) in variables.maxTTL ? variables.class + '/' + variables.tier : '*/' + variables.tier]).getSeconds() + 60" | toJson }}
       message: "a lease needs activeDeadlineSeconds, and not more than the class's max_ttl plus 60 seconds"
 {{- range $t := $tiers }}
-{{- $cap := get $.Values.tiers $t }}
+{{- $cap := get $tierDefs $t }}
     - expression: {{ printf "variables.tier != '%s' || variables.containers.all(c, has(c.resources) && has(c.resources.limits) && 'cpu' in c.resources.limits && 'memory' in c.resources.limits && quantity(c.resources.limits['cpu']).compareTo(quantity('%s')) <= 0 && quantity(c.resources.limits['memory']).compareTo(quantity('%s')) <= 0)" $t (toString $cap.cpu) (toString $cap.memory) | toJson }}
       message: {{ printf "tier %s: every container needs cpu and memory limits of at most %s CPU and %s" $t (toString $cap.cpu) (toString $cap.memory) | quote }}
+{{- end }}
+{{- /* A tier is bound to its image and to where it runs. The pod must carry the tier's node selector and tolerate the tier's taints, and nothing
+       more: a lease may not add tolerations (the two Kubernetes adds itself aside), or it could land on any tainted pool, and it may not name a
+       node, which skips the scheduler and with it the taints. */}}
+{{- $prefixes := .Values.admission.allowedImagePrefixes | default list }}
+    - expression: {{ "request.operation == 'UPDATE' || !has(object.spec.nodeName) || object.spec.nodeName == ''" | toJson }}
+      message: "a lease may not name its node: the tier decides where it runs"
+{{- range $t := $tiers }}
+{{- $d := get $tierDefs $t }}
+{{- if $d.image }}
+    - expression: {{ printf "variables.tier != %s || variables.containers.all(c, c.image == %s || %s.exists(p, c.image.startsWith(p)))" (include "berth.q" $t) (include "berth.q" $d.image) ($prefixes | toJson | replace "\"" "'") | toJson }}
+      message: {{ printf "tier %s runs the image %s" $t $d.image | quote }}
+{{- end }}
+{{- if $d.node_selector }}
+{{- $sel := list }}
+{{- range $k := (keys $d.node_selector | sortAlpha) }}{{- $sel = append $sel (printf "(has(object.spec.nodeSelector) && %s in object.spec.nodeSelector && object.spec.nodeSelector[%s] == %s)" (include "berth.q" $k) (include "berth.q" $k) (include "berth.q" (get $d.node_selector $k))) }}{{- end }}
+    - expression: {{ printf "variables.tier != %s || (%s)" (include "berth.q" $t) (join " && " $sel) | toJson }}
+      message: {{ printf "tier %s runs on nodes labelled %s: the pod needs that nodeSelector" $t (toJson $d.node_selector) | quote }}
+{{- end }}
+{{- range $d.tolerations }}
+    - expression: {{ printf "variables.tier != %s || (has(object.spec.tolerations) && object.spec.tolerations.exists(x, %s))" (include "berth.q" $t) (include "berth.tolMatch" .) | toJson }}
+      message: {{ printf "tier %s needs its toleration for %s" $t (.key | default "(any taint)") | quote }}
+{{- end }}
+{{- $same := list "(has(x.key) && x.key in ['node.kubernetes.io/not-ready', 'node.kubernetes.io/unreachable'] && has(x.effect) && x.effect == 'NoExecute' && has(x.operator) && x.operator == 'Exists')" }}
+{{- range $d.tolerations }}{{- $same = append $same (printf "(%s)" (include "berth.tolMatch" .)) }}{{- end }}
+    - expression: {{ printf "variables.tier != %s || !has(object.spec.tolerations) || object.spec.tolerations.all(x, %s)" (include "berth.q" $t) (join " || " $same) | toJson }}
+      message: {{ printf "tier %s may not carry tolerations beyond its own" $t | quote }}
 {{- end }}
 {{- /* The images the policy names are allowed exactly; allowedImagePrefixes adds more. With neither, any image is allowed. */}}
 {{- $policy := .Values.policy | default dict }}
@@ -69,8 +97,8 @@ spec:
 {{- if $cs.image }}{{- $images = append $images $cs.image }}{{- end }}
 {{- range $t, $s := ($cs.tiers | default dict) }}{{- if $s.image }}{{- $images = append $images $s.image }}{{- end }}{{- end }}
 {{- end }}
+{{- range $t, $td := $tierDefs }}{{- if $td.image }}{{- $images = append $images $td.image }}{{- end }}{{- end }}
 {{- $images = $images | uniq | sortAlpha }}
-{{- $prefixes := .Values.admission.allowedImagePrefixes | default list }}
 {{- if or $images $prefixes }}
     - expression: {{ printf "variables.containers.all(c, c.image in %s || %s.exists(p, c.image.startsWith(p)))" ($images | toJson | replace "\"" "'") ($prefixes | toJson | replace "\"" "'") | toJson }}
       message: {{ printf "a lease may only use the images the policy names (%s) or images that start with: %s" (join ", " $images) (join ", " $prefixes) | quote }}

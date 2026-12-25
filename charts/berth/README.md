@@ -68,6 +68,17 @@ See [values.yaml](values.yaml). `principals[].subjects` take Kubernetes `User`, 
 users or groups with access entries. `policy:` is the document `berth policy apply` takes ([docs/policy.md](../../docs/policy.md)); durations are
 seconds or `30s` / `5m` / `8h`.
 
+## Tiers
+
+Tiers are policy data: a size, an image, and where the pod may run (`node_selector`, `tolerations`). The built-in `tiny`, `4cores` and `16cores` come from
+`tiers:` in the values (sizes only); `policy.tiers` is laid over them, so one tier can be given an image and a place, or a new one added. Remove a
+built-in tier with `tiers.NAME: null`. The merged result is what the client reads (the `berth-policy` ConfigMap) and what admission enforces: the pod's
+size, image (or an `admission.allowedImagePrefixes` prefix), node selector and tolerations must be its tier's, with no extra tolerations and no `nodeName`.
+See the example in [values.yaml](values.yaml) and [docs/policy.md](../../docs/policy.md).
+
+For dedicated lease nodes, give the node pool the label `berth/lease-node: "true"` and the taint `berth/lease=true:NoSchedule`, point the tiers and
+`tunDevice.nodeSelector` at them, and an arm64 pool is just a tier whose `node_selector` has `kubernetes.io/arch: arm64`.
+
 ## The tun device on real nodes
 
 Rootless Docker needs `/dev/net/tun`. A user-namespace pod cannot mount it from the node's `/dev`: that is devtmpfs, which cannot be idmapped, and

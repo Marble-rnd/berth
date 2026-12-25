@@ -36,6 +36,29 @@ classes:
       16cores: { ttl: 30m, max_ttl: 1h }
 ```
 
+## Tiers
+
+A tier is a name for a size, an image and a place to run. They are policy data, not something compiled into the client:
+
+```yaml
+tiers:
+  tiny:     {image: ghcr.io/example/dev-runner:1.2.3, node_selector: {berth/lease-node: "true", kubernetes.io/arch: amd64},
+             tolerations: [{key: berth/lease, operator: Equal, value: "true", effect: NoSchedule}]}
+  arm-tiny: {cpu: "1", memory: 1Gi, image: ghcr.io/example/dev-runner:1.2.3, node_selector: {berth/lease-node: "true", kubernetes.io/arch: arm64},
+             tolerations: [{key: berth/lease, operator: Equal, value: "true", effect: NoSchedule}]}
+```
+
+- `cpu` and `memory` are the container limits. `image` is the lease image for that tier. `node_selector` and `tolerations` say where the pod may run.
+- Names are lower case letters, digits and `-`. `berth up arm-tiny` works with any name the policy defines; `berth limits` lists them, smallest first.
+- With no `tiers:` section the built-in `tiny` (1 CPU, 1Gi), `4cores` (3500m, 6Gi) and `16cores` (15, 26Gi) apply, with no placement. A built-in
+  tier named in `tiers:` keeps its size when the entry only adds an image or a place.
+- `berth up` with no tier takes `tiny`, or the smallest tier when there is no `tiny`.
+- A tier's `image` wins over `image:` in a class or in `defaults`, which stay as the fallback for a tier without one.
+- `allowed_tiers`, and `tiers:` under `defaults` and a class (timers, quota), take any tier name; `berth policy check` warns about a name that is not defined.
+
+The chart enforces it: a pod that claims a tier must have that tier's image, node selector and tolerations and no others, because a toleration of its
+own would let it land on any tainted pool; and it may not name its node, which skips the scheduler and with it the taints.
+
 `tun_path:` (top level) is where on the node the lease mounts `/dev/net/tun` from; the default is `/dev/net/tun`. On a real node (EKS and others) `/dev` is
 devtmpfs, which cannot be idmapped, so a user-namespace pod cannot mount from it. Put the device on the node's root disk (a filesystem that supports idmapped mounts and is not mounted `nodev`; not `/run`, which is `nodev`, so the device mounts but cannot be opened) and name it here, for example
 `/var/lib/berth-dev/net/tun`; the chart's `tunDevice` DaemonSet creates it on every node. Admission then allows exactly that path as a `hostPath`.

@@ -109,6 +109,28 @@ kubectl "${ANN[@]}" create ns berth-evil --dry-run=server >/dev/null 2>&1; check
 kubectl "${ANN[@]}" -n berth-bot get pods >/dev/null 2>&1; check "read another principal's namespace" deny $?
 kubectl "${ANN[@]}" -n berth-system patch cm berth-policy --type merge -p '{"data":{"x":"y"}}' >/dev/null 2>&1; check "edit the policy" deny $?
 
+echo "== a tier is bound to its image and to where it runs"
+# a refusal counts only when this rule fired (its message), not any other
+tier_denied() { # message-fragment ; reads a pod from stdin
+  local out; out=$(kubectl "${ANN[@]}" create --dry-run=server -f - 2>&1); [ $? -ne 0 ] && grep -q "$1" <<<"$out"
+}
+PIN_SEL='  nodeSelector: {berth/lease-node: "true"}'
+PIN_TOL='  tolerations: [{key: berth/lease, operator: Equal, value: "true", effect: NoSchedule}]'
+BUSY=docker.io/library/busybox:1.36; ALP=docker.io/library/alpine:3.20
+pod pinned berth-ann "$PIN_SEL
+$PIN_TOL" "$BUSY"                                  | admit "${ANN[@]}"; check "tier pinned: its image, selector and toleration are admitted" ok ${PIPESTATUS[1]}
+pod pinned berth-ann "$PIN_SEL
+$PIN_TOL" "$ALP"   | tier_denied "tier pinned runs the image"; check "tier pinned: another tier's image is refused" ok $?
+pod pinned berth-ann "$PIN_TOL" "$BUSY"             | tier_denied "needs that nodeSelector"; check "tier pinned: no node selector is refused" ok $?
+pod pinned berth-ann "$PIN_SEL" "$BUSY"             | tier_denied "needs its toleration"; check "tier pinned: no toleration is refused" ok $?
+pod pinned berth-ann "$PIN_SEL
+  tolerations: [{key: berth/lease, operator: Equal, value: \"true\", effect: NoSchedule}, {key: dedicated, operator: Exists}]" "$BUSY" | tier_denied "beyond its own"; check "tier pinned: an extra toleration is refused" ok $?
+pod pinned berth-ann "$PIN_SEL
+$PIN_TOL
+  nodeName: some-node" "$BUSY"                       | tier_denied "may not name its node"; check "a lease that names its node is refused" ok $?
+pod tiny berth-ann '  tolerations: [{operator: Exists}]' | tier_denied "beyond its own"; check "tier tiny: tolerating everything is refused" ok $?
+pod tiny berth-ann                                     | admit "${ANN[@]}"; check "tier tiny: a plain lease is still admitted" ok ${PIPESTATUS[1]}
+
 echo "== self-service: a person creates their own namespace"
 mkkc() { # user groups... -> kubeconfig path; the API sees every request as that user in those groups
   local f="$TMP/kc-$1.yaml" u=$1; shift

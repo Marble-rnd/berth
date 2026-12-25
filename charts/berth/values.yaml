@@ -22,8 +22,27 @@ policy: {}
 #      max_ttl: 2h
 #      allowed_tiers: [4cores, 16cores]
 
-# Tier sizes, in step with the client's built-in tiers (internal/lease/spec.go). Admission refuses a pod whose container limits are larger
-# than the tier it claims.
+# Tiers. A tier is a size (the container limits), an image, and where the pod may run. Three come built in, as sizes only:
+# the same sizes the client has always had. To give a tier an image and a place, or to add one, write it under `policy.tiers`; it is laid over this
+# map field by field (so `policy.tiers.tiny.image` keeps the size). Remove a built-in tier with `tiers.NAME: null`, for example a size no node pool serves.
+# The merged tiers go into the policy the client reads, and admission holds a pod to its tier: the size, the image (or an allowedImagePrefixes
+# prefix), the node selector, and the tolerations, no more and no fewer.
+#
+# A cluster with dedicated lease nodes (label berth/lease-node=true, taint berth/lease=true:NoSchedule), amd64 and arm64:
+#   tiers: {4cores: null, 16cores: null}       # until a node pool serves them
+#   policy:
+#     tiers:
+#       tiny:
+#         image: ghcr.io/example/dev-runner:1.2.3          # a multi-arch tag
+#         node_selector: {berth/lease-node: "true", kubernetes.io/arch: amd64}
+#         tolerations: [{key: berth/lease, operator: Equal, value: "true", effect: NoSchedule}]
+#       arm-tiny:
+#         cpu: "1"
+#         memory: 1Gi
+#         image: ghcr.io/example/dev-runner:1.2.3
+#         node_selector: {berth/lease-node: "true", kubernetes.io/arch: arm64}
+#         tolerations: [{key: berth/lease, operator: Equal, value: "true", effect: NoSchedule}]
+#   tunDevice: {enabled: true, nodeSelector: {berth/lease-node: "true"}}
 tiers:
   tiny:    {cpu: "1",     memory: 1Gi}
   4cores:  {cpu: 3500m,   memory: 6Gi}

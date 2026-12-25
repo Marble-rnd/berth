@@ -5,6 +5,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+- Tiers are policy data. A top-level `tiers:` section defines each tier's size (`cpu`, `memory`), `image`, `node_selector` and `tolerations`, with free-form names (`arm-tiny`, ...). The client reads them: `berth up [tier]`, `berth limits`, `allowed_tiers` and the lint take any tier the policy defines, and the pod gets the tier's image, node selector and tolerations. With no `tiers:` section the built-in `tiny`, `4cores` and `16cores` apply as before.
+- Admission holds a pod to its tier: the tier's image (or an allowed prefix), its node selector and tolerations, no extra tolerations (Kubernetes' own not-ready and unreachable ones aside), and no `nodeName`, which would skip the scheduler and the taints. In the chart, `policy.tiers` is laid over the `tiers` sizes; a built-in tier is removed with `tiers.NAME: null`.
+
+### Changed
+- A tier's `image` takes precedence over `image:` in a class or in `defaults`, which remain as the fallback. `tier` names in a person's own config are only checked for spelling; whether the tier exists is the policy's to say.
+
 ## [0.1.0-rc.5] - 2026-12-24
 
 ### Changed
