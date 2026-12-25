@@ -20,6 +20,30 @@ else
 fi
 echo "$name:2000:50000" > "$E/subuid"; echo "$name:2000:50000" > "$E/subgid"   # inside the pod's own 0..65535 range
 echo "$name" > "$E/user"
+# The snippet the main container mounts at /etc/profile.d/zz-berth.sh. A stock image's /etc/profile resets PATH (Debian, Ubuntu and Alpine all do),
+# so a login shell (berth shell, bash -lc, su -l) would lose docker and the other tools. Login shells source /etc/profile.d/*.sh after that reset, and
+# zz- sorts last. It looks at which directories exist, so it is the same file for copy mode (/opt/berth) and volume mode (/opt/berth-ro/bundle).
+# Idempotent and POSIX sh. Keep it in step with the PATH berth-session builds.
+$BB cat > "$E/zz-berth.sh" <<'SNIPPET'
+# berth: keep the lease's own tools on PATH in login shells (written by berth-prepare)
+for _berth_d in /opt/berth-ro/bundle/bin /opt/berth/bin; do
+  [ -d "$_berth_d" ] || continue
+  case ":$PATH:" in *":$_berth_d:"*) ;; *) PATH="$_berth_d:$PATH" ;; esac
+done
+if [ -d /opt/berth/sbin ]; then case ":$PATH:" in *":/opt/berth/sbin:"*) ;; *) PATH="$PATH:/opt/berth/sbin" ;; esac; fi
+unset _berth_d
+export PATH
+# what berth-session also sets: where the rootless Docker socket is, and a CA bundle for images that have none
+: "${XDG_RUNTIME_DIR:=/tmp/xdg}"; export XDG_RUNTIME_DIR
+: "${DOCKER_HOST:=unix://$XDG_RUNTIME_DIR/docker.sock}"; export DOCKER_HOST
+if [ ! -s /etc/ssl/certs/ca-certificates.crt ] && [ -z "${SSL_CERT_FILE:-}" ]; then
+  for _berth_c in /opt/berth-ro/bundle/etc/ssl/ca-certificates.crt /opt/berth/etc/ssl/ca-certificates.crt; do
+    [ -s "$_berth_c" ] && { SSL_CERT_FILE=$_berth_c; export SSL_CERT_FILE; break; }
+  done
+  unset _berth_c
+fi
+SNIPPET
+$BB chmod 644 "$E/zz-berth.sh"
 # the home volume: owned by the lease user, with the image's skeleton files if it has them
 $BB mkdir -p /home/runner/.local/share/docker
 [ -e /home/runner/.profile ] || { [ -d /etc/skel ] && $BB cp -a /etc/skel/. /home/runner/ 2>/dev/null || :; }

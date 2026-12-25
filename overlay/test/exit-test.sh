@@ -27,6 +27,28 @@ t "the bundle's internals are not on a person's PATH (only docker, sudo, berth-s
   done
   [ -z "$bad" ] || { echo "on PATH:$bad"; exit 1; }
   case "$(command -v docker)" in /opt/berth/bin/docker|/opt/berth-ro/bundle/bin/docker) ;; *) echo "docker is $(command -v docker)"; exit 1;; esac'
+# Login shells. A stock image's /etc/profile resets PATH, so a login shell (berth shell, bash -lc, su -l) loses docker unless berth-prepare's snippet in
+# /etc/profile.d puts it back. These run STRAIGHT in the container, as its user (uid 1001), not through berth-session (which sets PATH itself and so hides
+# the problem). bash where the image has it, sh (Alpine's ash) where not.
+KX="kubectl --context $CTX -n $NS exec $p -c main --"
+lsh=$($KX sh -c 'command -v bash >/dev/null 2>&1 && echo bash || echo sh' 2>/dev/null)
+lt() { # label cmd   (cmd runs in a login shell, as uid 1001)
+  local label=$1 cmd=$2 out rc
+  out=$(timeout 120 $KX "$lsh" -lc "test \"\$(id -u)\" = 1001 || { echo \"not uid 1001\"; exit 1; }; $cmd" 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then printf 'PASS  %s\n' "$label"; else printf 'FAIL  %s\n        %s\n' "$label" "$(printf '%s' "$out" | tail -4 | tr '\n' '|' | cut -c1-400)"; fails=$((fails+1)); fi
+}
+lt "login shell ($lsh -l, uid 1001) finds docker" 'case "$(command -v docker)" in /opt/berth/bin/docker|/opt/berth-ro/bundle/bin/docker) ;; *) echo "docker is: $(command -v docker || echo not found); PATH=$PATH"; exit 1;; esac'
+lt "login shell: PATH does not contain libexec" 'case ":$PATH:" in *libexec*) echo "PATH=$PATH"; exit 1;; esac'
+lt "login shell: docker reaches the rootless daemon (DOCKER_HOST is set)" 'docker info --format "{{.ServerVersion}}" >/dev/null'
+lt "login shell: docker compose is found" 'docker compose version | grep -qi "compose version"'
+# an interactive login shell on a pty, the way `berth shell` starts one
+if command -v script >/dev/null 2>&1; then
+  out=$(printf 'command -v docker\ndocker compose version\nexit\n' | timeout 120 script -qec "kubectl --context $CTX -n $NS exec -it $p -c main -- $lsh -l" /dev/null 2>&1 | tr -d '\r')
+  if printf '%s' "$out" | grep -q -E '/opt/berth(-ro/bundle)?/bin/docker' && printf '%s' "$out" | grep -qi 'compose version'; then printf 'PASS  %s\n' "interactive login shell on a pty finds docker and docker compose"
+  else printf 'FAIL  %s\n        %s\n' "interactive login shell on a pty finds docker and docker compose" "$(printf '%s' "$out" | tail -5 | tr '\n' '|' | cut -c1-400)"; fails=$((fails+1)); fi
+else
+  printf 'SKIP  interactive login shell on a pty (no `script` here)\n'
+fi
 if [ "$sudo" = 1 ]; then
   t "sudo works when the lease is allowed it (uid 0, can write /etc)" sh -c 'test "$(sudo id -u)" = 0 && sudo sh -c ": >> /etc/hosts"'
 else

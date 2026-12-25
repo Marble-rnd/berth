@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # usage: mkpod.sh NAME IMAGE [sudo(0|1)]   -> a lease-shaped pod on stdout, the way the client will build it with the overlay
-#   env: NS (default berth-overlay-test), TOOLS (the berth-tools image), MODE (copy|volume), TUNPATH (default /dev/net/tun), NODESELECTOR (yaml map)
+#   env: NOPROFILE=1 leaves out the /etc/profile.d mount (to show that the login-shell checks fail without it), NS (default berth-overlay-test), TOOLS (the berth-tools image), MODE (copy|volume), TUNPATH (default /dev/net/tun), NODESELECTOR (yaml map)
 ns=${NS:-berth-overlay-test}; tools=${TOOLS:-berth-tools:dev}; tun=${TUNPATH:-/dev/net/tun}; name=$1; image=$2; sudo=${3:-0}; mode=${MODE:-copy}
 if [ "$mode" = volume ]; then ro=/opt/berth-ro/bundle; else ro=/opt/berth; fi
 cat <<Y
@@ -63,6 +63,7 @@ $( [ "$mode" = volume ] && echo "    - {name: tools, mountPath: /opt/berth-ro, r
     - {name: etc-overlay, mountPath: /etc/group, subPath: group}
     - {name: etc-overlay, mountPath: /etc/subuid, subPath: subuid}
     - {name: etc-overlay, mountPath: /etc/subgid, subPath: subgid}
+$( [ -z "${NOPROFILE:-}" ] && echo "    - {name: etc-overlay, mountPath: /etc/profile.d/zz-berth.sh, subPath: zz-berth.sh, readOnly: true}" )
   volumes:
   - {name: berth, emptyDir: {}}
 $( [ "$mode" = volume ] && echo "  - {name: tools, image: {reference: $tools, pullPolicy: IfNotPresent}}" )
