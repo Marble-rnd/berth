@@ -1,0 +1,13 @@
+#!/bin/sh
+# Run by `berth shell` and `berth exec`: registers this session with berth-init, then runs the command (default: a login shell).
+# This is what a person's PATH is built here: bin (docker, sudo) first, then the image's own PATH, then the busybox applets. libexec is not on it.
+R=${BERTH_RO:-/opt/berth}
+PATH="/opt/berth/bin:$R/bin:$PATH:/opt/berth/sbin"; export PATH
+: "${XDG_RUNTIME_DIR:=/tmp/xdg}"; export XDG_RUNTIME_DIR DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
+# a minimal image has no CA bundle, and the docker CLI (buildx fetches registry tokens itself) is a Go program that reads this
+[ -s /etc/ssl/certs/ca-certificates.crt ] || export SSL_CERT_FILE=$R/etc/ssl/ca-certificates.crt
+while [ ! -e /tmp/berth-ready ]; do sleep 0.5; done
+touch /tmp/berth-sessions/$$
+trap 'rm -f /tmp/berth-sessions/$$' EXIT
+cd "${HOME:-/home/runner}"
+if [ $# -eq 0 ]; then if command -v bash >/dev/null 2>&1; then bash -l; else sh -l; fi; else "$@"; fi

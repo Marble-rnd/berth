@@ -1,0 +1,105 @@
+# The overlay: berth-tools
+
+A lease runs **your image**: `debian:13`, `ubuntu:24.04`, `alpine`, `node`, `python`, anything with a Linux userland. What berth adds at the start of the
+lease is the **overlay**, an image called `berth-tools` (`ghcr.io/marble-rnd/berth-tools`, public, multi-architecture: amd64 and arm64, versioned with berth:
+`berth-tools:0.2.0` goes with berth 0.2.0). It holds rootless Docker and what it needs, and berth's start scripts. Nothing is installed into your image,
+and nothing is installed at start: the pieces are static binaries, so the same files run on glibc and on musl.
+
+This page is the contract between berth and the pod it builds. The client and the chart that build and admit this pod are the next step; today the
+shape below is what `overlay/test/` runs against stock images.
+
+## What is in it
+
+Everything is static. Sizes are for amd64; the arm64 image has the same files.
+
+`/bundle/bin` is what a person finds on their PATH:
+
+- `docker`: the Docker CLI (29.9)
+- `sudo`: a 46 KB program that works only if the lease was allowed it (see Sudo)
+- `berth-session`: what `berth shell` and `berth exec` run: registers the session, sets the PATH, starts your command or a login shell
+
+`/bundle/libexec` is for the daemon and the init containers, and is **not** on a person's PATH, so none of these names can shadow a tool of your image:
+
+- `dockerd`, `containerd`, `containerd-shim-runc-v2`, `runc` (BuildKit asks for one), `docker-init`, `docker-proxy`
+- `crun`: the runtime containers inside the lease use
+- `rootlesskit`, `dockerd-rootless.sh`, `slirp4netns`: rootless Docker and its user-mode network
+- `ip` (iproute2, with `tuntap`), `iptables` and friends (legacy): what the Docker bridge needs
+- `newuidmap`, `newgidmap`: map a range of ids; they carry file capabilities set at start, not the setuid bit
+- `busybox`: runs the scripts in places with no shell, and supplies applets a minimal image lacks (they go last on PATH)
+- `berthcap`: sets file capabilities, because minimal images have no `setcap`
+- `berth-init`, `berth-prepare`, `berth-overlay`: the start scripts
+
+`/bundle/cli-plugins` has `docker-compose` and `docker-buildx` (the Docker CLI finds them through `~/.docker/config.json`, written at start).
+`/bundle/etc` has `daemon.json` and a CA bundle (minimal images have none, and `dockerd` needs one). `/bundle/share/licenses` has the NOTICE with the
+licence and source of every component, and the licence texts.
+
+What it does **not** have: `git`, `curl`, `ssh`, `rsync`, `jq`, `yq`, `gh`, `kubectl`, `aws`, compilers, or any language runtime. Those come from your image
+(or from tool packs, a later step).
+
+## The pod
+
+The init containers and mounts, in order:
+
+1. **`berth-overlay`**: runs in the berth-tools image, as root. Lays the bundle into the `berth` volume (`/opt/berth`), installs the busybox applets,
+   and gives `newuidmap` and `newgidmap` their file capabilities. With `BERTH_SUDO=1` it gives `sudo` its capabilities too.
+2. **`berth-prepare`**: runs in **your image**, as root, with the `berth` volume mounted read-only. It is the only thing that touches `/etc`: it writes
+   copies of `passwd`, `group`, `subuid` and `subgid` (adding the lease user if the image has no uid 1001) into the `etc-overlay` volume, and prepares
+   the home volume. It needs nothing from your image: no shell, no `useradd` (it runs the bundled busybox).
+3. **the main container**: your image, as **uid 1001, never root**. It runs `/opt/berth/libexec/busybox sh /opt/berth/libexec/berth-init`, which starts
+   rootless Docker and ends the lease when the last shell is gone. The `etc-overlay` files are mounted over `/etc/passwd`, `/etc/group`, `/etc/subuid`,
+   `/etc/subgid`.
+
+The pod needs: `hostUsers: false`; `procMount: Unmasked`; seccomp and AppArmor `Unconfined`; `allowPrivilegeEscalation: true` (the file capabilities
+need `no_new_privs` off); `/dev/net/tun` mounted at `/dev/net/tun` (on a real node that is a file on the node's root disk, see the chart README); `fsGroup`
+1001; emptyDir volumes `berth`, `etc-overlay`, `home` (at `/home/runner`) and `docker-data` (at `/home/runner/.local/share/docker`: Docker's storage cannot
+sit on the container's own filesystem).
+
+### Delivery modes
+
+- **copy** (works everywhere): the whole bundle (about 370 MB) is copied into the `berth` volume.
+- **volume**: the bundle is mounted read-only as an OCI **image volume** at `/opt/berth-ro`, and only what needs capabilities or must exist before that
+  mount is copied (about 1.4 MB). No copy, and the layers are shared between leases on a node, so a lease starts in a few seconds. It needs the kubelet's
+  `ImageVolume` support and a containerd that has it (kubelet 1.37 and containerd 2.x have it: checked on kind and on EKS 1.37).
+
+The mode is told to the scripts with `BERTH_MODE` (init container 1) and `BERTH_RO` (the main container: `/opt/berth` in copy mode, `/opt/berth-ro/bundle`
+in volume mode). The two modes pass the same tests.
+
+## Environment
+
+| variable | where | meaning |
+|---|---|---|
+| `BERTH_MODE` | init 1 | `copy` (default) or `volume` |
+| `BERTH_SUDO` | init 1 | `1` gives `sudo` its capabilities; anything else leaves it unable to work |
+| `BERTH_USER`, `BERTH_UID` | init 2 | the lease user (default `runner`, 1001). An image whose uid 1001 already belongs to someone is used as it is |
+| `BERTH_RO` | main | the read-only bundle root (see above) |
+| `BERTH_IDLE`, `BERTH_GRACE`, `BERTH_TTL` | main | seconds to wait for the first shell (300), seconds with no shell before the lease ends (30), hard limit (28800) |
+| `HOME`, `USER`, `LOGNAME` | main | `/home/runner`, `runner`, `runner` |
+| `DOCKERD_ROOTLESS_ROOTLESSKIT_NET` | main | defaults to `slirp4netns` |
+
+The image's own `PATH` is kept. `berth-session` builds a person's PATH as `bin`, then the image's PATH, then the busybox applets; `berth-init` gives the daemon
+`libexec` as well.
+
+## What an image must provide
+
+A Linux userland with a C library of any kind: that is all. Not needed: a shell (the scripts run on the bundled busybox), `useradd`, `sudo`, `ip`,
+`iptables`, a CA bundle, a `passwd` or `group` file (a missing one is created). A login shell for a person is `bash` if the image has it, else `sh`.
+Not supported yet: a read-only root filesystem that stops `berth-prepare` writing the home skeleton, and images whose files `berth-prepare` cannot read as root.
+
+## Sudo
+
+Off by default. `berth-overlay` gives `bin/sudo` the file capabilities `cap_setuid,cap_setgid` only when the lease is allowed sudo: the capability on that one
+file *is* the policy. Without it `sudo` fails, a copy of it fails, a person cannot set capabilities, and `/opt/berth` is read-only. The main container never
+runs as root. With it, `sudo` gives uid 0 *inside the lease's user namespace* (not on the node), `apt-get install` and `apk add` work, and there are no
+password prompts, no sudoers files and no `sudo -l`.
+
+## Building and testing
+
+```console
+$ docker build -t berth-tools:dev overlay/                      # amd64 or arm64, whatever this machine is; --build-arg STRICT_PINS=0 to try a new version
+$ kind load docker-image berth-tools:dev --name <cluster>       # a kind cluster from hack/kind-node: user-namespace pods need it
+$ overlay/test/run.sh kind-<cluster>                            # debian 13, ubuntu 24.04, alpine 3.22 x copy and volume, plus sudo on
+```
+
+Versions and per-architecture checksums are in `overlay/versions.env`; a download without a pinned checksum is refused. `.github/workflows/overlay.yml`
+builds both architectures natively, runs the tests on kind, and on main and tags publishes `ghcr.io/marble-rnd/berth-tools` with an SBOM, a Trivy scan
+and a provenance attestation. Components, licences and where to get their source: `overlay/NOTICE`.

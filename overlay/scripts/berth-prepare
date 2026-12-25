@@ -1,0 +1,27 @@
+#!/bin/sh
+# Init container 2. Runs in the USER's image, as root: the only place that edits /etc. It writes copies of passwd, group, subuid and subgid into a
+# volume that the main container mounts over the originals, so the main container never needs root. Needs nothing from the image: no shell, no
+# useradd (run as:  /opt/berth/libexec/busybox sh /opt/berth/libexec/berth-prepare).
+#   BERTH_USER (default runner), BERTH_UID (default 1001)
+set -eu
+E=/etc-overlay; U=${BERTH_USER:-runner}; ID=${BERTH_UID:-1001}
+BB=/opt/berth/libexec/busybox
+$BB cp /etc/passwd "$E/passwd" 2>/dev/null || : > "$E/passwd"
+$BB cp /etc/group "$E/group" 2>/dev/null || : > "$E/group"
+name=$($BB awk -F: -v id="$ID" '$3==id{print $1; exit}' "$E/passwd")
+if [ -z "$name" ]; then
+  sh_=/bin/sh; [ -x /bin/bash ] && sh_=/bin/bash
+  $BB grep -q "^$U:" "$E/passwd" && { echo "berth-prepare: user name $U exists with another uid" >&2; exit 1; }
+  echo "$U:x:$ID:$ID:berth lease user:/home/runner:$sh_" >> "$E/passwd"
+  $BB awk -F: -v id="$ID" '$3==id{f=1} END{exit f?0:1}' "$E/group" || echo "$U:x:$ID:" >> "$E/group"
+  name=$U
+else
+  echo "berth-prepare: uid $ID already belongs to $name; using that user" >&2
+fi
+echo "$name:2000:50000" > "$E/subuid"; echo "$name:2000:50000" > "$E/subgid"   # inside the pod's own 0..65535 range
+echo "$name" > "$E/user"
+# the home volume: owned by the lease user, with the image's skeleton files if it has them
+$BB mkdir -p /home/runner/.local/share/docker
+[ -e /home/runner/.profile ] || { [ -d /etc/skel ] && $BB cp -a /etc/skel/. /home/runner/ 2>/dev/null || :; }
+$BB chown -R "$ID:$ID" /home/runner
+echo "berth-prepare: user $name ($ID), shell $($BB awk -F: -v id="$ID" '$3==id{print $7}' "$E/passwd")"

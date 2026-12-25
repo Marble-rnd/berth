@@ -1,0 +1,58 @@
+berth-tools: components, licences and sources
+=============================================
+
+This image (ghcr.io/marble-rnd/berth-tools) is a bundle of programs that berth adds to a lease pod at start: rootless Docker and what it needs, plus
+berth's own start scripts. Everything is statically linked. It is built by overlay/Dockerfile in https://github.com/Marble-rnd/berth from the exact
+versions in overlay/versions.env (also recorded here); alpine-packages.txt next to this file lists the Alpine packages (busybox, musl, libcap,
+libmnl, the CA bundle) that went into the build.
+
+berth's own files (sudo, berthcap, berth-init, berth-session, berth-prepare, berth-overlay, daemon.json) are Apache-2.0: texts/Apache-2.0.txt.
+
+Components
+----------
+Each line: name, version, licence, where the source of exactly that version is.
+
+Docker engine and CLI (dockerd, docker, docker-proxy)   29.9.2   Apache-2.0
+    https://github.com/moby/moby (tag docker-v29.9.2), https://github.com/docker/cli (tag v29.9.2)
+docker-init (tini, as built into the Docker static tarball)  MIT
+    https://github.com/krallin/tini
+containerd, containerd-shim-runc-v2   2.4.2 (as in the Docker static tarball)   Apache-2.0
+    https://github.com/containerd/containerd
+runc   1.5.2 (as in the Docker static tarball)   Apache-2.0
+    https://github.com/opencontainers/runc
+rootlesskit and dockerd-rootless.sh   3.3.0 (as in docker-rootless-extras 29.9.2)   Apache-2.0
+    https://github.com/rootless-containers/rootlesskit, https://github.com/moby/moby (contrib/dockerd-rootless.sh)
+docker compose   2.38.2   Apache-2.0
+    https://github.com/docker/compose (tag v2.38.2)
+docker buildx   0.38.1   Apache-2.0
+    https://github.com/docker/buildx (tag v0.38.1)
+
+crun   1.19.1   GPL-2.0-or-later (libcrun: LGPL-2.1-or-later)
+    https://github.com/containers/crun (tag 1.19.1). The release binary is statically linked and includes libseccomp (LGPL-2.1), libcap and others;
+    their sources are at the upstream release page and in the upstream build files.
+slirp4netns   1.3.8   GPL-2.0-or-later (the release binary includes libslirp, BSD-3-Clause, and glib, LGPL-2.1-or-later)
+    https://github.com/rootless-containers/slirp4netns (tag v1.3.8), https://gitlab.freedesktop.org/slirp/libslirp
+iproute2 (ip)   6.12.0   GPL-2.0-or-later
+    https://mirrors.edge.kernel.org/pub/linux/utils/net/iproute2/iproute2-6.12.0.tar.xz (the tarball we built; the build flags are in overlay/Dockerfile)
+iptables (xtables-legacy-multi and its links)   1.8.11   GPL-2.0-only
+    https://www.netfilter.org/pub/iptables/iptables-1.8.11.tar.xz
+busybox (busybox and the applets installed next to it)   the version in alpine-packages.txt   GPL-2.0-only
+    https://busybox.net/downloads/ and the Alpine package source: https://git.alpinelinux.org/aports/tree/main/busybox
+shadow (newuidmap, newgidmap)   4.17.4   BSD-3-Clause (see COPYING in the tarball for the files with other licences)
+    https://github.com/shadow-maint/shadow/releases/tag/4.17.4
+libcap (linked statically into newuidmap, newgidmap and berthcap)   the version in alpine-packages.txt   BSD-3-Clause OR GPL-2.0-only
+    https://git.kernel.org/pub/scm/libs/libcap/libcap.git
+libmnl (linked statically into ip and iptables)   the version in alpine-packages.txt   LGPL-2.1-or-later
+    https://netfilter.org/projects/libmnl/
+musl libc (linked statically into the programs built here)   the version in alpine-packages.txt   MIT
+    https://musl.libc.org/
+CA certificate bundle (etc/ssl/ca-certificates.crt)   the version in alpine-packages.txt   MPL-2.0 (the certificates are Mozilla's)
+    https://curl.se/docs/caextract.html, Alpine package ca-certificates-bundle
+
+Licence texts: texts/Apache-2.0.txt, texts/GPL-2.0.txt, texts/MPL-2.0.txt. The BSD-3-Clause, MIT and LGPL components carry their notices in their sources.
+
+Corresponding source for the GPL and LGPL components
+----------------------------------------------------
+For every GPL or LGPL component above, the source of the exact version in this image is at the URL given. The programs built here are built from those
+exact tarballs with overlay/Dockerfile. If you cannot get the source from those places, open an issue at https://github.com/Marble-rnd/berth/issues
+and we will provide it.

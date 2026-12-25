@@ -1,0 +1,38 @@
+#!/bin/sh
+# PID 1 of a lease pod, running as the lease user (not root): starts rootless dockerd, then ends the pod when the last shell is gone.
+#   BERTH_IDLE seconds to wait for the first shell (default 300); BERTH_GRACE seconds without a shell before the pod ends (default 30);
+#   BERTH_TTL hard limit in seconds (default 28800). BERTH_RO is the read-only bundle root (copy mode: /opt/berth; volume mode: /opt/berth-ro/bundle).
+set -u
+R=${BERTH_RO:-/opt/berth}   # /opt/berth always holds the files that carry capabilities, whatever the mode
+# the daemon's private PATH: libexec holds dockerd, containerd, runc, crun, rootlesskit, slirp4netns, ip, iptables, newuidmap (and first the copies
+# that carry file capabilities); bin holds the docker CLI this script uses to ask whether the daemon is up. libexec is NOT put on the PATH of anything
+# a person runs (see berth-session), so those names never shadow the image's own tools.
+PATH="/opt/berth/libexec:$R/libexec:/opt/berth/bin:$R/bin:$PATH:/opt/berth/sbin"; export PATH
+: "${XDG_RUNTIME_DIR:=/tmp/xdg}"; export XDG_RUNTIME_DIR
+: "${HOME:=/home/runner}"; export HOME
+: "${DOCKERD_ROOTLESS_ROOTLESSKIT_NET:=slirp4netns}"; export DOCKERD_ROOTLESS_ROOTLESSKIT_NET
+: "${DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK:=false}"; export DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK
+mkdir -p "$XDG_RUNTIME_DIR" "$HOME/.local/share/docker" /tmp/berth-sessions "$HOME/.docker"
+chmod 700 "$XDG_RUNTIME_DIR"
+# the docker CLI finds compose and buildx here; a minimal image has no CA bundle, so the daemon uses ours
+[ -s "$HOME/.docker/config.json" ] || echo '{"cliPluginsExtraDirs":["'"$R"'/cli-plugins"]}' > "$HOME/.docker/config.json"
+[ -s /etc/ssl/certs/ca-certificates.crt ] || export SSL_CERT_FILE=$R/etc/ssl/ca-certificates.crt
+sed "s#@LIBEXEC@#$R/libexec#g" "$R/etc/daemon.json" > /tmp/daemon.json
+dockerd-rootless.sh --config-file /tmp/daemon.json > /tmp/dockerd.log 2>&1 &
+export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
+i=0; while [ $i -lt 90 ]; do docker info >/dev/null 2>&1 && break; i=$((i+1)); sleep 1; done
+docker info >/dev/null 2>&1 && echo ready > /tmp/berth-ready || { echo "dockerd failed:"; cat /tmp/dockerd.log; exit 1; }
+now() { date +%s; }
+start=$(now); empty_since=$(now); seen=0
+while :; do
+  live=0
+  for f in /tmp/berth-sessions/*; do
+    [ -e "$f" ] || continue
+    if kill -0 "$(basename "$f")" 2>/dev/null; then live=$((live+1)); else rm -f "$f"; fi
+  done
+  if [ "$live" -gt 0 ]; then seen=1; empty_since=$(now); fi
+  limit=${BERTH_GRACE:-30}; [ "$seen" = 0 ] && limit=${BERTH_IDLE:-300}
+  [ $(($(now)-empty_since)) -ge "$limit" ] && { echo "no shells for ${limit}s, ending lease"; exit 0; }
+  [ $(($(now)-start)) -ge "${BERTH_TTL:-28800}" ] && { echo "TTL reached"; exit 0; }
+  sleep 2
+done

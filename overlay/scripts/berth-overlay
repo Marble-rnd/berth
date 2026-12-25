@@ -1,0 +1,23 @@
+#!/bin/sh
+# Init container 1. Runs in the berth-tools image itself (FROM scratch: no tools but the bundled busybox), as root.
+#   BERTH_MODE=copy (default)  lay the whole bundle into /opt/berth
+#   BERTH_MODE=volume          the bundle is also mounted read-only at /opt/berth-ro (an image volume): copy only what needs capabilities
+#                              or has to exist before that volume does (the capability helpers, busybox, the start scripts)
+#   BERTH_SUDO=1               give bin/sudo its file capabilities. Without them sudo cannot work: the capability on that file IS the policy.
+set -eu
+D=/opt/berth
+BB=/bundle/libexec/busybox
+$BB mkdir -p "$D/bin" "$D/libexec" "$D/sbin"
+if [ "${BERTH_MODE:-copy}" = volume ]; then
+  for f in busybox newuidmap newgidmap berthcap berth-init berth-prepare; do $BB cp -a "/bundle/libexec/$f" "$D/libexec/$f"; done
+  for f in sudo berth-session; do $BB cp -a "/bundle/bin/$f" "$D/bin/$f"; done
+else
+  $BB cp -a /bundle/. "$D"/
+fi
+# busybox applets for what a minimal image lacks; last on PATH, so the image's own tools win
+"$D/libexec/busybox" --install -s "$D/sbin"
+"$D/libexec/berthcap" set cap_setuid+ep "$D/libexec/newuidmap"
+"$D/libexec/berthcap" set cap_setgid+ep "$D/libexec/newgidmap"
+if [ "${BERTH_SUDO:-0}" = 1 ]; then "$D/libexec/berthcap" set cap_setuid,cap_setgid+ep "$D/bin/sudo"; echo "berth: sudo enabled"; fi
+$BB chmod -R go-w "$D" 2>/dev/null || true
+"$D/libexec/berthcap" get "$D/libexec/newuidmap"

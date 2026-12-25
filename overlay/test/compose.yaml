@@ -1,0 +1,13 @@
+# two containers that find each other by service name (the lease's Docker network and DNS work); ${E} is the image registry prefix, set by exit-test.sh
+services:
+  web:
+    image: ${E}/alpine:3.22
+    command:
+      - sh
+      - -c
+      - |
+        while true; do printf 'HTTP/1.1 200 OK\r\n\r\nhello-from-web\n' | nc -l -p 8080; done
+  probe:
+    image: ${E}/alpine:3.22
+    depends_on: [web]
+    command: sh -c "sleep 3; wget -q -O- http://web:8080/ && echo probe-ok"

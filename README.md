@@ -127,7 +127,7 @@ Not yet tested: Apple Silicon (same code), in-cluster use by an agent, a real SS
 ## Roadmap
 
 - Tiers and node placement configured in the cluster, not compiled in.
-- The `berth-base` image and its release pipeline in this repository.
+- The overlay: rootless Docker added to any stock image at the start of a lease, instead of a baked-in base image. The `berth-tools` image and its CI are in `overlay/` ([docs/overlay.md](docs/overlay.md)); the client, admission and policy side is next.
 - A package cache and warm pools for faster starts; Vault as a credential source for agents and long leases; `berth doctor`.
 
 ## Build and test

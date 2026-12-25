@@ -21,3 +21,7 @@ updates:
     directory: /hack/kind-node
     schedule:
       interval: weekly
+  - package-ecosystem: docker
+    directory: /overlay
+    schedule:
+      interval: weekly

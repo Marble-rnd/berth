@@ -5,6 +5,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+- `berth-tools` (`overlay/`): the overlay as an image, `ghcr.io/marble-rnd/berth-tools`, public, amd64 and arm64 built natively. Rootless Docker (engine, CLI, compose, buildx, crun, rootlesskit, slirp4netns), the helpers it needs (`newuidmap` and `newgidmap` with file capabilities, a static `ip` and `iptables`), a capability-gated `sudo`, and the start scripts, all static, so the same files run on glibc and musl images. Layout split into `bin` (what a person finds on PATH: `docker`, `sudo`, `berth-session`) and `libexec` (the daemon's own tools, kept off PATH so they never shadow an image's `ip` or `iptables`). Two delivery modes, copy and read-only image volume. `overlay/NOTICE` lists every component, its licence and where its source is. Tests (`overlay/test/run.sh`) run debian 13, ubuntu 24.04 and alpine 3.22 in both modes, plus sudo on, on kind; `.github/workflows/overlay.yml` builds, tests and publishes it. See [docs/overlay.md](docs/overlay.md). The client does not build this pod yet.
+
 ## [0.1.0-rc.6] - 2026-12-25
 
 ### Added

@@ -1,0 +1,154 @@
+name: Overlay
+
+# berth-tools: what berth adds to any image at the start of a lease (rootless Docker and berth's start scripts), built from overlay/.
+# pull request:    build both architectures natively and run the lease tests on kind (overlay/test/run.sh).
+# main:            the same, then publish ghcr.io/marble-rnd/berth-tools :main and :sha-<commit>.
+# v*:              the same, then publish :X.Y.Z too. One version for all: the tag v0.2.0 is berth 0.2.0, chart 0.2.0, berth-tools 0.2.0.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths: ['overlay/**', 'hack/kind-node/**', '.github/workflows/overlay.yml']
+  pull_request:
+    paths: ['overlay/**', 'hack/kind-node/**', '.github/workflows/overlay.yml']
+
+concurrency:
+  group: overlay-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/marble-rnd/berth-tools
+
+jobs:
+  # One native build per architecture (no QEMU). Each builds, runs the lease tests on kind, and on main and tags pushes its image under a build
+  # tag; the image job below makes the pair one multi-architecture image.
+  build:
+    name: Build and test ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-latest}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write        # push the build tag to GHCR with the workflow's own token
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+      - name: build (loaded, for the tests)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: overlay
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          tags: berth-tools:ci
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=overlay-${{ matrix.arch }}
+          cache-to: type=gha,scope=overlay-${{ matrix.arch }},mode=max
+      - name: the bundle is what the contract says
+        run: |
+          c=$(docker create berth-tools:ci /x); docker cp "$c:/bundle" /tmp/bundle; docker rm "$c" >/dev/null
+          for f in bin/docker bin/sudo bin/berth-session libexec/dockerd libexec/containerd libexec/runc libexec/crun libexec/rootlesskit libexec/slirp4netns \
+                   libexec/ip libexec/iptables libexec/busybox libexec/newuidmap libexec/newgidmap libexec/berthcap libexec/berth-init libexec/berth-prepare \
+                   libexec/berth-overlay cli-plugins/docker-compose cli-plugins/docker-buildx etc/daemon.json etc/ssl/ca-certificates.crt share/licenses/NOTICE; do
+            test -e "/tmp/bundle/$f" || { echo "missing from the bundle: $f"; exit 1; }
+          done
+          # nothing the daemon needs is in bin: a person's PATH must not get dockerd, ip, iptables ...
+          have=$(find /tmp/bundle/bin -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | tr '\n' ' ')
+          test "$have" = "berth-session docker sudo " || { echo "bin has: $have"; exit 1; }
+          du -sh /tmp/bundle
+      - name: kind with the node image berth needs (hack/kind-node)
+        run: |
+          # kind nodes die at boot with "Too many open files" on the runner's default inotify limit
+          sudo sysctl -w fs.inotify.max_user_instances=1024 fs.inotify.max_user_watches=1048576
+          docker build -q -t berth/kind-node hack/kind-node
+          curl -fsSL -o kind "https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-${{ matrix.arch }}"
+          sudo install -m0755 kind /usr/local/bin/kind
+          kind create cluster --name berth --image berth/kind-node --wait 180s
+          kind load docker-image berth-tools:ci --name berth
+      - name: lease tests (3 images, copy and volume mode, sudo off and on)
+        run: TOOLS=berth-tools:ci overlay/test/run.sh kind-berth
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name == 'push'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: push
+        name: push the build tag (main and tags only)
+        if: github.event_name == 'push'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: overlay
+          platforms: linux/${{ matrix.arch }}
+          push: true
+          tags: ${{ env.IMAGE }}:build-${{ github.sha }}-${{ matrix.arch }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=overlay-${{ matrix.arch }}
+          sbom: true
+          provenance: mode=max
+      - name: scan the pushed image
+        if: github.event_name == 'push'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          # the pushed index holds this architecture only (plus attestations); Trivy looks for amd64 unless told
+          TRIVY_PLATFORM: linux/${{ matrix.arch }}
+        with:
+          image-ref: ${{ env.IMAGE }}@${{ steps.push.outputs.digest }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
+
+  image:
+    name: Image
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write        # push the tags
+      id-token: write        # sign the provenance attestation
+      attestations: write
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=sha,prefix=sha-,format=short
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+      - id: merge
+        name: one multi-architecture image under every tag
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          SHA: ${{ github.sha }}
+        run: |
+          args=(); first=""
+          while read -r t; do [ -n "$t" ] || continue; args+=(-t "$t"); [ -n "$first" ] || first=$t; done <<< "$TAGS"
+          docker buildx imagetools create "${args[@]}" "$IMAGE:build-$SHA-amd64" "$IMAGE:build-$SHA-arm64"
+          digest=$(docker buildx imagetools inspect "$first" --format '{{json .Manifest}}' | jq -r .digest)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          docker buildx imagetools inspect "$first"
+      - name: attest the image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.merge.outputs.digest }}
+          push-to-registry: true
