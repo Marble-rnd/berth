@@ -26,6 +26,22 @@ type UpOptions struct {
 	NoAWS       bool
 	AWSProfile  string // --aws-profile
 	AllowStatic bool
+	Sudo        bool // --sudo: the lease user may become root inside the lease (needs the overlay, and a class the policy allows it)
+}
+
+// checkSudoRequest refuses --sudo before anything is created: it needs the overlay, and a class the policy allows it for. Admission checks the same
+// again on the pod, for someone who does not use this client.
+func checkSudoRequest(pr *Principal, o UpOptions) error {
+	if !o.Sudo {
+		return nil
+	}
+	if pr.Policy.OverlayImage() == "" {
+		return fmt.Errorf("--sudo needs the overlay: this cluster's policy has no overlay:, so its leases run images with berth baked in")
+	}
+	if !pr.Policy.SudoAllowed(pr.Class) {
+		return fmt.Errorf("sudo is not allowed for class '%s' (see berth limits)", pr.Class)
+	}
+	return nil
 }
 
 const maxFile = 256 * 1024
@@ -70,6 +86,9 @@ func (m *Manager) Up(ctx context.Context, o UpOptions) error {
 	}
 	if !pr.Policy.AllowedTier(pr.Class, o.Tier) {
 		return fmt.Errorf("tier %s is not allowed for class '%s' (see berth limits)", o.Tier, pr.Class)
+	}
+	if err := checkSudoRequest(pr, o); err != nil {
+		return err
 	}
 	if err := m.applyQuota(ctx, BuildQuota(m.NS, pr.Policy.QuotaFor(pr.Class, m.quotaDefaults()))); err != nil {
 		return fmt.Errorf("quota: %w", err)
@@ -140,6 +159,7 @@ func (m *Manager) Up(ctx context.Context, o UpOptions) error {
 		Home: o.Home, Local: m.KC.IsLocal(), Limits: limits, Region: d.AWS.Region,
 		WorkSize: m.Getenv("BERTH_WORK_SIZE"), WorkDir: m.Getenv("BERTH_WORKDIR"), HostGateway: m.Getenv("BERTH_HOST_GATEWAY"),
 		HasDelegation: rawCfg != "", FileEnv: map[string]string{}, ImagePullSecrets: pr.Policy.PullSecrets(), TunPath: pr.Policy.TunHostPath(), TierDef: tierDef,
+		OverlayImage: pr.Policy.OverlayImage(), OverlayMode: pr.Policy.OverlayMode(), Sudo: o.Sudo,
 	}
 
 	// --- AWS credentials
@@ -256,8 +276,10 @@ func (m *Manager) Up(ctx context.Context, o UpOptions) error {
 	}
 
 	// --- the lease itself
-	if err := m.KC.ApplyConfigMap(ctx, DockerConfigMap(params)); err != nil {
-		return fmt.Errorf("docker config: %w", err)
+	if params.OverlayImage == "" { // the overlay carries the daemon's configuration itself
+		if err := m.KC.ApplyConfigMap(ctx, DockerConfigMap(params)); err != nil {
+			return fmt.Errorf("docker config: %w", err)
+		}
 	}
 	pod, err := BuildPod(params)
 	if err != nil {

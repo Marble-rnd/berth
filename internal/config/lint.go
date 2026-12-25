@@ -166,7 +166,17 @@ func LintPolicy(raw []byte) []string {
 		return []string{"not valid YAML: " + err.Error()}
 	}
 	var w []string
-	w = append(w, unknownKeys(top, "", "defaults", "classes", "image_pull_secrets", "tun_path", "tiers")...)
+	w = append(w, unknownKeys(top, "", "defaults", "classes", "image_pull_secrets", "tun_path", "tiers", "overlay")...)
+	if ov, ok := top["overlay"]; ok {
+		om := asMap(ov)
+		w = append(w, unknownKeys(om, "overlay", "image", "mode")...)
+		if s, _ := om["image"].(string); s == "" {
+			w = append(w, "overlay.image must be the berth-tools image reference when overlay is set")
+		}
+		if m, ok := om["mode"].(string); ok && m != OverlayVolume && m != OverlayCopy {
+			w = append(w, fmt.Sprintf("overlay.mode %q must be volume or copy", m))
+		}
+	}
 	known := BuiltinTierNames()
 	if tm := asMap(top["tiers"]); len(tm) > 0 {
 		w = append(w, lintTiers(tm)...)
@@ -196,6 +206,13 @@ func LintPolicy(raw []byte) []string {
 				case float64:
 				default:
 					w = append(w, fmt.Sprintf("%s.%s is not a duration", path, k))
+				}
+			case "sudo":
+				if s, _ := m[k].(string); s != "allow" && s != "deny" {
+					w = append(w, fmt.Sprintf("%s.sudo must be allow or deny", path))
+				}
+				if strings.Contains(path, ".tiers.") {
+					w = append(w, fmt.Sprintf("%s.sudo: sudo is per class (and defaults), not per tier", path))
 				}
 			case "image":
 				if s, _ := m[k].(string); s == "" {

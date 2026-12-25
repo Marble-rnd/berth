@@ -18,6 +18,8 @@ chmod 700 "$XDG_RUNTIME_DIR"
 [ -s "$HOME/.docker/config.json" ] || echo '{"cliPluginsExtraDirs":["'"$R"'/cli-plugins"]}' > "$HOME/.docker/config.json"
 [ -s /etc/ssl/certs/ca-certificates.crt ] || export SSL_CERT_FILE=$R/etc/ssl/ca-certificates.crt
 sed "s#@LIBEXEC@#$R/libexec#g" "$R/etc/daemon.json" > /tmp/daemon.json
+# lets containers reach the lease's own published ports at host.docker.internal (the client sets it)
+[ -z "${BERTH_HOST_GATEWAY:-}" ] || sed -i "s#}\$#,\"host-gateway-ip\":\"$BERTH_HOST_GATEWAY\"}#" /tmp/daemon.json
 dockerd-rootless.sh --config-file /tmp/daemon.json > /tmp/dockerd.log 2>&1 &
 export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
 i=0; while [ $i -lt 90 ]; do docker info >/dev/null 2>&1 && break; i=$((i+1)); sleep 1; done

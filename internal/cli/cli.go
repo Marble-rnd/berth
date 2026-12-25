@@ -140,6 +140,7 @@ func (a *app) up() *cobra.Command {
 	c.Flags().BoolVar(&o.NoAWS, "no-aws", false, "deliver no AWS credentials")
 	c.Flags().StringVar(&o.AWSProfile, "aws-profile", "", "use this AWS profile (else $AWS_PROFILE)")
 	c.Flags().BoolVar(&o.AllowStatic, "allow-static", false, "accept long-lived static AWS keys")
+	c.Flags().BoolVar(&o.Sudo, "sudo", false, "let the lease user become root inside the lease (only if the policy allows sudo for your class)")
 	c.RunE = func(cmd *cobra.Command, args []string) error {
 		if len(args) > 0 {
 			o.Tier = args[0]

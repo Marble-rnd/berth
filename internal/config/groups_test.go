@@ -145,3 +145,53 @@ func TestTunPath(t *testing.T) {
 		t.Errorf("a relative path should warn once: %v", w)
 	}
 }
+
+func TestOverlayAndSudoInThePolicy(t *testing.T) {
+	var none *Policy
+	if none.OverlayImage() != "" || none.SudoAllowed("human") {
+		t.Error("no policy: no overlay, no sudo")
+	}
+	p, err := ParsePolicy([]byte(`
+overlay: {image: ghcr.io/marble-rnd/berth-tools:1.2.3}
+defaults: {sudo: deny}
+classes:
+  human: {sudo: allow}
+  agent: {}
+  ci: {sudo: deny}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.OverlayImage() != "ghcr.io/marble-rnd/berth-tools:1.2.3" || p.OverlayMode() != OverlayVolume {
+		t.Errorf("overlay = %q %q", p.OverlayImage(), p.OverlayMode())
+	}
+	for class, want := range map[string]bool{"human": true, "agent": false, "ci": false, "unknown": false} {
+		if got := p.SudoAllowed(class); got != want {
+			t.Errorf("SudoAllowed(%s) = %v, want %v", class, got, want)
+		}
+	}
+	// the class beats the defaults in both directions
+	q, _ := ParsePolicy([]byte("defaults: {sudo: allow}\nclasses: {agent: {sudo: deny}, human: {}}\n"))
+	if !q.SudoAllowed("human") || q.SudoAllowed("agent") || !q.SudoAllowed("other") {
+		t.Error("the class setting must beat the defaults")
+	}
+	if c, _ := ParsePolicy([]byte("overlay: {image: x, mode: copy}\n")); c.OverlayMode() != OverlayCopy {
+		t.Error("mode copy")
+	}
+}
+
+func TestLintOverlayAndSudo(t *testing.T) {
+	if w := LintPolicy([]byte("overlay: {image: a/b:1, mode: volume}\ndefaults: {sudo: deny}\nclasses: {human: {sudo: allow}}\n")); len(w) != 0 {
+		t.Errorf("valid overlay and sudo warned: %v", w)
+	}
+	for name, doc := range map[string]string{
+		"overlay without image": "overlay: {mode: copy}\n",
+		"bad mode":              "overlay: {image: a/b:1, mode: mount}\n",
+		"bad sudo":              "defaults: {sudo: yes}\n",
+		"sudo on a tier":        "tiers: {tiny: {cpu: '1', memory: 1Gi}}\ndefaults: {tiers: {tiny: {sudo: allow}}}\n",
+	} {
+		if w := LintPolicy([]byte(doc)); len(w) == 0 {
+			t.Errorf("%s: expected a warning", name)
+		}
+	}
+}

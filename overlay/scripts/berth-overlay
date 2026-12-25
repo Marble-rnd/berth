@@ -19,5 +19,7 @@ fi
 "$D/libexec/berthcap" set cap_setuid+ep "$D/libexec/newuidmap"
 "$D/libexec/berthcap" set cap_setgid+ep "$D/libexec/newgidmap"
 if [ "${BERTH_SUDO:-0}" = 1 ]; then "$D/libexec/berthcap" set cap_setuid,cap_setgid+ep "$D/bin/sudo"; echo "berth: sudo enabled"; fi
+# the client starts shells with /opt/berth/berth-session (where the older, baked-in shape had it)
+$BB ln -sf bin/berth-session "$D/berth-session"
 $BB chmod -R go-w "$D" 2>/dev/null || true
 "$D/libexec/berthcap" get "$D/libexec/newuidmap"

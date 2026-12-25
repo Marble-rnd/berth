@@ -16,6 +16,9 @@ type Policy struct {
 	// Tiers defines the tiers: size, image and where the pod may run. Without it the built-in tiny, 4cores and 16cores apply, with no placement.
 	// (Scope.Tiers, under defaults and classes, is something else: per-tier overrides of the timers and quota.)
 	Tiers map[string]TierDef `json:"tiers,omitempty"`
+	// Overlay, when present, makes a lease run the person's own image with berth's tools added at start (see docs/overlay.md). Without it a lease
+	// needs an image with berth baked in (the older shape).
+	Overlay *Overlay `json:"overlay,omitempty"`
 	// TunPath is where on the node the /dev/net/tun device is mounted from. The default is /dev/net/tun. On a real node /dev is devtmpfs, which cannot
 	// be idmapped, so a user-namespace pod cannot mount from it. The device has to sit on a filesystem that supports idmapped mounts and is not mounted
 	// nodev (so not /run, and not /dev): the node's root disk, for example /var/lib/berth-dev/net/tun, made by the chart's tunDevice DaemonSet.
@@ -34,6 +37,44 @@ func (p *Policy) TunHostPath() string {
 		return DefaultTunPath
 	}
 	return p.TunPath
+}
+
+// Overlay names the berth-tools image and how its files reach the pod.
+type Overlay struct {
+	Image string `json:"image,omitempty"`
+	Mode  string `json:"mode,omitempty"` // "volume" (default): a read-only image volume; "copy": copied into an emptyDir
+}
+
+const (
+	OverlayVolume = "volume"
+	OverlayCopy   = "copy"
+)
+
+// OverlayImage is the berth-tools image when the policy turns the overlay on, empty otherwise.
+func (p *Policy) OverlayImage() string {
+	if p == nil || p.Overlay == nil {
+		return ""
+	}
+	return p.Overlay.Image
+}
+
+// OverlayMode is how the overlay reaches the pod: "volume" unless the policy says "copy".
+func (p *Policy) OverlayMode() string {
+	if p == nil || p.Overlay == nil || p.Overlay.Mode != OverlayCopy {
+		return OverlayVolume
+	}
+	return OverlayCopy
+}
+
+// SudoAllowed says whether a lease of this class may ask for sudo. The class's own setting wins over defaults; the default is no.
+func (p *Policy) SudoAllowed(class string) bool {
+	if p == nil {
+		return false
+	}
+	if c, ok := p.Classes[class]; ok && c.Sudo != "" {
+		return c.Sudo == "allow"
+	}
+	return p.Defaults.Sudo == "allow"
 }
 
 // PullSecrets is the list of pull secret names, none when there is no policy.
@@ -56,6 +97,8 @@ type Scope struct {
 	Tiers        map[string]Scope `json:"tiers,omitempty"`
 	// Image is the lease image. Like the timers it is looked up from the most specific scope: classes.C.tiers.T, classes.C, defaults.tiers.T, defaults.
 	Image string `json:"image,omitempty"`
+	// Sudo (defaults and classes, not tiers): "allow" lets a lease of this class ask for sudo (`berth up --sudo`); anything else, and the default, is "deny".
+	Sudo string `json:"sudo,omitempty"`
 	// Groups (classes only): the identity-provider groups whose members are of this class.
 	Groups []string `json:"groups,omitempty"`
 }

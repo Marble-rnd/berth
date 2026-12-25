@@ -233,6 +233,13 @@ func (m *Manager) ShowLimits(ctx context.Context, only string) error {
 		src = PolicyNamespace + "/" + PolicyName
 	}
 	fmt.Fprintf(m.Out, "principal %s · class %s · policy: %s\n", m.Who, pr.Class, src)
+	if img := pr.Policy.OverlayImage(); img != "" {
+		sudo := "not allowed"
+		if pr.Policy.SudoAllowed(pr.Class) {
+			sudo = "allowed (berth up --sudo)"
+		}
+		fmt.Fprintf(m.Out, "  overlay: %s (%s) · sudo: %s\n", img, pr.Policy.OverlayMode(), sudo)
+	}
 	tw := tabwriter.NewWriter(m.Out, 0, 4, 3, ' ', 0)
 	fmt.Fprintln(tw, "  TIER\tGRACE\tIDLE\tTTL\tALLOWED\tIMAGE")
 	tiers := pr.Policy.TierNames()

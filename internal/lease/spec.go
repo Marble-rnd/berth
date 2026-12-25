@@ -69,6 +69,10 @@ type Params struct {
 	ImagePullSecrets                  []string       // Secrets in the namespace, from the policy
 	TunPath                           string         // where on the node the tun device is mounted from; empty is /dev/net/tun
 	TierDef                           config.TierDef // the tier's size and placement, from the policy; empty takes the built-in tier of that name
+	// OverlayImage, when set, builds the lease the overlay way: the person's own image plus berth's tools added at start (docs/overlay.md).
+	// OverlayMode is "volume" (default) or "copy". Sudo is whether this lease asked for sudo (the client has already checked the class allows it).
+	OverlayImage, OverlayMode string
+	Sudo                      bool
 }
 
 const initScript = `rm -rf /home/runner/.run; mkdir -p /home/runner/.local/share/docker "$BERTH_WORKDIR"
@@ -87,17 +91,14 @@ const podPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/o
 
 func q(v string) resource.Quantity { return resource.MustParse(v) }
 
-func (p Params) Labels() map[string]string {
-	return map[string]string{LabelLease: p.Name, LabelTier: p.Tier, LabelOwner: p.Who, LabelHome: fmt.Sprint(p.Home)}
-}
-
-// BuildPod is the lease pod. It is not privileged: Docker runs rootless in a user namespace.
-func BuildPod(p Params) (*corev1.Pod, error) {
-	tier := p.TierDef
+// resolveTier is the tier's size (the policy's, else the built-in one of that name) and what the lease requests of it: the same as the limit, except
+// on a kind cluster, which has no big nodes.
+func resolveTier(p Params) (tier config.TierDef, reqCPU, reqMem string, err error) {
+	tier = p.TierDef
 	if tier.CPU == "" || tier.Memory == "" {
 		b, ok := config.BuiltinTiers[p.Tier]
 		if !ok {
-			return nil, fmt.Errorf("unknown tier %q", p.Tier)
+			return tier, "", "", fmt.Errorf("unknown tier %q", p.Tier)
 		}
 		if tier.CPU == "" {
 			tier.CPU = b.CPU
@@ -106,9 +107,59 @@ func BuildPod(p Params) (*corev1.Pod, error) {
 			tier.Memory = b.Memory
 		}
 	}
-	reqCPU, reqMem := string(tier.CPU), string(tier.Memory)
-	if p.Local { // kind has no big nodes: keep the request small, keep the limit
+	reqCPU, reqMem = string(tier.CPU), string(tier.Memory)
+	if p.Local {
 		reqCPU, reqMem = "100m", "256Mi"
+	}
+	return tier, reqCPU, reqMem, nil
+}
+
+// leaseEnv is what a lease gets whatever its shape: the AWS region, variables taken from Secrets, and variables that point at delivered files.
+func leaseEnv(p Params) []corev1.EnvVar {
+	var env []corev1.EnvVar
+	if p.Region != "" {
+		env = append(env, corev1.EnvVar{Name: "AWS_DEFAULT_REGION", Value: p.Region}, corev1.EnvVar{Name: "AWS_REGION", Value: p.Region})
+	}
+	for _, r := range p.EnvRefs {
+		env = append(env, corev1.EnvVar{Name: r.Name, ValueFrom: &corev1.EnvVarSource{
+			SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: r.Secret}, Key: r.Key}}})
+	}
+	for name, file := range p.FileEnv {
+		env = append(env, corev1.EnvVar{Name: name, Value: "/run/berth/files/" + file})
+	}
+	return env
+}
+
+// leaseSecretVolumes are the delivered credentials, files and the delegation config, with where each is mounted.
+func leaseSecretVolumes(p Params) (volumes []corev1.Volume, mounts []corev1.VolumeMount) {
+	if p.HasCreds {
+		volumes = append(volumes, corev1.Volume{Name: "creds", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "creds-" + p.Name, DefaultMode: ptr.To(int32(0o440))}}})
+		mounts = append(mounts, corev1.VolumeMount{Name: "creds", MountPath: "/run/berth/creds", ReadOnly: true})
+	}
+	if p.HasFiles {
+		volumes = append(volumes, corev1.Volume{Name: "files", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "files-" + p.Name, DefaultMode: ptr.To(int32(0o440))}}})
+		mounts = append(mounts, corev1.VolumeMount{Name: "files", MountPath: "/run/berth/files", ReadOnly: true})
+	}
+	if p.HasDelegation {
+		volumes = append(volumes, corev1.Volume{Name: "delegation", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
+			LocalObjectReference: corev1.LocalObjectReference{Name: DelegationName}, Optional: ptr.To(true)}}})
+		mounts = append(mounts, corev1.VolumeMount{Name: "delegation", MountPath: "/run/berth/config", ReadOnly: true})
+	}
+	return volumes, mounts
+}
+
+func (p Params) Labels() map[string]string {
+	return map[string]string{LabelLease: p.Name, LabelTier: p.Tier, LabelOwner: p.Who, LabelHome: fmt.Sprint(p.Home)}
+}
+
+// BuildPod is the lease pod. It is not privileged: Docker runs rootless in a user namespace.
+func BuildPod(p Params) (*corev1.Pod, error) {
+	if p.OverlayImage != "" {
+		return buildOverlayPod(p)
+	}
+	tier, reqCPU, reqMem, err := resolveTier(p)
+	if err != nil {
+		return nil, err
 	}
 	work := p.WorkSize
 	if work == "" {

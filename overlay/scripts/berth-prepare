@@ -24,4 +24,20 @@ echo "$name" > "$E/user"
 $BB mkdir -p /home/runner/.local/share/docker
 [ -e /home/runner/.profile ] || { [ -d /etc/skel ] && $BB cp -a /etc/skel/. /home/runner/ 2>/dev/null || :; }
 $BB chown -R "$ID:$ID" /home/runner
+# the work directory is a volume mounted under the home: the directories on the way to it (made by the kubelet, as root) belong to the lease user
+W=${BERTH_WORKDIR:-}
+if [ -n "$W" ]; then
+  p=/home/runner
+  for c in $(echo "${W#/home/runner/}" | $BB tr / " "); do p=$p/$c; $BB mkdir -p "$p"; $BB chown "$ID:$ID" "$p"; done
+fi
+# links to delivered files (BERTH_LINKS: lines "link|target"): drop stale ones made by berth first, then create this lease's; a real file at the path
+# is never replaced
+$BB find /home/runner -maxdepth 5 -type l 2>/dev/null | while read -r f; do
+  case "$($BB readlink "$f")" in /run/berth/files/*) $BB rm -f "$f";; esac
+done
+printf %s "${BERTH_LINKS:-}" | while IFS="|" read -r l t; do
+  [ -n "$l" ] || continue
+  p=/home/runner; for c in $($BB dirname "${l#/home/runner/}" | $BB tr / " "); do [ "$c" = . ] && continue; p=$p/$c; [ -d "$p" ] || { $BB mkdir "$p" && $BB chown "$ID:$ID" "$p"; }; done
+  if [ -e "$l" ] && [ ! -L "$l" ]; then echo "berth: $l exists and is not a link; not replaced"; else $BB ln -sfn "$t" "$l"; fi
+done
 echo "berth-prepare: user $name ($ID), shell $($BB awk -F: -v id="$ID" '$3==id{print $7}' "$E/passwd")"
