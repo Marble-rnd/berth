@@ -235,5 +235,60 @@ sleep 1; kubectl "${ADM[@]}" delete ns berth-jane --wait=false >/dev/null 2>&1
 for i in $(seq 30); do kubectl "${ADM[@]}" get clusterrole berth-namespace-jane >/dev/null 2>&1 || break; sleep 1; done
 kubectl "${ADM[@]}" get clusterrole berth-namespace-jane >/dev/null 2>&1; check "deleting the namespace collects its cluster-scoped role" deny $?
 
+echo "== the overlay: admission holds a lease to exactly the overlay shape"
+OVIMG=ghcr.io/marble-rnd/berth-tools:test
+helm --kube-context "$CTX" upgrade "$REL" charts/berth -n default --reuse-values --set overlay.enabled=true --set overlay.image="$OVIMG" --set policy.classes.human.sudo=allow >/dev/null; check "the chart upgrades to overlay mode" ok $?
+for p in $(kubectl --context "$CTX" get validatingadmissionpolicy -l "app.kubernetes.io/instance=$REL" -o name); do
+  for i in $(seq 30); do [ "$(kubectl --context "$CTX" get "$p" -o jsonpath='{.status.observedGeneration}' 2>/dev/null)" ] && break; sleep 1; done
+done
+sleep 8
+kubectl "${ADM[@]}" -n berth-system get cm berth-policy -o jsonpath='{.data.policy\.yaml}' | grep -q "image: $OVIMG"; check "the policy the client reads names the overlay image" ok $?
+ONOSTD='[/opt/berth/libexec/busybox, sh, /opt/berth/libexec/berth-init]'
+opod() { # tier ns sudo(0|1) [overlay-image] [main command] [extra init container (yaml lines)] [extra volume (yaml line)] [sudo annotation 0|1]
+  local tier=$1 ns=$2 sudo=$3 oimg=${4:-$OVIMG} main=${5:-$ONOSTD} extrainit=${6:-} extravol=${7:-} anno=${8:-$3}
+  local cpu=1 mem=1Gi; [ "$tier" = 4cores ] && { cpu=3; mem=4Gi; }
+  local an=""; [ "$anno" = 1 ] && an=', annotations: {berth/sudo: "true"}'
+  cat <<Y
+apiVersion: v1
+kind: Pod
+metadata: {name: bypass, namespace: $ns, labels: {berth/tier: "$tier", berth/lease: bypass, berth/owner: x}$an}
+spec:
+  hostUsers: false
+  activeDeadlineSeconds: 600
+  initContainers:
+  - name: berth-overlay
+    image: $oimg
+    command: [/bundle/libexec/busybox, sh, /bundle/libexec/berth-overlay]
+    env: [{name: BERTH_SUDO, value: "$sudo"}, {name: BERTH_MODE, value: volume}]
+    resources: {limits: {cpu: "1", memory: 256Mi}}
+  - name: berth-prepare
+    image: $IMAGE
+    command: [/opt/berth/libexec/busybox, sh, /opt/berth/libexec/berth-prepare]
+    resources: {limits: {cpu: 500m, memory: 128Mi}}
+$extrainit
+  containers:
+  - name: main
+    image: $IMAGE
+    command: $main
+    resources: {limits: {cpu: "$cpu", memory: $mem}}
+  volumes:
+  - {name: tools, image: {reference: $OVIMG, pullPolicy: IfNotPresent}}
+$extravol
+Y
+}
+opod tiny berth-ann 0 | admit "${ANN[@]}"; check "overlay: the pod the client builds is admitted (sudo off)" ok ${PIPESTATUS[1]}
+opod tiny berth-ann 1 | admit "${ANN[@]}"; check "overlay: a class that allows sudo may ask for it" ok ${PIPESTATUS[1]}
+opod 4cores berth-carol 0 | admit --kubeconfig="$CAROL"; check "overlay: an agent's pod without sudo is admitted" ok ${PIPESTATUS[1]}
+opod 4cores berth-carol 1 | policy_denies --kubeconfig="$CAROL"; check "refused by admission: sudo for a class that does not allow it" ok ${PIPESTATUS[1]}
+opod 4cores berth-carol 1 "$OVIMG" "$ONOSTD" "" "" 0 | policy_denies --kubeconfig="$CAROL"; check "refused by admission: BERTH_SUDO=1 hidden without the annotation" ok ${PIPESTATUS[1]}
+opod tiny berth-ann 0 docker.io/library/alpine:3.22 | policy_denies "${ANN[@]}"; check "refused by admission: another image in the overlay's init container" ok ${PIPESTATUS[1]}
+opod tiny berth-ann 0 "$OVIMG" '[sh, -c, "sleep 1"]' | policy_denies "${ANN[@]}"; check "refused by admission: another command in the main container" ok ${PIPESTATUS[1]}
+opod tiny berth-ann 0 "$OVIMG" "$ONOSTD" '  - name: extra
+    image: '"$IMAGE"'
+    command: [sh, -c, id]
+    resources: {limits: {cpu: 100m, memory: 64Mi}}' | policy_denies "${ANN[@]}"; check "refused by admission: a third init container" ok ${PIPESTATUS[1]}
+opod tiny berth-ann 0 "$OVIMG" "$ONOSTD" "" '  - {name: other, image: {reference: docker.io/library/alpine:3.22, pullPolicy: IfNotPresent}}' | policy_denies "${ANN[@]}"; check "refused by admission: an image volume of another image" ok ${PIPESTATUS[1]}
+pod tiny berth-ann | policy_denies "${ANN[@]}"; check "refused by admission: the older shape (no overlay init containers) in overlay mode" ok ${PIPESTATUS[1]}
+
 echo; [ "$fails" -eq 0 ] && echo "all checks passed" || echo "$fails check(s) FAILED"
 exit "$fails"

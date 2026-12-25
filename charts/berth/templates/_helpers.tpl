@@ -158,3 +158,23 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 {{- $op := .operator | default "Equal" -}}
 {{- printf "(has(x.key) ? x.key : '') == %s && (has(x.operator) ? x.operator : 'Equal') == %s && (has(x.value) ? x.value : '') == %s && (has(x.effect) ? x.effect : '') == %s" (include "berth.q" (.key | default "")) (include "berth.q" $op) (include "berth.q" (.value | default "")) (include "berth.q" (.effect | default "")) -}}
 {{- end -}}
+
+{{/* berth.overlayImage: the berth-tools image when the overlay is on, "" when it is off (the policy then has no overlay: and leases use images
+     with berth baked in). overlay.image empty means the one released with this chart. */}}
+{{- define "berth.overlayImage" -}}
+{{- if .Values.overlay.enabled -}}
+{{- .Values.overlay.image | default (printf "ghcr.io/marble-rnd/berth-tools:%s" .Chart.AppVersion) -}}
+{{- end -}}
+{{- end -}}
+
+{{/* berth.sudoAllowed: "true" or "false": whether a class may ask for sudo. classes.C.sudo > defaults.sudo > deny. ("*" is the defaults, for a class
+     the policy does not list.) */}}
+{{- define "berth.sudoAllowed" -}}
+{{- $p := .root.Values.policy | default dict -}}
+{{- $v := (($p.defaults | default dict).sudo | default "deny") -}}
+{{- if ne .class "*" -}}
+{{- $c := get ($p.classes | default dict) .class | default dict -}}
+{{- if $c.sudo -}}{{- $v = $c.sudo -}}{{- end -}}
+{{- end -}}
+{{- eq $v "allow" -}}
+{{- end -}}

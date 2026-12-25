@@ -1,6 +1,10 @@
 {{- if .Values.admission.enabled }}
 {{- /* Enforces the policy against people who bypass the client: every pod created in a berth namespace (label berth/owner) must look like a
        lease the client would build, and stay inside what the principal's class allows. RBAC stops edits to quotas and labels. */ -}}
+{{- $ov := include "berth.overlayImage" . }}
+{{- $ovMode := .Values.overlay.mode | default "volume" }}
+{{- if and $ov (not (has $ovMode (list "volume" "copy"))) }}{{- fail (printf "overlay.mode %q must be volume or copy" $ovMode) }}{{- end }}
+{{- if and $ov (not (semverCompare ">=1.31.0-0" .Capabilities.KubeVersion.Version)) }}{{- fail "overlay.enabled needs Kubernetes 1.31 or newer (the admission policy reads the image volume field)" }}{{- end }}
 {{- $tierDefs := include "berth.tiers" . | fromYaml }}
 {{- $tiers := keys $tierDefs | sortAlpha }}
 {{- $p := .Values.policy | default dict }}
@@ -8,6 +12,8 @@
 {{- $keys := prepend $names "*" }}
 {{- $allowed := list }}
 {{- range $c := $keys }}{{- $allowed = append $allowed (printf "'%s': %s" $c (include "berth.allowed" (dict "root" $ "class" $c))) }}{{- end }}
+{{- $sudo := list }}
+{{- range $c := $keys }}{{- $sudo = append $sudo (printf "'%s': %s" $c (include "berth.sudoAllowed" (dict "root" $ "class" $c))) }}{{- end }}
 {{- $ttl := list }}
 {{- range $c := $keys }}{{- range $t := $tiers }}{{- $ttl = append $ttl (printf "'%s/%s': '%s'" $c $t (include "berth.maxttl" (dict "root" $ "class" $c "tier" $t))) }}{{- end }}{{- end }}
 apiVersion: admissionregistration.k8s.io/v1
@@ -30,6 +36,16 @@ spec:
       expression: {{ "has(object.metadata.labels) && 'berth/tier' in object.metadata.labels ? object.metadata.labels['berth/tier'] : ''" | toJson }}
     - name: containers
       expression: {{ "object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers : [])" | toJson }}
+    # the containers whose images the policy binds to the tier: all of them, except (with the overlay) the one that runs the berth-tools image, which
+    # the overlay rules below pin to exactly that image. Without the overlay no container is exempt, whatever it is named.
+    - name: userContainers
+      expression: {{ if $ov }}{{ "variables.containers.filter(c, c.name != 'berth-overlay')" | toJson }}{{ else }}{{ "variables.containers" | toJson }}{{ end }}
+    - name: sudoByClass
+      expression: {{ printf "{%s}" (join ", " $sudo) | toJson }}
+    - name: sudoAllowed
+      expression: {{ "variables.sudoByClass[variables.class in variables.sudoByClass ? variables.class : '*']" | toJson }}
+    - name: sudoAsked
+      expression: {{ "(has(object.metadata.annotations) && 'berth/sudo' in object.metadata.annotations && object.metadata.annotations['berth/sudo'] == 'true') || variables.containers.exists(c, has(c.env) && c.env.exists(e, e.name == 'BERTH_SUDO' && has(e.value) && e.value == '1'))" | toJson }}
     - name: allowedByClass
       expression: {{ printf "{%s}" (join ", " $allowed) | toJson }}
     - name: allowedTiers
@@ -69,7 +85,7 @@ spec:
 {{- range $t := $tiers }}
 {{- $d := get $tierDefs $t }}
 {{- if $d.image }}
-    - expression: {{ printf "variables.tier != %s || variables.containers.all(c, c.image == %s || %s.exists(p, c.image.startsWith(p)))" (include "berth.q" $t) (include "berth.q" $d.image) ($prefixes | toJson | replace "\"" "'") | toJson }}
+    - expression: {{ printf "variables.tier != %s || variables.userContainers.all(c, c.image == %s || %s.exists(p, c.image.startsWith(p)))" (include "berth.q" $t) (include "berth.q" $d.image) ($prefixes | toJson | replace "\"" "'") | toJson }}
       message: {{ printf "tier %s runs the image %s" $t $d.image | quote }}
 {{- end }}
 {{- if $d.node_selector }}
@@ -100,8 +116,26 @@ spec:
 {{- range $t, $td := $tierDefs }}{{- if $td.image }}{{- $images = append $images $td.image }}{{- end }}{{- end }}
 {{- $images = $images | uniq | sortAlpha }}
 {{- if or $images $prefixes }}
-    - expression: {{ printf "variables.containers.all(c, c.image in %s || %s.exists(p, c.image.startsWith(p)))" ($images | toJson | replace "\"" "'") ($prefixes | toJson | replace "\"" "'") | toJson }}
+    - expression: {{ printf "variables.userContainers.all(c, c.image in %s || %s.exists(p, c.image.startsWith(p)))" ($images | toJson | replace "\"" "'") ($prefixes | toJson | replace "\"" "'") | toJson }}
       message: {{ printf "a lease may only use the images the policy names (%s) or images that start with: %s" (join ", " $images) (join ", " $prefixes) | quote }}
+{{- end }}
+{{- if $ov }}
+{{- /* The overlay shape (docs/overlay.md): exactly the two init containers and the one main container the client builds, with exactly their images and
+       commands. The first init container is the only place that gives file capabilities (and so sudo), and the second is the only one that edits /etc, so
+       neither may be changed, added to, or replaced. */}}
+{{- $oc := toJson (list "/bundle/libexec/busybox" "sh" "/bundle/libexec/berth-overlay") | replace "\"" "'" }}
+{{- $pc := toJson (list "/opt/berth/libexec/busybox" "sh" "/opt/berth/libexec/berth-prepare") | replace "\"" "'" }}
+{{- $mc := toJson (list "/opt/berth/libexec/busybox" "sh" "/opt/berth/libexec/berth-init") | replace "\"" "'" }}
+    - expression: {{ "size(object.spec.containers) == 1 && object.spec.containers[0].name == 'main'" | toJson }}
+      message: "a lease has one container, main"
+    - expression: {{ printf "object.spec.containers[0].command == %s" $mc | toJson }}
+      message: "the main container runs the overlay's berth-init, and nothing else"
+    - expression: {{ printf "has(object.spec.initContainers) && size(object.spec.initContainers) == 2 && object.spec.initContainers[0].name == 'berth-overlay' && object.spec.initContainers[0].image == %s && object.spec.initContainers[0].command == %s && object.spec.initContainers[1].name == 'berth-prepare' && object.spec.initContainers[1].command == %s" (include "berth.q" $ov) $oc $pc | toJson }}
+      message: {{ printf "a lease starts with exactly two init containers: berth-overlay (image %s) and berth-prepare, with berth's own commands" $ov | quote }}
+    - expression: {{ printf "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.image) || v.image.reference == %s)" (include "berth.q" $ov) | toJson }}
+      message: {{ printf "the only image volume a lease may mount is the overlay image %s" $ov | quote }}
+    - expression: {{ "!variables.sudoAsked || variables.sudoAllowed" | toJson }}
+      messageExpression: {{ "'sudo is not allowed for class ' + variables.class + ' (policy sudo: allow, per class)'" | toJson }}
 {{- end }}
 ---
 apiVersion: admissionregistration.k8s.io/v1

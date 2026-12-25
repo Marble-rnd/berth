@@ -79,6 +79,14 @@ See the example in [values.yaml](values.yaml) and [docs/policy.md](../../docs/po
 For dedicated lease nodes, give the node pool the label `berth/lease-node: "true"` and the taint `berth/lease=true:NoSchedule`, point the tiers and
 `tunDevice.nodeSelector` at them, and an arm64 pool is just a tier whose `node_selector` has `kubernetes.io/arch: arm64`.
 
+## The overlay
+
+`overlay.enabled: true` makes a lease run the tier's own image (debian, ubuntu, alpine, node, python...) with berth's tools added by two init containers at
+start, from the `berth-tools` image (`overlay.image`, default `ghcr.io/marble-rnd/berth-tools:<appVersion>`; `overlay.mode`: `volume` or `copy`). It is off
+by default for now: with it off the policy has no `overlay:` and leases need images that have berth baked in. With it on, admission holds a lease to
+exactly the overlay shape, and `sudo: allow` per class (in `policy.defaults` or `policy.classes.<class>`) decides who may use `berth up --sudo`. Needs
+Kubernetes 1.31 or newer, and `mode: volume` needs 1.33 or newer. See [docs/overlay.md](../../docs/overlay.md).
+
 ## The tun device on real nodes
 
 Rootless Docker needs `/dev/net/tun`. A user-namespace pod cannot mount it from the node's `/dev`: that is devtmpfs, which cannot be idmapped, and

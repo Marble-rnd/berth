@@ -9,6 +9,12 @@
 {{- if $tiers }}
 {{- $_ := set $policy "tiers" $tiers }}
 {{- end }}
+{{- /* The overlay: the person's own image plus berth's tools added at start. Without it (overlay.enabled false, the default for now) the policy has no
+       overlay: and leases need images with berth baked in. */}}
+{{- $ov := include "berth.overlayImage" . }}
+{{- if $ov }}
+{{- $_ := set $policy "overlay" (dict "image" $ov "mode" (.Values.overlay.mode | default "volume")) }}
+{{- end }}
 {{- $tun := include "berth.tunPath" . }}
 {{- if $tun }}
 {{- $_ := set $policy "tun_path" $tun }}

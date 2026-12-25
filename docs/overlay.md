@@ -5,8 +5,8 @@ lease is the **overlay**, an image called `berth-tools` (`ghcr.io/marble-rnd/ber
 `berth-tools:0.2.0` goes with berth 0.2.0). It holds rootless Docker and what it needs, and berth's start scripts. Nothing is installed into your image,
 and nothing is installed at start: the pieces are static binaries, so the same files run on glibc and on musl.
 
-This page is the contract between berth and the pod it builds. The client and the chart that build and admit this pod are the next step; today the
-shape below is what `overlay/test/` runs against stock images.
+This page is the contract between berth and the pod it builds. The client builds it (`internal/lease/overlay.go`) when the cluster's policy has an
+`overlay:` section, and the chart's admission policy allows exactly it; `overlay/test/` runs the same shape against stock images without the client.
 
 ## What is in it
 
@@ -91,6 +91,46 @@ Off by default. `berth-overlay` gives `bin/sudo` the file capabilities `cap_setu
 file *is* the policy. Without it `sudo` fails, a copy of it fails, a person cannot set capabilities, and `/opt/berth` is read-only. The main container never
 runs as root. With it, `sudo` gives uid 0 *inside the lease's user namespace* (not on the node), `apt-get install` and `apk add` work, and there are no
 password prompts, no sudoers files and no `sudo -l`.
+
+## The client and the cluster
+
+**Policy.** The cluster owner turns the overlay on with a top-level section in the policy (the chart writes it from `overlay.enabled`, and `overlay.image`
+defaults to `ghcr.io/marble-rnd/berth-tools:<the chart's appVersion>`):
+
+```yaml
+overlay:
+  image: ghcr.io/marble-rnd/berth-tools:0.1.0
+  mode: volume          # or copy
+defaults: {sudo: deny}  # the default
+classes:
+  human: {sudo: allow}
+```
+
+Without an `overlay:` section a lease is built the older way and needs an image with berth baked in (`dev-runner`); this stays for now so existing clusters
+keep working. The lease image is the tier's image, as before: with the overlay it can be any stock image.
+
+**What the overlay replaces** in the pod the client builds:
+
+- the `init-home` init container: `berth-prepare` now makes the home and work directories, copies the skeleton files and links delivered files into place
+  (`BERTH_LINKS`, `BERTH_WORKDIR`), with the bundled busybox, so it needs no shell in the image;
+- the `docker-config` ConfigMap: the daemon's configuration is the bundle's `etc/daemon.json`, and the lease's `host-gateway-ip` reaches it as
+  `BERTH_HOST_GATEWAY` (so containers still reach `host.docker.internal`);
+- the container's `PATH` setting: the image's own `PATH` is kept, and `berth-session` adds `bin` to a person's PATH;
+- the start command: the main container runs `busybox sh /opt/berth/libexec/berth-init`. A link `/opt/berth/berth-session` keeps the path `berth shell` and
+  `berth exec` use.
+
+What stays: the tier's size and placement, pull secrets, the `tun` device (from `tun_path`), delivered credentials, files and delegation, the home
+volume (`--home` is still the persistent claim), the work volume, the deadline, `hostUsers: false`.
+
+**Sudo.** `berth up --sudo` asks for it. The client refuses before it creates anything if the class does not allow it (`sudo: allow` in the class or
+in the defaults; the class wins) and if the cluster has no overlay. A lease that asked carries `BERTH_SUDO=1` on its first init container and the
+annotation `berth/sudo: "true"`. `berth limits` shows whether your class may.
+
+**Admission** (the chart's `berth-pods` policy, with the overlay on): a lease has exactly two init containers, `berth-overlay` in exactly the overlay image
+and `berth-prepare`, with exactly berth's commands; one container, `main`, running exactly `berth-init`; the only image volume it may mount is the overlay
+image; the images of `main` and `berth-prepare` follow the tier's rules; and a pod that asks for sudo (the annotation, or `BERTH_SUDO=1` in any container)
+is refused unless its class allows it, so the check holds for someone who does not use the client. These rules need Kubernetes 1.31 or newer (the chart
+refuses to render otherwise); `mode: volume` also needs the kubelet's `ImageVolume` support (Kubernetes 1.33 or newer).
 
 ## Building and testing
 

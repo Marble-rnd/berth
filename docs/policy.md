@@ -59,6 +59,12 @@ tiers:
 The chart enforces it: a pod that claims a tier must have that tier's image, node selector and tolerations and no others, because a toleration of its
 own would let it land on any tainted pool; and it may not name its node, which skips the scheduler and with it the taints.
 
+`overlay:` (top level) turns on the overlay: `image` is the berth-tools image and `mode` is `volume` (default) or `copy`. With it a lease runs the tier's own
+image with berth's tools added at start; without it the image must have berth baked in. See [overlay.md](overlay.md).
+
+`sudo: allow | deny` (in `defaults` or in a class, not in a tier) says whether leases of a class may ask for sudo with `berth up --sudo`. The class's value
+wins over `defaults`; the default is `deny`, for humans and agents alike. It needs the overlay.
+
 `tun_path:` (top level) is where on the node the lease mounts `/dev/net/tun` from; the default is `/dev/net/tun`. On a real node (EKS and others) `/dev` is
 devtmpfs, which cannot be idmapped, so a user-namespace pod cannot mount from it. Put the device on the node's root disk (a filesystem that supports idmapped mounts and is not mounted `nodev`; not `/run`, which is `nodev`, so the device mounts but cannot be opened) and name it here, for example
 `/var/lib/berth-dev/net/tun`; the chart's `tunDevice` DaemonSet creates it on every node. Admission then allows exactly that path as a `hostPath`.

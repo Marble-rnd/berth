@@ -64,6 +64,15 @@ tunDevice:
   nodeSelector: {}           # for example {role: lease}, so only nodes that run leases get it
   tolerations: []            # default: every taint is tolerated
 
+# The overlay: a lease runs the person's own image (debian, ubuntu, alpine, node, python...) with berth's tools (rootless Docker, the start scripts)
+# added by two init containers at start, from the berth-tools image (docs/overlay.md). Off by default for now: with it off, the policy has no
+# `overlay:` and leases need images that have berth baked in. On needs Kubernetes 1.31 or newer; `mode: volume` (default) mounts the tools as a
+# read-only image volume (kubelet ImageVolume support, Kubernetes 1.33 or newer); `mode: copy` copies them into the pod and works everywhere.
+overlay:
+  enabled: false
+  image: ""                  # empty: ghcr.io/marble-rnd/berth-tools:<appVersion>, the one released with this chart
+  mode: volume
+
 # Self-service: people create their own namespace the first time they run `berth up`; nobody edits this file per person.
 # The client names it after the person's email ("jane@example.com" -> berth-jane). Admission lets a member of `groups` create exactly that
 # namespace and nothing else, and the provisioner then gives that person (and only them) the right to use it. A person's class comes from the
