@@ -22,8 +22,8 @@ runc   1.5.2 (as in the Docker static tarball)   Apache-2.0
     https://github.com/opencontainers/runc
 rootlesskit and dockerd-rootless.sh   3.3.0 (as in docker-rootless-extras 29.9.2)   Apache-2.0
     https://github.com/rootless-containers/rootlesskit, https://github.com/moby/moby (contrib/dockerd-rootless.sh)
-docker compose   5.8.1   Apache-2.0
-    https://github.com/docker/compose (tag v5.8.1)
+docker compose   5.7.1   Apache-2.0
+    https://github.com/docker/compose (tag v5.7.1)
 docker buildx   0.39.1   Apache-2.0
     https://github.com/docker/buildx (tag v0.39.1)
 
