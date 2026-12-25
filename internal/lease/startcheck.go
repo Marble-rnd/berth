@@ -36,7 +36,10 @@ func (e *StartError) Error() string {
 // carry changing ids, so they cannot be compared); Detail is what the user reads.
 type startProblem struct {
 	Key, Detail string
-	Grace       time.Duration // how long this problem may last before `up` gives up; zero is startGrace
+	// Note is what a person reads while it waits, in plain words, for a wait that is normal: a node being added, a node getting ready. Detail is the
+	// raw reason (the scheduler's own message), shown only if the wait drags on or `up` gives up. Empty Note: Detail is shown.
+	Note  string
+	Grace time.Duration // how long this problem may last before `up` gives up; zero is startGrace
 }
 
 // stuckWaiting are the waiting reasons that no amount of waiting will fix, or that a retry loop keeps repeating.
@@ -56,6 +59,7 @@ func (m *Manager) findStartProblem(ctx context.Context, p *corev1.Pod, now time.
 	for _, c := range p.Status.Conditions {
 		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse {
 			return &startProblem{Key: "unscheduled/" + c.Reason, Grace: scheduleGrace,
+				Note:   "waiting for a node: a new one is being started for this lease (usually about a minute)",
 				Detail: fmt.Sprintf("not scheduled: %s: %s", c.Reason, oneLine(c.Message))}
 		}
 	}
@@ -85,6 +89,7 @@ func (m *Manager) findStartProblem(ctx context.Context, p *corev1.Pod, now time.
 		// hostPath check fails and kubelet retries with a growing delay. That is the same kind of wait as "no node yet".
 		if last.Reason == "FailedMount" && strings.Contains(last.Message, "hostPath type check failed") {
 			sp.Grace = scheduleGrace
+			sp.Note = "getting the new node ready (a few more seconds)"
 		}
 		return sp
 	}

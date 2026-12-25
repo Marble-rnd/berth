@@ -328,7 +328,7 @@ const readyTimeout = 10 * time.Minute
 func (m *Manager) waitReady(ctx context.Context, name string) error {
 	var problem *startProblem
 	var since time.Time
-	var noted bool
+	var noted, detailed bool
 	phase := corev1.PodPending
 	err := wait.PollUntilContextTimeout(ctx, time.Second, readyTimeout, true, func(ctx context.Context) (bool, error) {
 		p, err := m.KC.CS.CoreV1().Pods(m.NS).Get(ctx, name, metav1.GetOptions{})
@@ -348,7 +348,7 @@ func (m *Manager) waitReady(ctx context.Context, name string) error {
 			}
 			if problem == nil || problem.Key != pr.Key {
 				since = now
-				noted = false
+				noted, detailed = false, false
 			}
 			problem = pr
 			grace := pr.Grace
@@ -356,9 +356,18 @@ func (m *Manager) waitReady(ctx context.Context, name string) error {
 				grace = startGrace
 			}
 			// say what it is waiting for once, so a slow start is not silent (a node being added can take minutes)
-			if !noted && now.Sub(since) >= 10*time.Second {
-				m.logf("waiting: %s", pr.Detail)
+			if !noted && now.Sub(since) >= 5*time.Second {
+				if pr.Note != "" {
+					m.logf("%s", pr.Note)
+				} else {
+					m.logf("waiting: %s", pr.Detail)
+				}
 				noted = true
+			}
+			// a normal wait that is taking long: now the raw reason is useful
+			if pr.Note != "" && !detailed && now.Sub(since) >= 90*time.Second {
+				m.logf("still waiting (%s)", pr.Detail)
+				detailed = true
 			}
 			if now.Sub(since) >= grace {
 				return false, &StartError{Detail: pr.Detail, Waited: now.Sub(p.CreationTimestamp.Time)}

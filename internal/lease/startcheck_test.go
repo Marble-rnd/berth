@@ -168,3 +168,23 @@ func TestAMissingTunDeviceOnAFreshNodeIsWaitedOutAndOtherMountErrorsAreNot(t *te
 		t.Fatalf("another mount error must keep the short grace: %+v", pr2)
 	}
 }
+
+func TestNormalWaitsHaveAPlainNoteAndKeepTheRawReason(t *testing.T) {
+	// "no node has room yet" is the normal first state with an autoscaler: a person reads a plain sentence, the scheduler's text stays in Detail
+	p := pending("l1")
+	p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: "Unschedulable", Message: "0/3 nodes are available: 1 node(s) didn't match Pod's node affinity/selector"}}
+	m := newMgr(t, nil, p)
+	pr := m.findStartProblem(context.Background(), p, time.Now())
+	if pr == nil || pr.Note == "" || !strings.Contains(pr.Note, "node") || strings.Contains(pr.Note, "affinity") || strings.Contains(pr.Note, "0/3") {
+		t.Fatalf("the note must be plain words: %+v", pr)
+	}
+	if !strings.Contains(pr.Detail, "0/3 nodes are available") {
+		t.Errorf("the raw reason must stay in Detail: %q", pr.Detail)
+	}
+	// a real problem has no note: the person is shown the reason
+	bad := pending("l2")
+	bad.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "init-home", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff", Message: "pull access denied"}}}}
+	if got := newMgr(t, nil, bad).findStartProblem(context.Background(), bad, time.Now()); got == nil || got.Note != "" {
+		t.Fatalf("an image pull failure must show its reason, not a note: %+v", got)
+	}
+}

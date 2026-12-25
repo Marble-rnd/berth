@@ -5,6 +5,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Changed
+- `berth up` says what it is doing while it waits for a node, in plain words ("waiting for a node: a new one is being started for this lease (usually about a minute)", "getting the new node ready"), not the scheduler's raw message. The raw reason appears only if the wait runs past 90 seconds, or if `up` gives up.
+
 ## [0.1.0-rc.7] - 2026-12-25
 
 ### Added
