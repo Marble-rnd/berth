@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
@@ -126,5 +127,19 @@ func TestLintImagesWarnsOnEveryMistake(t *testing.T) {
 		if w := strings.Join(LintPolicy([]byte(c.policy)), "\n"); !strings.Contains(w, c.want) {
 			t.Errorf("%s: want a warning containing %q, got:\n%s", name, c.want, w)
 		}
+	}
+}
+
+func TestTheExamplePolicyIsClean(t *testing.T) {
+	raw, err := os.ReadFile("../../examples/policy.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := LintPolicy(raw); len(w) != 0 {
+		t.Errorf("examples/policy.yaml warns: %v", w)
+	}
+	p, err := ParsePolicy(raw)
+	if err != nil || !p.HasImages() || p.AllowedImage("agent", "debian13") {
+		t.Errorf("the example must show images and a class that is limited to some: %v", err)
 	}
 }

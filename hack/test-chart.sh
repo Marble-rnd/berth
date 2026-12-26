@@ -6,6 +6,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 CTX=${1:-${BERTH_CONTEXT:-kind-berth}}
+KC0=${KUBECONFIG:-}   # the caller's kubeconfig (a private one for a throwaway cluster): put back after the per-user ones below
 IMAGE=${BERTH_IMAGE:-spike/dev-runner:2}
 REL=berth-chart-test
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"; [ -n "${KEEP:-}" ] || helm --kube-context "$CTX" uninstall "$REL" -n default >/dev/null 2>&1' EXIT
@@ -78,7 +79,7 @@ if [ $LEASES = 1 ]; then
 fi
 out=$(bin/berth limits 2>&1); grep -q 'class human' <<<"$out"; check "berth limits reads class and policy" ok $?
 if [ $LEASES = 1 ]; then bin/berth down t1 >/dev/null 2>&1; check "berth down" ok $?; fi
-unset KUBECONFIG BERTH_USER BERTH_CONTEXT
+unset BERTH_USER BERTH_CONTEXT; if [ -n "$KC0" ]; then export KUBECONFIG=$KC0; else unset KUBECONFIG; fi
 
 echo "== bypassing the client"
 pod tiny berth-ann                                                       | admit "${ANN[@]}"; check "valid lease pod (control)" ok ${PIPESTATUS[1]}
