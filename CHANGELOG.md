@@ -5,6 +5,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Removed
+- The shell variant of the client (`contrib/bash`): it only knew the baked-in image shape and the old command surface. The Go client is the only client.
+
 ### Fixed
 - Login shells lost berth's tools: in overlay mode `berth shell` starts `bash -l`, and a stock image's `/etc/profile` resets PATH, so `docker: command not found` in an interactive shell (`berth exec`, not a login shell, worked, which is why the tests missed it). `berth-prepare` now writes `/etc/profile.d/zz-berth.sh`, mounted read-only, which puts berth's `bin` (and `DOCKER_HOST`) back in every login shell: `berth shell`, `bash -lc`, `su -l`. Admission allows exactly that mount and nothing else at `/etc`, `/etc/profile.d` or under it. Needs the new berth-tools image: with an older one nothing breaks, but the PATH is not fixed, and on Ubuntu a login shell prints one `is a directory` line.
 

@@ -27,8 +27,6 @@ jobs:
         run: go vet ./... && go vet -tags e2e ./e2e/
       - name: unit tests
         run: go test -race ./...
-      - name: shell variant parses
-        run: bash -n contrib/bash/berth
 
   build:
     name: Build ${{ matrix.goos }}/${{ matrix.goarch }}

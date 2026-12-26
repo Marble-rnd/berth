@@ -138,8 +138,7 @@ $ make dist        # static binaries for linux and darwin, amd64 and arm64
 $ BERTH_CONTEXT=kind-berth BERTH_IMAGE=<image> make e2e
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/development.md](docs/development.md). A shell variant of the client lives in
-[contrib/bash](contrib/bash/).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/development.md](docs/development.md).
 
 ## License
 

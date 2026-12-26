@@ -6,7 +6,7 @@ Thanks for helping. berth is small on purpose: a client and a convention, no ser
 
 - For anything beyond a small fix, open an issue first so we can agree on the shape of it.
 - Read [docs/architecture.md](docs/architecture.md). The names of cluster objects, labels and the in-pod paths are a contract shared with the image
-  ([docs/image-contract.md](docs/image-contract.md)) and with the shell variant in `contrib/bash`: changing them is a breaking change.
+  ([docs/image-contract.md](docs/image-contract.md)): changing them is a breaking change.
 
 ## Development
 
