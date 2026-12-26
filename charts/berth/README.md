@@ -47,9 +47,10 @@ Applies to every pod created in a namespace labelled `berth/owner`. It refuses a
 
 - does not run in a user namespace (`hostUsers: false`), or uses the host network, PID or IPC namespace;
 - is privileged, or adds capabilities, or mounts a hostPath other than `/dev/net/tun`;
-- claims a tier (label `berth/tier`) that its class may not use, or has container limits above that tier's `tiers:` size;
+- names no image of the policy (label `berth/image`), or one its class may not start (`allowed_images`), or a container that does not run that image's reference exactly;
+- claims a tier (label `berth/tier`) that its class may not use, that the image is not vetted for (`images.NAME.tiers`), or has container limits above that tier's `tiers:` size;
 - has no `activeDeadlineSeconds`, or one above the class's `max_ttl` plus 60 seconds (the client adds the 60);
-- uses an image outside `admission.allowedImagePrefixes` (when that is set).
+- uses an image under an `admission.allowedImagePrefixes` prefix instead of the image's reference: that is accepted (the escape hatch, for a local build), and with no `images:` in the policy the prefixes alone limit the images (when that is set).
 
 The class is the requester's: their groups (`classes.C.groups`), else the namespace's `berth/class` label, else `human`; two matching classes is
 refused. Cluster admins (`admission.exemptGroups`) and the provisioner are exempt from the self-service rules.
@@ -68,20 +69,26 @@ See [values.yaml](values.yaml). `principals[].subjects` take Kubernetes `User`, 
 users or groups with access entries. `policy:` is the document `berth policy apply` takes ([docs/policy.md](../../docs/policy.md)); durations are
 seconds or `30s` / `5m` / `8h`.
 
-## Tiers
+## Tiers and images
 
-Tiers are policy data: a size, an image, and where the pod may run (`node_selector`, `tolerations`). The built-in `tiny`, `4cores` and `16cores` come from
-`tiers:` in the values (sizes only); `policy.tiers` is laid over them, so one tier can be given an image and a place, or a new one added. Remove a
-built-in tier with `tiers.NAME: null`. The merged result is what the client reads (the `berth-policy` ConfigMap) and what admission enforces: the pod's
-size, image (or an `admission.allowedImagePrefixes` prefix), node selector and tolerations must be its tier's, with no extra tolerations and no `nodeName`.
-See the example in [values.yaml](values.yaml) and [docs/policy.md](../../docs/policy.md).
+Tiers and images are separate policy objects. A **tier** is a size and a place to run (`node_selector`, `tolerations`; its platform is the
+`kubernetes.io/arch` it selects). An **image** is what people start: a name, a pinned reference, the tier `berth up NAME` takes, and the tiers it is vetted
+for. The built-in `tiny`, `4cores` and `16cores` come from `tiers:` in the values (sizes only); `policy.tiers` is laid over them, so one tier can be given
+a place, or a new one added. Remove a built-in tier with `tiers.NAME: null` (top-level `tiers`, not `policy.tiers`). Images are written under
+`policy.images` (the chart fails to render when an image lists a tier that is not defined, or a default tier that is not in its list). The merged tiers and
+the images are what the client reads (the `berth-policy` ConfigMap) and what admission enforces: the pod's `berth/image` and `berth/tier` labels name an image
+the class may start and a tier it is vetted for, every container runs that image's reference (or starts with an `admission.allowedImagePrefixes` prefix),
+the size is at most the tier's, and the node selector and tolerations are the tier's, with no extra tolerations and no `nodeName`.
+
+**Breaking:** `image:` on a tier and `defaults.image`, `classes.C.image`, `tiers.T.image` are gone; the chart refuses them and says what to write. See
+[docs/policy.md](../../docs/policy.md).
 
 For dedicated lease nodes, give the node pool the label `berth/lease-node: "true"` and the taint `berth/lease=true:NoSchedule`, point the tiers and
 `tunDevice.nodeSelector` at them, and an arm64 pool is just a tier whose `node_selector` has `kubernetes.io/arch: arm64`.
 
 ## The overlay
 
-`overlay.enabled: true` makes a lease run the tier's own image (debian, ubuntu, alpine, node, python...) with berth's tools added by two init containers at
+`overlay.enabled: true` makes a lease run the person's own image (debian, ubuntu, alpine, node, python...) with berth's tools added by two init containers at
 start, from the `berth-tools` image (`overlay.image`, default `ghcr.io/marble-rnd/berth-tools:<appVersion>`; `overlay.mode`: `volume` or `copy`). It is off
 by default for now: with it off the policy has no `overlay:` and leases need images that have berth baked in. With it on, admission holds a lease to
 exactly the overlay shape, and `sudo: allow` per class (in `policy.defaults` or `policy.classes.<class>`) decides who may use `berth up --sudo`. Needs

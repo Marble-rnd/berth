@@ -14,6 +14,17 @@
 {{- range $c := $keys }}{{- $allowed = append $allowed (printf "'%s': %s" $c (include "berth.allowed" (dict "root" $ "class" $c))) }}{{- end }}
 {{- $sudo := list }}
 {{- range $c := $keys }}{{- $sudo = append $sudo (printf "'%s': %s" $c (include "berth.sudoAllowed" (dict "root" $ "class" $c))) }}{{- end }}
+{{- $imgDefs := include "berth.images" . | fromYaml }}
+{{- $imgNames := keys $imgDefs | sortAlpha }}
+{{- $imgRef := list }}
+{{- $imgTiers := list }}
+{{- range $n := $imgNames }}
+{{- $d := get $imgDefs $n }}
+{{- $imgRef = append $imgRef (printf "%s: %s" (include "berth.q" $n) (include "berth.q" $d.image)) }}
+{{- $imgTiers = append $imgTiers (printf "%s: %s" (include "berth.q" $n) ($d.tiers | toJson | replace "\"" "'")) }}
+{{- end }}
+{{- $allowedImg := list }}
+{{- range $c := $keys }}{{- $allowedImg = append $allowedImg (printf "'%s': %s" $c (include "berth.allowedImages" (dict "root" $ "class" $c))) }}{{- end }}
 {{- $ttl := list }}
 {{- range $c := $keys }}{{- range $t := $tiers }}{{- $ttl = append $ttl (printf "'%s/%s': '%s'" $c $t (include "berth.maxttl" (dict "root" $ "class" $c "tier" $t))) }}{{- end }}{{- end }}
 apiVersion: admissionregistration.k8s.io/v1
@@ -34,6 +45,17 @@ spec:
     {{- include "berth.classVariables" . | nindent 4 }}
     - name: tier
       expression: {{ "has(object.metadata.labels) && 'berth/tier' in object.metadata.labels ? object.metadata.labels['berth/tier'] : ''" | toJson }}
+    # the policy's images: name -> reference, name -> the tiers it is vetted for, and per class the names it may start
+    - name: image
+      expression: {{ "has(object.metadata.labels) && 'berth/image' in object.metadata.labels ? object.metadata.labels['berth/image'] : ''" | toJson }}
+    - name: imageRef
+      expression: {{ printf "{%s}" (join ", " $imgRef) | toJson }}
+    - name: imageTiers
+      expression: {{ printf "{%s}" (join ", " $imgTiers) | toJson }}
+    - name: allowedImagesByClass
+      expression: {{ printf "{%s}" (join ", " $allowedImg) | toJson }}
+    - name: allowedImages
+      expression: {{ "variables.allowedImagesByClass[variables.class in variables.allowedImagesByClass ? variables.class : '*']" | toJson }}
     - name: containers
       expression: {{ "object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers : [])" | toJson }}
     # the containers whose images the policy binds to the tier: all of them, except (with the overlay) the one that runs the berth-tools image, which
@@ -78,7 +100,7 @@ spec:
     - expression: {{ printf "variables.tier != '%s' || variables.containers.all(c, has(c.resources) && has(c.resources.limits) && 'cpu' in c.resources.limits && 'memory' in c.resources.limits && quantity(c.resources.limits['cpu']).compareTo(quantity('%s')) <= 0 && quantity(c.resources.limits['memory']).compareTo(quantity('%s')) <= 0)" $t (toString $cap.cpu) (toString $cap.memory) | toJson }}
       message: {{ printf "tier %s: every container needs cpu and memory limits of at most %s CPU and %s" $t (toString $cap.cpu) (toString $cap.memory) | quote }}
 {{- end }}
-{{- /* A tier is bound to its image and to where it runs. The pod must carry the tier's node selector and tolerate the tier's taints, and nothing
+{{- /* A tier is bound to where it runs. The pod must carry the tier's node selector and tolerate the tier's taints, and nothing
        more: a lease may not add tolerations (the two Kubernetes adds itself aside), or it could land on any tainted pool, and it may not name a
        node, which skips the scheduler and with it the taints. */}}
 {{- $prefixes := .Values.admission.allowedImagePrefixes | default list }}
@@ -86,10 +108,6 @@ spec:
       message: "a lease may not name its node: the tier decides where it runs"
 {{- range $t := $tiers }}
 {{- $d := get $tierDefs $t }}
-{{- if $d.image }}
-    - expression: {{ printf "variables.tier != %s || variables.userContainers.all(c, c.image == %s || %s.exists(p, c.image.startsWith(p)))" (include "berth.q" $t) (include "berth.q" $d.image) ($prefixes | toJson | replace "\"" "'") | toJson }}
-      message: {{ printf "tier %s runs the image %s" $t $d.image | quote }}
-{{- end }}
 {{- if $d.node_selector }}
 {{- $sel := list }}
 {{- range $k := (keys $d.node_selector | sortAlpha) }}{{- $sel = append $sel (printf "(has(object.spec.nodeSelector) && %s in object.spec.nodeSelector && object.spec.nodeSelector[%s] == %s)" (include "berth.q" $k) (include "berth.q" $k) (include "berth.q" (get $d.node_selector $k))) }}{{- end }}
@@ -105,21 +123,22 @@ spec:
     - expression: {{ printf "variables.tier != %s || !has(object.spec.tolerations) || object.spec.tolerations.all(x, %s)" (include "berth.q" $t) (join " || " $same) | toJson }}
       message: {{ printf "tier %s may not carry tolerations beyond its own" $t | quote }}
 {{- end }}
-{{- /* The images the policy names are allowed exactly; allowedImagePrefixes adds more. With neither, any image is allowed. */}}
-{{- $policy := .Values.policy | default dict }}
-{{- $defs := $policy.defaults | default dict }}
-{{- $images := list }}
-{{- if $defs.image }}{{- $images = append $images $defs.image }}{{- end }}
-{{- range $t, $s := ($defs.tiers | default dict) }}{{- if $s.image }}{{- $images = append $images $s.image }}{{- end }}{{- end }}
-{{- range $c, $cs := ($policy.classes | default dict) }}
-{{- if $cs.image }}{{- $images = append $images $cs.image }}{{- end }}
-{{- range $t, $s := ($cs.tiers | default dict) }}{{- if $s.image }}{{- $images = append $images $s.image }}{{- end }}{{- end }}
-{{- end }}
-{{- range $t, $td := $tierDefs }}{{- if $td.image }}{{- $images = append $images $td.image }}{{- end }}{{- end }}
-{{- $images = $images | uniq | sortAlpha }}
-{{- if or $images $prefixes }}
-    - expression: {{ printf "variables.userContainers.all(c, c.image in %s || %s.exists(p, c.image.startsWith(p)))" ($images | toJson | replace "\"" "'") ($prefixes | toJson | replace "\"" "'") | toJson }}
-      message: {{ printf "a lease may only use the images the policy names (%s) or images that start with: %s" (join ", " $images) (join ", " $prefixes) | quote }}
+{{- /* Images. A lease names its image (label berth/image) and runs exactly that image's reference, in a tier the image is vetted for, and the
+       class must be allowed the image. admission.allowedImagePrefixes stays as an escape hatch: a container image that starts with a prefix is accepted
+       in place of the reference (a local cluster loads its own build, a team keeps a registry path). With no images in the policy and no prefixes, any
+       image is allowed, as before. Every rule that reads the image's entry first checks the label names one, so a missing label fails one rule only. */}}
+{{- if $imgNames }}
+    - expression: {{ "variables.image in variables.imageRef" | toJson }}
+      messageExpression: {{ printf "'label berth/image must name an image of the policy (%s), not \"' + variables.image + '\"'" (join ", " $imgNames) | toJson }}
+    - expression: {{ "!(variables.image in variables.imageRef) || variables.image in variables.allowedImages" | toJson }}
+      messageExpression: {{ "'image \"' + variables.image + '\" is not allowed for class \"' + variables.class + '\" (label berth/image, see berth limits)'" | toJson }}
+    - expression: {{ printf "!(variables.image in variables.imageRef) || variables.userContainers.all(c, c.image == variables.imageRef[variables.image] || %s.exists(p, c.image.startsWith(p)))" ($prefixes | toJson | replace "\"" "'") | toJson }}
+      messageExpression: {{ "'image \"' + variables.image + '\" runs ' + variables.imageRef[variables.image] + ': a container may not run another image'" | toJson }}
+    - expression: {{ "!(variables.image in variables.imageRef) || variables.tier in variables.imageTiers[variables.image]" | toJson }}
+      messageExpression: {{ "'image \"' + variables.image + '\" is not vetted for tier \"' + variables.tier + '\" (its tiers: ' + variables.imageTiers[variables.image].join(', ') + ')'" | toJson }}
+{{- else if $prefixes }}
+    - expression: {{ printf "variables.userContainers.all(c, %s.exists(p, c.image.startsWith(p)))" ($prefixes | toJson | replace "\"" "'") | toJson }}
+      message: {{ printf "a lease may only use images that start with: %s" (join ", " $prefixes) | quote }}
 {{- end }}
 {{- if $ov }}
 {{- /* The overlay shape (docs/overlay.md): exactly the two init containers and the one main container the client builds, with exactly their images and

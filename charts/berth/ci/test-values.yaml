@@ -7,15 +7,18 @@ principals:
     class: agent
     subjects: [{kind: ServiceAccount, name: berth, namespace: ci}]
 policy:
-  # Two extra tiers for the admission checks (no real lease uses them): `pinned` is bound to its image, a node label and a taint; `other` to another image.
+  # One extra tier for the admission checks: `pinned` has a node label and a taint to carry. The images are separate objects: `base` is what the real
+  # leases run (the reference is replaced by the test with --set), `busy` is vetted for `pinned` only, `alp` for tiny and 4cores.
   tiers:
     pinned:
       cpu: "1"
       memory: 1Gi
-      image: docker.io/library/busybox:1.36
       node_selector: {berth/lease-node: "true"}
       tolerations: [{key: berth/lease, operator: Equal, value: "true", effect: NoSchedule}]
-    other: {cpu: "1", memory: 1Gi, image: docker.io/library/alpine:3.20}
+  images:
+    base: {image: spike/dev-runner:2, tier: tiny, tiers: [tiny, 4cores, 16cores, pinned]}
+    busy: {image: docker.io/library/busybox:1.36, tier: pinned, tiers: [pinned]}
+    alp:  {image: docker.io/library/alpine:3.20, tier: tiny, tiers: [tiny, 4cores]}
   defaults:
     ttl: 8h
     max_ttl: 12h
@@ -31,6 +34,7 @@ policy:
       groups: [ci-bots]
       max_ttl: 2h
       allowed_tiers: [4cores, 16cores]
+      allowed_images: [base]
       quota: {pods: 10, cpu: 64}
       tiers:
         16cores: {max_ttl: 1h}

@@ -1,7 +1,14 @@
-# Admin-owned limits, ConfigMap berth-policy in namespace berth-system (apply with: berth policy apply FILE).
+# Admin-owned policy: images, tiers and limits. ConfigMap berth-policy in namespace berth-system (apply with: berth policy apply FILE).
 # Precedence, most specific first: classes.C.tiers.T > classes.C > defaults.tiers.T > defaults.
 # A principal's own request (BERTH_GRACE/BERTH_IDLE/BERTH_TTL, or `lease:` in their config) is clamped to max_*.
 # Durations: seconds, or 30s / 5m / 8h. The class of a principal is the namespace label berth/class (default: human).
+tiers:
+  tiny:    {cpu: "1",   memory: 1Gi}
+  4cores:  {cpu: 3500m, memory: 6Gi}
+  16cores: {cpu: "15",  memory: 26Gi}
+images:
+  debian13: {image: "docker.io/library/debian:13", tier: tiny, tiers: [tiny, 4cores, 16cores]}
+  node26:   {image: "docker.io/library/node:26-trixie", tier: 4cores, tiers: [4cores, 16cores]}
 defaults:
   grace: 30s            # wait after the last shell closes
   idle: 5m              # wait for the first shell
@@ -22,6 +29,9 @@ classes:
     max_idle: 5m
     max_ttl: 2h
     allowed_tiers: [4cores, 16cores]             # agents never get the tiny tier
+    allowed_images: [node26]                     # and only this image
     quota: { pods: 10, cpu: 64, memory: 128Gi, storage: 50Gi }
     tiers:
       16cores: { ttl: 30m, max_ttl: 1h }
+# Tiers are size and placement; images are what people start, each vetted for some tiers (berth up IMAGE [--tier T]).
+# (The built-in tiny/4cores/16cores serve a cluster with no policy; a policy with images: defines its own tiers.)

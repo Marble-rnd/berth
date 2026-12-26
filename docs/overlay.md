@@ -129,7 +129,7 @@ classes:
 ```
 
 Without an `overlay:` section a lease is built the older way and needs an image with berth baked in (`dev-runner`); this stays for now so existing clusters
-keep working. The lease image is the tier's image, as before: with the overlay it can be any stock image.
+keep working. The lease image is the policy image the person names (`berth up IMAGE`), as before: with the overlay it can be any stock image.
 
 **What the overlay replaces** in the pod the client builds:
 
@@ -141,7 +141,7 @@ keep working. The lease image is the tier's image, as before: with the overlay i
 - the start command: the main container runs `busybox sh /opt/berth/libexec/berth-init`. A link `/opt/berth/berth-session` keeps the path `berth shell` and
   `berth exec` use.
 
-What stays: the tier's size and placement, pull secrets, the `tun` device (from `tun_path`), delivered credentials, files and delegation, the home
+What stays: the tier's size and placement (the tier is separate from the image), pull secrets, the `tun` device (from `tun_path`), delivered credentials, files and delegation, the home
 volume (`--home` is still the persistent claim), the work volume, the deadline, `hostUsers: false`.
 
 **Sudo.** `berth up --sudo` asks for it. The client refuses before it creates anything if the class does not allow it (`sudo: allow` in the class or
@@ -150,7 +150,7 @@ annotation `berth/sudo: "true"`. `berth limits` shows whether your class may.
 
 **Admission** (the chart's `berth-pods` policy, with the overlay on): a lease has exactly two init containers, `berth-overlay` in exactly the overlay image
 and `berth-prepare`, with exactly berth's commands; one container, `main`, running exactly `berth-init`; the only image volume it may mount is the overlay
-image; the images of `main` and `berth-prepare` follow the tier's rules; and a pod that asks for sudo (the annotation, or `BERTH_SUDO=1` in any container)
+image; the images of `main` and `berth-prepare` are the named image's reference (the `berth/image` label); and a pod that asks for sudo (the annotation, or `BERTH_SUDO=1` in any container)
 is refused unless its class allows it, so the check holds for someone who does not use the client. These rules need Kubernetes 1.31 or newer (the chart
 refuses to render otherwise); `mode: volume` also needs the kubelet's `ImageVolume` support (Kubernetes 1.33 or newer).
 

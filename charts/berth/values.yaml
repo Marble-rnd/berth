@@ -22,35 +22,47 @@ policy: {}
 #      max_ttl: 2h
 #      allowed_tiers: [4cores, 16cores]
 
-# Tiers. A tier is a size (the container limits), an image, and where the pod may run. Three come built in, as sizes only:
-# the same sizes the client has always had. To give a tier an image and a place, or to add one, write it under `policy.tiers`; it is laid over this
-# map field by field (so `policy.tiers.tiny.image` keeps the size). Remove a built-in tier with `tiers.NAME: null`, for example a size no node pool serves.
-# The merged tiers go into the policy the client reads, and admission holds a pod to its tier: the size, the image (or an allowedImagePrefixes
-# prefix), the node selector, and the tolerations, no more and no fewer.
+# Tiers and images are two separate things.
+#
+# A TIER is a size (the container limits) and a place (node_selector and tolerations, which also decide the platform: kubernetes.io/arch). Three
+# come built in, as sizes only: the same sizes the client has always had. To give a tier a place, or to add one, write it under `policy.tiers`; it is
+# laid over this map field by field. Remove a built-in tier with `tiers.NAME: null`, for example a size no node pool serves (top-level `tiers`, not
+# `policy.tiers`). A tier has no image.
+#
+# An IMAGE is what people start: a name, a pinned reference, the tier `berth up NAME` takes, and the tiers it is vetted for. Write them under
+# `policy.images`. A class may be limited to some images with `allowed_images` (and to some tiers with `allowed_tiers`).
+#
+# Admission holds a pod to this: its `berth/image` label names an image the class may start, the container runs exactly that image's reference
+# (or an `admission.allowedImagePrefixes` prefix, the escape hatch for local builds), its `berth/tier` label is one of the image's tiers, the limits
+# are at most the tier's, and the node selector and tolerations are the tier's, no more and no fewer.
 #
 # A cluster with dedicated lease nodes (label berth/lease-node=true, taint berth/lease=true:NoSchedule), amd64 and arm64:
-#   tiers: {4cores: null, 16cores: null}       # until a node pool serves them
+#   tiers: {tiny: null, 4cores: null, 16cores: null}       # until a node pool serves them
 #   policy:
 #     tiers:
-#       tiny:
-#         image: ghcr.io/example/dev-runner:1.2.3          # a multi-arch tag
+#       x86-4:
+#         cpu: "4"
+#         memory: 8Gi
 #         node_selector: {berth/lease-node: "true", kubernetes.io/arch: amd64}
 #         tolerations: [{key: berth/lease, operator: Equal, value: "true", effect: NoSchedule}]
-#       arm-tiny:
-#         cpu: "1"
-#         memory: 1Gi
-#         image: ghcr.io/example/dev-runner:1.2.3
+#       arm-4:
+#         cpu: "4"
+#         memory: 8Gi
 #         node_selector: {berth/lease-node: "true", kubernetes.io/arch: arm64}
 #         tolerations: [{key: berth/lease, operator: Equal, value: "true", effect: NoSchedule}]
+#     images:
+#       node26:
+#         image: public.ecr.aws/docker/library/node:26-trixie@sha256:...      # a multi-arch reference, pinned by digest
+#         tier: x86-4                                          # what `berth up node26` takes
+#         tiers: [x86-4, arm-4]                                # what `berth up node26 --tier arm-4` may take
 #   tunDevice: {enabled: true, nodeSelector: {berth/lease-node: "true"}}
 tiers:
   tiny:    {cpu: "1",     memory: 1Gi}
   4cores:  {cpu: 3500m,   memory: 6Gi}
   16cores: {cpu: "15",    memory: 26Gi}
 
-# The lease image belongs in the policy, set by whoever runs the cluster: `policy.defaults.image`, or per class (`classes.C.image`) or tier
-# (`classes.C.tiers.T.image`, `defaults.tiers.T.image`); the most specific wins. The client takes it from there, a person cannot choose one, and
-# admission then allows exactly the images the policy names (plus `admission.allowedImagePrefixes`).
+# (The image used to be a field of the policy's scopes and tiers: defaults.image, classes.C.image, tiers.T.image. They were removed; the chart refuses
+# them and says what to write instead.)
 
 # The tun device. Rootless Docker needs /dev/net/tun, and a user-namespace pod cannot mount it from the node's /dev (devtmpfs cannot be idmapped:
 # runc fails with "failed to set MOUNT_ATTR_IDMAP"). Put the device on the node's root disk instead (not /run: it is mounted nodev, so the device mounts but cannot be opened): set `policy.tun_path` (for example /var/lib/berth-dev/net/tun)

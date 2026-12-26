@@ -11,10 +11,10 @@ It is one static binary and a few ConfigMaps. There is no server to run.
 > whatever your current kubectl context happens to be. See [Roadmap](#roadmap).
 
 ```console
-$ berth up 4cores work
-limits: class=human tier=4cores grace=30s idle=5m ttl=8h
+$ berth up node26 work
+limits: class=human image=node26 tier=x86-4 grace=30s idle=5m ttl=8h
 aws: delivering profile dev (--aws-profile), expires 2026-12-17T21:05:00Z
-lease work (4cores, home: ephemeral) in berth-alice; waiting for dockerd...
+lease work (x86-4, home: ephemeral) in berth-alice; waiting for dockerd...
 ready: berth shell work
 
 $ berth shell work
@@ -38,7 +38,7 @@ lease work has no sessions left: it ends in 30s unless you reattach (berth shell
 
 - **Rootless Docker in an unprivileged pod** (`hostUsers: false`, no `privileged: true`). `docker`, `docker compose` and containers that publish
   ports all work; `host.docker.internal` reaches them.
-- **Sizes ("tiers")**, each with its own image and the nodes it runs on, and **limits per principal class**: how long a lease lives, how many you may have, which tiers you may use. An admin sets
+- **Images** (what people start, pinned) and **sizes ("tiers", each with the nodes it runs on)**, kept apart: an image lists the tiers it is vetted for, and `berth up IMAGE --tier T` picks one. **Limits per principal class**: how long a lease lives, how many you may have, which images and tiers you may use. An admin sets
   them in one ConfigMap; a person may ask for less, never more.
 - **Credentials delegation** that never touches the home: your AWS session (SSO, assume-role; long-lived keys are refused unless you insist),
   environment variables you name, and files you name (an `.npmrc`) are delivered to a memory-backed volume.
@@ -78,7 +78,7 @@ $ kind load docker-image <your image> --name berth
 $ make build
 $ export BERTH_CONTEXT=kind-berth BERTH_IMAGE=<your image>
 $ bin/berth policy apply examples/policy.yaml      # optional: limits per class and tier
-$ bin/berth up tiny
+$ bin/berth up IMAGE              # BERTH_IMAGE replaces the reference on kind; with no images in the policy, just `bin/berth up`
 $ bin/berth shell
 ```
 
@@ -89,7 +89,7 @@ support idmapped mounts. For a shared cluster, install the Helm chart: namespace
 ## Commands
 
 ```
-berth up [tier] [name] [--home] [--aws-profile P]    create a lease (tiers: tiny, 4cores, 16cores)
+berth up IMAGE [name] [--tier T] [--home] [--aws-profile P]  create a lease from a policy image, in its tier or another it is vetted for
 berth shell [name]                                   a shell; more shells attach to the same pod
 berth exec [name] -- cmd                             run a command as a session; its exit code is yours
 berth cp [-x PATTERN] SRC DST                        copy; the remote side is LEASE:PATH or :PATH
@@ -98,7 +98,7 @@ berth run [name] -- cmd                              a detached job; berth jobs 
 berth ls | down [name]                               list / end leases
 berth config show|edit|check|FILE                    what your leases receive: AWS, env, files
 berth secret set|delete|ls NAME                      stored secrets, delivered as env vars named in the config
-berth limits [tier]                                  the limits that apply to you
+berth limits [--all]                                 your class, the images you may start, the tiers, when a lease ends
 berth aws                                            which AWS credentials a lease would get (no values)
 berth policy show|check|apply FILE                   the admin policy
 ```

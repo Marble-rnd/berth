@@ -137,13 +137,14 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 {{- end -}}
 
 {{/* berth.tiers: the tier definitions as YAML. The sizes in `tiers` (the built-in tiny, 4cores and 16cores) with `policy.tiers` laid over them field by
-     field, so `policy.tiers.tiny.image` adds an image and keeps the size, and a new tier brings its own. A built-in tier is removed with `tiers.NAME: null`.
+     field, so `policy.tiers.tiny.node_selector` adds a placement and keeps the size, and a new tier brings its own. A built-in tier is removed with `tiers.NAME: null`.
      The names go into CEL expressions and into the client's policy, so they are checked here. */}}
 {{- define "berth.tiers" -}}
 {{- $m := mergeOverwrite (deepCopy (.Values.tiers | default dict)) (deepCopy ((.Values.policy | default dict).tiers | default dict)) -}}
 {{- range $name, $d := $m -}}
 {{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" $name) -}}{{- fail (printf "tier name %q: use lower case letters, digits and '-'" $name) -}}{{- end -}}
 {{- if or (not $d.cpu) (not $d.memory) -}}{{- fail (printf "tier %s needs cpu and memory (the container limits)" $name) -}}{{- end -}}
+{{- if $d.image -}}{{- fail (printf "tier %s: image was removed from tiers. Define it under policy.images (NAME: {image, tier, tiers}) and list this tier there" $name) -}}{{- end -}}
 {{- end -}}
 {{- toYaml $m -}}
 {{- end -}}
@@ -177,4 +178,39 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 {{- if $c.sudo -}}{{- $v = $c.sudo -}}{{- end -}}
 {{- end -}}
 {{- eq $v "allow" -}}
+{{- end -}}
+
+{{/* berth.images: policy.images as YAML, checked: a name, a reference, a default tier that is one of its tiers, and only tiers that exist. The
+     scope-level `image` fields (defaults, classes, tiers) were removed with the shape that used them, so they fail here with what to do instead. */}}
+{{- define "berth.images" -}}
+{{- $p := .Values.policy | default dict -}}
+{{- $tiers := include "berth.tiers" . | fromYaml -}}
+{{- $m := deepCopy ($p.images | default dict) -}}
+{{- $defs := $p.defaults | default dict -}}
+{{- if $defs.image -}}{{- fail "policy.defaults.image was removed: define images under policy.images and name one with `berth up NAME`" -}}{{- end -}}
+{{- range $c, $cs := ($p.classes | default dict) -}}
+{{- if (default dict $cs).image -}}{{- fail (printf "policy.classes.%s.image was removed: define images under policy.images, and restrict a class with allowed_images" $c) -}}{{- end -}}
+{{- end -}}
+{{- range $name, $d := $m -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" $name) -}}{{- fail (printf "image name %q: use lower case letters, digits and '-'" $name) -}}{{- end -}}
+{{- if not $d.image -}}{{- fail (printf "policy.images.%s needs image (the reference)" $name) -}}{{- end -}}
+{{- if not $d.tiers -}}{{- fail (printf "policy.images.%s needs tiers (the tiers it is vetted for)" $name) -}}{{- end -}}
+{{- if not (has $d.tier $d.tiers) -}}{{- fail (printf "policy.images.%s.tier %q (the default) must be one of its tiers: %s" $name ($d.tier | default "") (join ", " $d.tiers)) -}}{{- end -}}
+{{- range $t := $d.tiers -}}
+{{- if not (hasKey $tiers $t) -}}{{- fail (printf "policy.images.%s lists tier %q, which is not defined (tiers: %s)" $name $t (join ", " (keys $tiers | sortAlpha))) -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- toYaml $m -}}
+{{- end -}}
+
+{{/* berth.allowedImages: the image names a class may start, as a JSON list: classes.C.allowed_images > defaults.allowed_images > every image. */}}
+{{- define "berth.allowedImages" -}}
+{{- $p := .root.Values.policy | default dict -}}
+{{- $defs := $p.defaults | default dict -}}
+{{- $list := $defs.allowed_images | default (keys (include "berth.images" .root | fromYaml) | sortAlpha) -}}
+{{- if ne .class "*" -}}
+{{- $c := get ($p.classes | default dict) .class | default dict -}}
+{{- if $c.allowed_images -}}{{- $list = $c.allowed_images -}}{{- end -}}
+{{- end -}}
+{{- $list | toJson -}}
 {{- end -}}

@@ -1,4 +1,4 @@
-# Policy: limits per principal class and tier
+# Policy: limits per principal class, images and tiers
 
 One admin-owned document, stored in the ConfigMap `berth-system/berth-policy`: `berth policy apply FILE` (needs rights on that namespace),
 `berth policy show`, `berth policy check`. Without a policy the built-in defaults apply (grace 30 s / idle 5 min / ttl 8 h, with maxima of 10 min /
@@ -36,30 +36,56 @@ classes:
       16cores: { ttl: 30m, max_ttl: 1h }
 ```
 
-## Tiers
+## Tiers and images
 
-A tier is a name for a size, an image and a place to run. They are policy data, not something compiled into the client:
+Tiers and images are two separate objects in the policy, not something compiled into the client.
+
+A **tier** is a size and a place to run. It has no image:
 
 ```yaml
 tiers:
-  tiny:     {image: ghcr.io/example/dev-runner:1.2.3, node_selector: {berth/lease-node: "true", kubernetes.io/arch: amd64},
-             tolerations: [{key: berth/lease, operator: Equal, value: "true", effect: NoSchedule}]}
-  arm-tiny: {cpu: "1", memory: 1Gi, image: ghcr.io/example/dev-runner:1.2.3, node_selector: {berth/lease-node: "true", kubernetes.io/arch: arm64},
-             tolerations: [{key: berth/lease, operator: Equal, value: "true", effect: NoSchedule}]}
+  x86-4: {cpu: "4", memory: 8Gi, node_selector: {berth/lease-node: "true", kubernetes.io/arch: amd64},
+          tolerations: [{key: berth/lease, operator: Equal, value: "true", effect: NoSchedule}]}
+  arm-4: {cpu: "4", memory: 8Gi, node_selector: {berth/lease-node: "true", kubernetes.io/arch: arm64},
+          tolerations: [{key: berth/lease, operator: Equal, value: "true", effect: NoSchedule}]}
 ```
 
-- `cpu` and `memory` are the container limits. `image` is the lease image for that tier. `node_selector` and `tolerations` say where the pod may run.
-- Names are lower case letters, digits and `-`. `berth up arm-tiny` works with any name the policy defines; `berth limits` lists them, smallest first.
-- With no `tiers:` section the built-in `tiny` (1 CPU, 1Gi), `4cores` (3500m, 6Gi) and `16cores` (15, 26Gi) apply, with no placement. A built-in
-  tier named in `tiers:` keeps its size when the entry only adds an image or a place.
-- `berth up` with no tier takes `tiny`, or the smallest tier when there is no `tiny`.
-- A tier's `image` wins over `image:` in a class or in `defaults`, which stay as the fallback for a tier without one.
-- `allowed_tiers`, and `tiers:` under `defaults` and a class (timers, quota), take any tier name; `berth policy check` warns about a name that is not defined.
+- `cpu` and `memory` are the container limits. `node_selector` and `tolerations` say where the pod may run. The platform of a tier is the
+  `kubernetes.io/arch` in its node selector; there is no `--platform` flag, because the tier decides it.
+- Names are lower case letters, digits and `-`. `berth limits` lists the tiers, smallest first.
+- With no `tiers:` section the built-in `tiny` (1 CPU, 1Gi), `4cores` (3500m, 6Gi) and `16cores` (15, 26Gi) apply, with no placement, for a cluster that
+  has no policy at all. A built-in tier named in `tiers:` keeps its size when the entry only adds a place. **A policy that has `images:` must define its
+  own `tiers:`**: `berth policy check` warns when it does not.
+- `allowed_tiers` (a class, or `defaults`) limits the tiers a class may use, and `tiers:` under `defaults` and a class (timers, quota) take any tier name;
+  `berth policy check` warns about a name that is not defined.
 
-The chart enforces it: a pod that claims a tier must have that tier's image, node selector and tolerations and no others, because a toleration of its
-own would let it land on any tainted pool; and it may not name its node, which skips the scheduler and with it the taints.
+An **image** is what people start: a name, a pinned reference, the tier `berth up NAME` takes, and the tiers it is vetted for:
 
-`overlay:` (top level) turns on the overlay: `image` is the berth-tools image and `mode` is `volume` (default) or `copy`. With it a lease runs the tier's own
+```yaml
+images:
+  node26: {image: "public.ecr.aws/docker/library/node:26-trixie@sha256:92161bd4...", tier: x86-4, tiers: [x86-4, arm-4]}
+  py311:  {image: "public.ecr.aws/docker/library/python:3.11-trixie@sha256:451ded09...", tier: x86-4, tiers: [x86-4, arm-4]}
+```
+
+- `berth up node26` starts the image in its own `tier`. `berth up node26 --tier arm-4` picks another tier from its `tiers:` list; a tier that is not in the
+  list is refused, and the message lists the ones that are. An unknown image name is refused too, with the list of images.
+- `tier` is required and must be in `tiers`. `tiers` lists only tiers that exist. `berth policy check` warns about every mistake of this kind.
+- A class may be limited to some images with `allowed_images` (a class, or `defaults`; a class's list replaces the one in `defaults`; no list means every
+  image), the same way `allowed_tiers` works. `berth limits` shows a person only the images their class may use (`--all` shows the others, marked NO).
+- A person never names a reference: the image name stands for it. `BERTH_IMAGE` works on a kind cluster only, and replaces the **reference** only:
+  the image name and the tier are still chosen and checked the way they are on a real cluster, so the tests are shaped like the real thing.
+  A cluster whose policy names no images takes the reference from `BERTH_IMAGE` and has no image name (`berth up` with no argument).
+
+**Removed:** the tier's `image:` and the scope-level `image:` (`defaults.image`, `classes.C.image`, `tiers.T.image`) no longer exist. There is no shim: `berth policy check`
+and the chart say what to write instead (an entry under `images:`).
+
+The chart enforces it: a pod's `berth/image` label names an image its class may start; every container runs exactly that image's reference; its
+`berth/tier` label is one of the image's tiers; the limits are at most the tier's; and the pod has that tier's node selector and tolerations and no others,
+because a toleration of its own would let it land on any tainted pool. It may not name its node, which skips the scheduler and with it the taints.
+`admission.allowedImagePrefixes` stays as an escape hatch: a container image that starts with one of the prefixes is accepted in place of the reference
+(a local cluster loads its own build). With no `images:` in the policy, the prefixes alone limit the images, and with neither any image is allowed.
+
+`overlay:` (top level) turns on the overlay: `image` is the berth-tools image and `mode` is `volume` (default) or `copy`. With it a lease runs the person's own
 image with berth's tools added at start; without it the image must have berth baked in. See [overlay.md](overlay.md).
 
 `sudo: allow | deny` (in `defaults` or in a class, not in a tier) says whether leases of a class may ask for sudo with `berth up --sudo`. The class's value
@@ -69,12 +95,8 @@ wins over `defaults`; the default is `deny`, for humans and agents alike. It nee
 devtmpfs, which cannot be idmapped, so a user-namespace pod cannot mount from it. Put the device on the node's root disk (a filesystem that supports idmapped mounts and is not mounted `nodev`; not `/run`, which is `nodev`, so the device mounts but cannot be opened) and name it here, for example
 `/var/lib/berth-dev/net/tun`; the chart's `tunDevice` DaemonSet creates it on every node. Admission then allows exactly that path as a `hostPath`.
 
-`image:` is the lease image (`defaults.image`, or per class or tier). The client uses it and nobody picks their own: there is no flag or variable
-for it (except `BERTH_IMAGE` on a kind cluster, to try an image that is not in a policy yet). The chart makes admission allow exactly the images a
-policy names. With no image in the policy `berth up` says so; there is no built-in default.
-
-**Precedence**, most specific first: `classes.<class>.tiers.<tier>`, `classes.<class>`, `defaults.tiers.<tier>`, `defaults`. Each field, `image` included, is looked up
-separately. `allowed_tiers` and `quota` are per class (falling back to `defaults`). A person may ask for less than the maximum (`BERTH_TTL`, or `lease:`
+**Precedence**, most specific first: `classes.<class>.tiers.<tier>`, `classes.<class>`, `defaults.tiers.<tier>`, `defaults`. Each field is looked up
+separately. `allowed_tiers`, `allowed_images` and `quota` are per class (falling back to `defaults`). A person may ask for less than the maximum (`BERTH_TTL`, or `lease:`
 in their config); a larger request is clamped to `max_*` with a note. `berth limits` shows what applies to you.
 
 The quota is applied to the principal's namespace on every `berth up`.
