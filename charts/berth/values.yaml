@@ -105,7 +105,8 @@ admission:
   exemptUsers: []
   # [Deny] enforces. [Warn] and [Audit] let you trial the policy without refusing anything.
   validationActions: [Deny]
-  # Image prefixes lease pods may use, e.g. ["123456789012.dkr.ecr.us-east-2.amazonaws.com/custom-images/"]. Empty: any image.
+  # Escape hatch: image prefixes a container may run INSTEAD of its policy image's reference, e.g. a local cluster's own build ("spike/") or a team's
+  # registry path. With `policy.images` the reference is enforced exactly and these only widen it; without images they alone limit the images. Empty: none.
   allowedImagePrefixes: []
 
 # Credential for pulling lease images from a private registry (for example private GHCR). The chart makes one dockerconfigjson Secret,

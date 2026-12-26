@@ -55,7 +55,8 @@ releases come back later; the workflows are unchanged and still run on main, tag
 - **Commit locally.** Push to `main` only at milestones (a push to main starts CI, Release and the overlay build). Between milestones `make wip`
   pushes HEAD to the `wip` branch as a backup; no workflow runs on it.
 - **Gates before anything reaches a cluster.** `make check` (gofmt, vet, unit tests with -race, helm lint) needs no cluster.
-  `BERTH_CONTEXT=kind-... make check-kind` runs the chart test and the overlay tests on a kind cluster made with `hack/kind-node`.
+  `BERTH_CONTEXT=kind-... make check-kind` runs the chart test, the overlay tests and the images-and-tiers end-to-end test (real leases through the client, overlay mode) on a kind cluster made with `hack/kind-node`.
+  Use a private kubeconfig for a throwaway cluster (`kind create cluster --kubeconfig /tmp/x.kubeconfig`, `KUBECONFIG=/tmp/x.kubeconfig`): `kind create cluster` otherwise switches your current context.
 - **Dev images.** `make dev-images` builds `berth` and `berth-tools` for linux/amd64, tagged `dev-<commit>` (plus a short hash of uncommitted
   changes when the tree is dirty: `hack/devtag.sh`). `make dev-push` pushes them to the public packages (log in first:
   `gh auth token | docker login ghcr.io -u <user> --password-stdin`). They are not scanned or attested, and an arm64 node cannot run them, so arm
