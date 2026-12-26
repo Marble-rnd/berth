@@ -8,12 +8,12 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 )
 
-// TierDef is one tier of the policy: what a lease of that tier is made of. A tier names its size (the container limits), its image, and where the
-// pod may run (node_selector and tolerations), so a person cannot pair a small tier with a big image, or put a lease on nodes it was not made for.
+// TierDef is one tier of the policy: size and placement. A tier names its size (the container limits) and where the pod may run (node_selector and
+// tolerations, which also decide the platform), so a person cannot put a lease on nodes it was not made for. A tier has no image: images are a
+// separate object (see ImageDef), each listing the tiers it is vetted for.
 type TierDef struct {
 	CPU          Scalar            `json:"cpu,omitempty"`    // a number or a quantity: 1, "3500m"
 	Memory       Scalar            `json:"memory,omitempty"` // a quantity: 6Gi
-	Image        string            `json:"image,omitempty"`
 	NodeSelector map[string]string `json:"node_selector,omitempty"`
 	Tolerations  []Toleration      `json:"tolerations,omitempty"`
 }
@@ -24,6 +24,16 @@ type Toleration struct {
 	Operator string `json:"operator,omitempty"` // Equal (the default) or Exists
 	Value    string `json:"value,omitempty"`
 	Effect   string `json:"effect,omitempty"` // NoSchedule, PreferNoSchedule or NoExecute; empty matches every effect
+}
+
+// Platform is the CPU architecture the tier runs on: the arch its node_selector names (kubernetes.io/arch, or the older beta label), else "".
+func (t TierDef) Platform() string {
+	for _, k := range []string{"kubernetes.io/arch", "beta.kubernetes.io/arch"} {
+		if v := t.NodeSelector[k]; v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // BuiltinTiers are the tiers of a policy that defines none (and of a cluster with no policy). They match the GitHub runner scale sets.
@@ -37,7 +47,7 @@ var BuiltinTiers = map[string]TierDef{
 var TierName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 
 // Tier gives the definition of a tier. A policy with a tiers: section defines them all; a field left out of a tier that is also a built-in one takes
-// the built-in value, so `tiers: {tiny: {image: x}}` keeps the size. Without a tiers: section the built-in tiers apply.
+// the built-in value, so `tiers: {tiny: {node_selector: ...}}` keeps the size. Without a tiers: section the built-in tiers apply.
 func (p *Policy) Tier(name string) (TierDef, bool) {
 	if p == nil || len(p.Tiers) == 0 {
 		d, ok := BuiltinTiers[name]
@@ -110,7 +120,7 @@ func lintTiers(tiers map[string]any) []string {
 			w = append(w, fmt.Sprintf("tier name '%s' must be lower case letters, digits and '-'", name))
 		}
 		t := asMap(tiers[name])
-		w = append(w, unknownKeys(t, path, "cpu", "memory", "image", "node_selector", "tolerations")...)
+		w = append(w, unknownKeys(t, path, "cpu", "memory", "node_selector", "tolerations")...)
 		for _, k := range []string{"cpu", "memory"} {
 			v, ok := t[k]
 			if !ok {
@@ -124,10 +134,8 @@ func lintTiers(tiers map[string]any) []string {
 				w = append(w, fmt.Sprintf("%s.%s '%s' is not a quantity (use 1, 3500m, 6Gi)", path, k, s))
 			}
 		}
-		if img, ok := t["image"]; ok {
-			if s, _ := img.(string); s == "" {
-				w = append(w, path+".image must be an image reference")
-			}
+		if _, ok := t["image"]; ok {
+			w = append(w, path+".image was removed: a tier is size and placement only. Define the image under images: (images.NAME.image) and list this tier in its tiers:")
 		}
 		for k, v := range asMap(t["node_selector"]) {
 			if _, ok := v.(string); !ok {

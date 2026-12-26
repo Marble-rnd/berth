@@ -18,6 +18,7 @@ import (
 const (
 	LabelLease = "berth/lease"
 	LabelTier  = "berth/tier"
+	LabelImage = "berth/image" // the policy image name; absent when the policy names no images
 	LabelOwner = "berth/owner"
 	LabelHome  = "berth/home"
 	LabelClass = "berth/class"
@@ -55,6 +56,7 @@ type Link struct{ Path, Target string }
 // Params is everything that decides the shape of one lease.
 type Params struct {
 	Name, Tier, Who, Namespace, Image string
+	ImageName                         string // the policy image name (label berth/image); empty when the policy names none
 	Home, Local                       bool
 	Limits                            config.Limits
 	Region                            string
@@ -149,7 +151,11 @@ func leaseSecretVolumes(p Params) (volumes []corev1.Volume, mounts []corev1.Volu
 }
 
 func (p Params) Labels() map[string]string {
-	return map[string]string{LabelLease: p.Name, LabelTier: p.Tier, LabelOwner: p.Who, LabelHome: fmt.Sprint(p.Home)}
+	l := map[string]string{LabelLease: p.Name, LabelTier: p.Tier, LabelOwner: p.Who, LabelHome: fmt.Sprint(p.Home)}
+	if p.ImageName != "" {
+		l[LabelImage] = p.ImageName
+	}
+	return l
 }
 
 // BuildPod is the lease pod. It is not privileged: Docker runs rootless in a user namespace.

@@ -1,14 +1,12 @@
 package lease
 
 import (
-	"io"
 	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/Marble-rnd/berth/internal/config"
-	"github.com/Marble-rnd/berth/internal/kube"
 )
 
 func base() Params {
@@ -235,41 +233,6 @@ func TestPodPullsWithThePolicysSecrets(t *testing.T) {
 	}
 }
 
-func TestImageIsTheClustersChoice(t *testing.T) {
-	pol, err := config.ParsePolicy([]byte("defaults: {image: reg/policy:1}\nclasses: {agent: {image: reg/agent:1}}\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	human := &Principal{Class: "human", Policy: pol}
-	agent := &Principal{Class: "agent", Policy: pol}
-
-	// a remote cluster: the person's BERTH_IMAGE is not used, and the person is told
-	t.Setenv("BERTH_IMAGE", "docker.io/anything")
-	m := NewManager(&kube.Client{Context: "arn:aws:eks:us-east-2:1:cluster/x"}, "u", io.Discard, io.Discard)
-	if m.Image != "" || !m.ImageEnvIgnored {
-		t.Fatalf("remote: Image=%q ignored=%v", m.Image, m.ImageEnvIgnored)
-	}
-	if img, err := m.ImageFor(human, "tiny"); err != nil || img != "reg/policy:1" {
-		t.Errorf("human: %q, %v", img, err)
-	}
-	if img, _ := m.ImageFor(agent, "tiny"); img != "reg/agent:1" {
-		t.Errorf("agent: %q", img)
-	}
-
-	// kind: the override tries an image that is not in a policy yet
-	k := NewManager(&kube.Client{Context: "kind-berth"}, "u", io.Discard, io.Discard)
-	if img, _ := k.ImageFor(human, "tiny"); img != "docker.io/anything" {
-		t.Errorf("kind: %q", img)
-	}
-
-	// no image anywhere: an error that says where to set it, never a guessed default
-	t.Setenv("BERTH_IMAGE", "")
-	r := NewManager(&kube.Client{Context: "arn:aws:eks:us-east-2:1:cluster/x"}, "u", io.Discard, io.Discard)
-	if _, err := r.ImageFor(&Principal{Class: "human"}, "tiny"); err == nil || !strings.Contains(err.Error(), "image:") {
-		t.Errorf("a policy without an image must say so: %v", err)
-	}
-}
-
 func TestTunDeviceHostPathFollowsThePolicy(t *testing.T) {
 	hostPath := func(p Params) string {
 		pod, err := BuildPod(p)
@@ -336,20 +299,5 @@ func TestATierWithoutPlacementAddsNone(t *testing.T) {
 	p.Tier = "nonexistent"
 	if _, err := BuildPod(p); err == nil {
 		t.Error("an unknown tier without a definition must be refused")
-	}
-}
-
-func TestImageIsBoundToTheTier(t *testing.T) {
-	pol, err := config.ParsePolicy([]byte("tiers:\n  tiny: {image: reg/tiny:1}\n  arm-tiny: {cpu: '1', memory: 1Gi, image: reg/tiny-arm:1}\ndefaults: {image: reg/default:1}\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pr := &Principal{Class: "human", Policy: pol}
-	t.Setenv("BERTH_IMAGE", "")
-	m := NewManager(&kube.Client{Context: "arn:aws:eks:us-east-2:1:cluster/x"}, "u", io.Discard, io.Discard)
-	for tier, want := range map[string]string{"tiny": "reg/tiny:1", "arm-tiny": "reg/tiny-arm:1"} {
-		if got, err := m.ImageFor(pr, tier); err != nil || got != want {
-			t.Errorf("%s: %q, %v", tier, got, err)
-		}
 	}
 }

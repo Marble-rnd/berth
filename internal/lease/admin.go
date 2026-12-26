@@ -218,8 +218,9 @@ func (m *Manager) PolicyApply(ctx context.Context, raw []byte) error {
 	return nil
 }
 
-// ShowLimits prints what applies to this principal, per tier.
-func (m *Manager) ShowLimits(ctx context.Context, only string) error {
+// ShowLimits prints what applies to this principal: the images its class may start, the tiers, and when a lease ends. all adds the images the class
+// may not use.
+func (m *Manager) ShowLimits(ctx context.Context, all bool) error {
 	pr, err := m.Setup(ctx)
 	if err != nil {
 		return err
@@ -228,47 +229,103 @@ func (m *Manager) ShowLimits(ctx context.Context, only string) error {
 	if err != nil {
 		return err
 	}
+	p := pr.Policy
 	src := "none (built-in defaults)"
-	if pr.Policy != nil {
+	if p != nil {
 		src = PolicyNamespace + "/" + PolicyName
 	}
 	fmt.Fprintf(m.Out, "principal %s · class %s · policy: %s\n", m.Who, pr.Class, src)
-	if img := pr.Policy.OverlayImage(); img != "" {
+	if img := p.OverlayImage(); img != "" {
 		sudo := "not allowed"
-		if pr.Policy.SudoAllowed(pr.Class) {
+		if p.SudoAllowed(pr.Class) {
 			sudo = "allowed (berth up --sudo)"
 		}
-		fmt.Fprintf(m.Out, "  overlay: %s (%s) · sudo: %s\n", img, pr.Policy.OverlayMode(), sudo)
+		fmt.Fprintf(m.Out, "  overlay: %s (%s) · sudo: %s\n", img, p.OverlayMode(), sudo)
 	}
 	tw := tabwriter.NewWriter(m.Out, 0, 4, 3, ' ', 0)
-	fmt.Fprintln(tw, "  TIER\tGRACE\tIDLE\tTTL\tALLOWED\tIMAGE")
-	tiers := pr.Policy.TierNames()
-	if only != "" {
-		if _, ok := pr.Policy.Tier(only); !ok {
-			return fmt.Errorf("unknown tier %s (tiers: %s)", only, strings.Join(tiers, ", "))
+	if p.HasImages() {
+		fmt.Fprintln(m.Out, "\nIMAGES (berth up IMAGE [--tier TIER])")
+		head := "  NAME\tTIER\tTIERS\tPLATFORMS\t"
+		if all {
+			head += "ALLOWED\t"
 		}
-		tiers = []string{only}
+		fmt.Fprintln(tw, head+"IMAGE")
+		for _, n := range p.ImageNames() {
+			if !all && !p.AllowedImage(pr.Class, n) {
+				continue
+			}
+			def, _ := p.Image(n)
+			row := fmt.Sprintf("  %s\t%s\t%s\t%s\t", n, def.Tier, strings.Join(def.Tiers, ","), strings.Join(platformsOf(p, def.Tiers), ","))
+			if all {
+				if p.AllowedImage(pr.Class, n) {
+					row += "yes\t"
+				} else {
+					row += "NO\t"
+				}
+			}
+			fmt.Fprintln(tw, row+ShortImage(def.Image))
+		}
+		if err := tw.Flush(); err != nil {
+			return err
+		}
 	}
-	for _, t := range tiers {
-		a, err := m.ask(d)
-		if err != nil {
-			return err
-		}
-		l, _, err := pr.Policy.Resolve(pr.Class, t, a)
-		if err != nil {
-			return err
-		}
+	fmt.Fprintln(m.Out, "\nTIERS (size and platform)")
+	fmt.Fprintln(tw, "  NAME\tPLATFORM\tCPU\tMEMORY\tALLOWED")
+	for _, t := range p.TierNames() {
+		def, _ := p.Tier(t)
 		allowed := "yes"
-		if !pr.Policy.AllowedTier(pr.Class, t) {
+		if !p.AllowedTier(pr.Class, t) {
 			allowed = "NO"
 		}
-		img, ierr := m.ImageFor(pr, t)
-		if ierr != nil {
-			img = "none (the policy names no image)"
+		plat := def.Platform()
+		if plat == "" {
+			plat = "any"
 		}
-		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s (max %s)\t%s\t%s\n", t, config.FormatSeconds(l.Grace), config.FormatSeconds(l.Idle), config.FormatSeconds(l.TTL), config.FormatSeconds(l.MaxTTL), allowed, img)
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", t, plat, def.CPU, def.Memory, allowed)
 	}
-	return tw.Flush()
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	a, err := m.ask(d)
+	if err != nil {
+		return err
+	}
+	l, _, err := p.Resolve(pr.Class, p.DefaultTier(), a)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(m.Out, "\nA lease ends %s after your last shell closes, %s after it starts if you never open one, and %s after it starts at the latest (up to %s).\n",
+		config.FormatSeconds(l.Grace), config.FormatSeconds(l.Idle), config.FormatSeconds(l.TTL), config.FormatSeconds(l.MaxTTL))
+	if !p.HasImages() {
+		fmt.Fprintln(m.Out, "The policy names no images: leases take the image from BERTH_IMAGE (local clusters only).")
+	}
+	return nil
+}
+
+// platformsOf lists the platforms of the given tiers, each once, in order; a tier with no arch in its node selector counts as "any".
+func platformsOf(p *config.Policy, tiers []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, t := range tiers {
+		def, _ := p.Tier(t)
+		pl := def.Platform()
+		if pl == "" {
+			pl = "any"
+		}
+		if !seen[pl] {
+			seen[pl] = true
+			out = append(out, pl)
+		}
+	}
+	return out
+}
+
+// ShortImage trims an image reference for a table: the registry host stays, a digest is cut to its first 12 hex digits.
+func ShortImage(ref string) string {
+	if i := strings.Index(ref, "@sha256:"); i >= 0 && len(ref) > i+8+12 {
+		return ref[:i+8+12] + "…"
+	}
+	return ref
 }
 
 // AWSPreview says which credentials a lease would get, without printing them.

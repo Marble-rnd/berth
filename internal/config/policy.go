@@ -13,9 +13,12 @@ import (
 type Policy struct {
 	Defaults Scope            `json:"defaults,omitempty"`
 	Classes  map[string]Scope `json:"classes,omitempty"`
-	// Tiers defines the tiers: size, image and where the pod may run. Without it the built-in tiny, 4cores and 16cores apply, with no placement.
+	// Tiers defines the tiers: size and where the pod may run. Without it the built-in tiny, 4cores and 16cores apply, with no placement.
 	// (Scope.Tiers, under defaults and classes, is something else: per-tier overrides of the timers and quota.)
 	Tiers map[string]TierDef `json:"tiers,omitempty"`
+	// Images are what people start: a name, a pinned reference and the tiers it is vetted for. Without it the policy names no image (a cluster with
+	// no policy takes one from BERTH_IMAGE on a local cluster).
+	Images map[string]ImageDef `json:"images,omitempty"`
 	// Overlay, when present, makes a lease run the person's own image with berth's tools added at start (see docs/overlay.md). Without it a lease
 	// needs an image with berth baked in (the older shape).
 	Overlay *Overlay `json:"overlay,omitempty"`
@@ -86,17 +89,17 @@ func (p *Policy) PullSecrets() []string {
 }
 
 type Scope struct {
-	Grace        *Scalar          `json:"grace,omitempty"`
-	Idle         *Scalar          `json:"idle,omitempty"`
-	TTL          *Scalar          `json:"ttl,omitempty"`
-	MaxGrace     *Scalar          `json:"max_grace,omitempty"`
-	MaxIdle      *Scalar          `json:"max_idle,omitempty"`
-	MaxTTL       *Scalar          `json:"max_ttl,omitempty"`
-	AllowedTiers []string         `json:"allowed_tiers,omitempty"`
-	Quota        *Quota           `json:"quota,omitempty"`
-	Tiers        map[string]Scope `json:"tiers,omitempty"`
-	// Image is the lease image. Like the timers it is looked up from the most specific scope: classes.C.tiers.T, classes.C, defaults.tiers.T, defaults.
-	Image string `json:"image,omitempty"`
+	Grace        *Scalar  `json:"grace,omitempty"`
+	Idle         *Scalar  `json:"idle,omitempty"`
+	TTL          *Scalar  `json:"ttl,omitempty"`
+	MaxGrace     *Scalar  `json:"max_grace,omitempty"`
+	MaxIdle      *Scalar  `json:"max_idle,omitempty"`
+	MaxTTL       *Scalar  `json:"max_ttl,omitempty"`
+	AllowedTiers []string `json:"allowed_tiers,omitempty"`
+	// AllowedImages (defaults and classes): the image names a class may start. Absent means all of them. classes.C wins over defaults.
+	AllowedImages []string         `json:"allowed_images,omitempty"`
+	Quota         *Quota           `json:"quota,omitempty"`
+	Tiers         map[string]Scope `json:"tiers,omitempty"`
 	// Sudo (defaults and classes, not tiers): "allow" lets a lease of this class ask for sudo (`berth up --sudo`); anything else, and the default, is "deny".
 	Sudo string `json:"sudo,omitempty"`
 	// Groups (classes only): the identity-provider groups whose members are of this class.
@@ -152,53 +155,6 @@ func (p *Policy) scopes(class, tier string) []Scope {
 		out = append(out, t)
 	}
 	return append(out, p.Defaults)
-}
-
-// ImageFor is the lease image for a class and tier: the tier's own image first, since the tier is bound to it, then the most specific scope that
-// names one. Empty when the policy names none.
-func (p *Policy) ImageFor(class, tier string) string {
-	if d, ok := p.Tier(tier); ok && d.Image != "" {
-		return d.Image
-	}
-	for _, s := range p.scopes(class, tier) {
-		if s.Image != "" {
-			return s.Image
-		}
-	}
-	return ""
-}
-
-// Images lists every image the policy names, once each, so an admission policy can allow exactly those.
-func (p *Policy) Images() []string {
-	if p == nil {
-		return nil
-	}
-	seen := map[string]bool{}
-	var out []string
-	add := func(s Scope) {
-		if s.Image != "" && !seen[s.Image] {
-			seen[s.Image] = true
-			out = append(out, s.Image)
-		}
-		for _, t := range s.Tiers {
-			if t.Image != "" && !seen[t.Image] {
-				seen[t.Image] = true
-				out = append(out, t.Image)
-			}
-		}
-	}
-	add(p.Defaults)
-	for _, c := range p.Classes {
-		add(c)
-	}
-	for _, t := range p.Tiers {
-		if t.Image != "" && !seen[t.Image] {
-			seen[t.Image] = true
-			out = append(out, t.Image)
-		}
-	}
-	sort.Strings(out)
-	return out
 }
 
 func first(scopes []Scope, get func(Scope) *Scalar) (string, bool) {
@@ -270,6 +226,18 @@ func (p *Policy) AllowedTier(class, tier string) bool {
 		list = c.AllowedTiers
 	}
 	return len(list) == 0 || contains(list, tier)
+}
+
+// AllowedImage: a class may be limited to some images (classes.C.allowed_images, else defaults.allowed_images). No list means all.
+func (p *Policy) AllowedImage(class, image string) bool {
+	if p == nil {
+		return true
+	}
+	list := p.Defaults.AllowedImages
+	if c, ok := p.Classes[class]; ok && len(c.AllowedImages) > 0 {
+		list = c.AllowedImages
+	}
+	return len(list) == 0 || contains(list, image)
 }
 
 // QuotaValues for a principal's namespace; a field the policy leaves out takes the given default.

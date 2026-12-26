@@ -166,7 +166,7 @@ func LintPolicy(raw []byte) []string {
 		return []string{"not valid YAML: " + err.Error()}
 	}
 	var w []string
-	w = append(w, unknownKeys(top, "", "defaults", "classes", "image_pull_secrets", "tun_path", "tiers", "overlay")...)
+	w = append(w, unknownKeys(top, "", "defaults", "classes", "image_pull_secrets", "tun_path", "tiers", "images", "overlay")...)
 	if ov, ok := top["overlay"]; ok {
 		om := asMap(ov)
 		w = append(w, unknownKeys(om, "overlay", "image", "mode")...)
@@ -182,6 +182,13 @@ func LintPolicy(raw []byte) []string {
 		w = append(w, lintTiers(tm)...)
 		known = sortedKeys(tm)
 	}
+	if im := asMap(top["images"]); len(im) > 0 {
+		w = append(w, lintImages(im, known)...)
+		if len(asMap(top["tiers"])) == 0 {
+			w = append(w, "images: needs a tiers: section of its own: a policy with images defines its tiers (size and placement)")
+		}
+	}
+	imageNames := sortedKeys(asMap(top["images"]))
 	if tp, ok := top["tun_path"]; ok {
 		if s, _ := tp.(string); !strings.HasPrefix(s, "/") {
 			w = append(w, "tun_path must be an absolute path on the node")
@@ -215,9 +222,12 @@ func LintPolicy(raw []byte) []string {
 					w = append(w, fmt.Sprintf("%s.sudo: sudo is per class (and defaults), not per tier", path))
 				}
 			case "image":
-				if s, _ := m[k].(string); s == "" {
-					w = append(w, fmt.Sprintf("%s.image must be an image reference", path))
+				w = append(w, fmt.Sprintf("%s.image was removed: define the image under images: (images.NAME.image) and name it with `berth up NAME`", path))
+			case "allowed_images":
+				if strings.Contains(path, ".tiers.") {
+					w = append(w, fmt.Sprintf("%s.allowed_images: images are allowed per class (and defaults), not per tier", path))
 				}
+				checkNames(&w, strList(m[k]), imageNames, "image")
 			case "allowed_tiers":
 				checkNames(&w, strList(m[k]), known, "tier")
 			case "groups":

@@ -132,10 +132,11 @@ func Root() *cobra.Command {
 func (a *app) up() *cobra.Command {
 	var o lease.UpOptions
 	c := &cobra.Command{
-		Use:   "up [tier] [name]",
-		Short: "create a lease. tier: one of the cluster's tiers (default tiny, else the smallest; see berth limits)",
+		Use:   "up [IMAGE] [name]",
+		Short: "create a lease from an image of the cluster's policy (see berth limits); --tier picks another size or platform the image is vetted for",
 		Args:  cobra.MaximumNArgs(2),
 	}
+	c.Flags().StringVar(&o.Tier, "tier", "", "the tier (size and platform); default: the image's own; must be one the image is vetted for")
 	c.Flags().BoolVar(&o.Home, "home", false, "persistent per-principal home (one at a time); default is ephemeral")
 	c.Flags().BoolVar(&o.NoAWS, "no-aws", false, "deliver no AWS credentials")
 	c.Flags().StringVar(&o.AWSProfile, "aws-profile", "", "use this AWS profile (else $AWS_PROFILE)")
@@ -143,7 +144,7 @@ func (a *app) up() *cobra.Command {
 	c.Flags().BoolVar(&o.Sudo, "sudo", false, "let the lease user become root inside the lease (only if the policy allows sudo for your class)")
 	c.RunE = func(cmd *cobra.Command, args []string) error {
 		if len(args) > 0 {
-			o.Tier = args[0]
+			o.Image = args[0]
 		}
 		if len(args) > 1 {
 			o.Name = args[1]
@@ -260,10 +261,13 @@ func (a *app) aws() *cobra.Command {
 }
 
 func (a *app) limits() *cobra.Command {
-	return &cobra.Command{Use: "limits [tier]", Short: "the limits that apply to you (class, grace/idle/ttl per tier)", Args: cobra.MaximumNArgs(1),
+	var all bool
+	c := &cobra.Command{Use: "limits", Short: "what applies to you: your class, the images you may start, the tiers, when a lease ends", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.run(func(ctx context.Context, m *lease.Manager) error { return m.ShowLimits(ctx, first(args)) })(cmd, args)
+			return a.run(func(ctx context.Context, m *lease.Manager) error { return m.ShowLimits(ctx, all) })(cmd, args)
 		}}
+	c.Flags().BoolVar(&all, "all", false, "also list the images your class may not use")
+	return c
 }
 
 // ---- copying

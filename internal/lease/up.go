@@ -21,6 +21,7 @@ import (
 )
 
 type UpOptions struct {
+	Image       string // the policy's image name (`berth up IMAGE`); empty when the policy names no images
 	Tier, Name  string
 	Home        bool
 	NoAWS       bool
@@ -70,16 +71,19 @@ func (m *Manager) Up(ctx context.Context, o UpOptions) error {
 	if err != nil {
 		return err
 	}
-	// the tiers are the policy's: the name is checked once the policy is read
-	if o.Tier == "" {
-		o.Tier = pr.Policy.DefaultTier()
+	// the image and tier are the policy's: the names are checked once the policy is read
+	ch, err := m.Choose(pr, o.Image, o.Tier)
+	if err != nil {
+		return err
 	}
-	tierDef, ok := pr.Policy.Tier(o.Tier)
-	if !ok {
-		return fmt.Errorf("unknown tier %s (tiers: %s)", o.Tier, strings.Join(pr.Policy.TierNames(), ", "))
-	}
+	o.Tier = ch.Tier
+	tierDef := ch.TierDef
 	if o.Name == "" {
-		o.Name = fmt.Sprintf("%s-%s", o.Tier, time.Now().Format("150405"))
+		base := ch.ImageName
+		if base == "" {
+			base = o.Tier
+		}
+		o.Name = fmt.Sprintf("%s-%s", base, time.Now().Format("150405"))
 	}
 	if !ValidName(o.Name) {
 		return fmt.Errorf("lease name '%s' must be lowercase letters, digits and '-' (max 63)", o.Name)
@@ -140,22 +144,18 @@ func (m *Manager) Up(ctx context.Context, o UpOptions) error {
 	if pr.Policy == nil {
 		note = " (no berth-policy found: built-in defaults)"
 	}
-	m.logf("limits: class=%s tier=%s grace=%s idle=%s ttl=%s%s", pr.Class, o.Tier,
+	m.logf("limits: class=%s image=%s tier=%s grace=%s idle=%s ttl=%s%s", pr.Class, imageLabel(ch), o.Tier,
 		config.FormatSeconds(limits.Grace), config.FormatSeconds(limits.Idle), config.FormatSeconds(limits.TTL), note)
 
 	mode := "ephemeral"
 	if o.Home {
 		mode = "home"
 	}
-	image, err := m.ImageFor(pr, o.Tier)
-	if err != nil {
-		return err
-	}
 	if m.ImageEnvIgnored {
 		m.logf("note: BERTH_IMAGE is ignored on this cluster; the image comes from the policy")
 	}
 	params := Params{
-		Name: o.Name, Tier: o.Tier, Who: m.Who, Namespace: m.NS, Image: image,
+		Name: o.Name, Tier: o.Tier, ImageName: ch.ImageName, Who: m.Who, Namespace: m.NS, Image: ch.Ref,
 		Home: o.Home, Local: m.KC.IsLocal(), Limits: limits, Region: d.AWS.Region,
 		WorkSize: m.Getenv("BERTH_WORK_SIZE"), WorkDir: m.Getenv("BERTH_WORKDIR"), HostGateway: m.Getenv("BERTH_HOST_GATEWAY"),
 		HasDelegation: rawCfg != "", FileEnv: map[string]string{}, ImagePullSecrets: pr.Policy.PullSecrets(), TunPath: pr.Policy.TunHostPath(), TierDef: tierDef,
@@ -417,4 +417,12 @@ func (m *Manager) initMessages(ctx context.Context, name string) {
 			m.logf("%s", l)
 		}
 	}
+}
+
+// imageLabel is the image name for messages, or "-" when the policy names no images.
+func imageLabel(ch Choice) string {
+	if ch.ImageName == "" {
+		return "-"
+	}
+	return ch.ImageName
 }

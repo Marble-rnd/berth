@@ -107,19 +107,6 @@ func (m *Manager) Delegation(ctx context.Context) (*config.Delegation, string, e
 	return d, raw, err
 }
 
-// ImageFor is the image a lease of this tier runs: the override on a kind cluster, otherwise the policy's. There is no built-in default, so a
-// cluster whose owner has not named an image says so, and nothing runs something nobody chose.
-func (m *Manager) ImageFor(pr *Principal, tier string) (string, error) {
-	if m.Image != "" {
-		return m.Image, nil
-	}
-	if img := pr.Policy.ImageFor(pr.Class, tier); img != "" {
-		return img, nil
-	}
-	return "", fmt.Errorf("the policy names no image for class %s, tier %s: an admin sets image: in %s/%s (defaults.image, or per class or tier)",
-		pr.Class, tier, PolicyNamespace, PolicyName)
-}
-
 // BuiltinQuota is a principal's quota when neither the policy nor the environment says otherwise.
 var BuiltinQuota = config.QuotaValues{Pods: "3", CPU: "32", Memory: "64Gi", Storage: "100Gi"}
 
