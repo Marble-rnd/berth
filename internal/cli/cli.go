@@ -136,6 +136,7 @@ func (a *app) up() *cobra.Command {
 		Short: "create a lease from an image of the cluster's policy (see berth limits); --tier picks another size or platform the image is vetted for",
 		Args:  cobra.MaximumNArgs(2),
 	}
+	c.Flags().StringVar(&o.Name, "name", "", "the lease name (the same as the second argument); default: IMAGE-HHMMSS")
 	c.Flags().StringVar(&o.Tier, "tier", "", "the tier (size and platform); default: the image's own; must be one the image is vetted for")
 	c.Flags().BoolVar(&o.Home, "home", false, "persistent per-principal home (one at a time); default is ephemeral")
 	c.Flags().BoolVar(&o.NoAWS, "no-aws", false, "deliver no AWS credentials")
@@ -147,6 +148,9 @@ func (a *app) up() *cobra.Command {
 			o.Image = args[0]
 		}
 		if len(args) > 1 {
+			if o.Name != "" && o.Name != args[1] {
+				return fmt.Errorf("the lease name is given twice (%q and --name %q)", args[1], o.Name)
+			}
 			o.Name = args[1]
 		}
 		return a.run(func(ctx context.Context, m *lease.Manager) error { return m.Up(ctx, o) })(cmd, args)

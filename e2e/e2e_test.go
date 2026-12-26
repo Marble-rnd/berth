@@ -2,7 +2,10 @@
 
 // End-to-end tests: they drive the built berth binary against a real cluster (a kind cluster, see BERTH_CONTEXT) with a throwaway principal.
 //
-//	go build -o bin/berth ./cmd/berth && BERTH_CONTEXT=kind-berth BERTH_IMAGE=<an image built on berth-base> go test -tags e2e ./e2e/ -v -timeout 20m
+//	go build -o bin/berth ./cmd/berth && BERTH_CONTEXT=kind-berth BERTH_IMAGE=<an image with berth baked in> go test -tags e2e ./e2e/ -v -timeout 20m
+//
+// The tests set the cluster's policy themselves (no images for the older tests; images, tiers and the overlay for TestImagesAndTiersInOverlayMode, which needs
+// BERTH_TOOLS) and put the previous policy back at the end.
 package e2e
 
 import (
@@ -40,11 +43,23 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "set BERTH_CONTEXT to a kind context")
 		os.Exit(2)
 	}
+	// the older tests run under a policy of their own (no images: the image comes from BERTH_IMAGE); what was there is put back afterwards
+	restore := setPolicy(nopT{}, legacyPolicy)
 	code := m.Run()
+	restore()
 	cleanup(principal)
 	cleanup(principal + "agent")
 	os.Exit(code)
 }
+
+// nopT lets TestMain use setPolicy, which wants a testing.TB: a failure there ends the run.
+type nopT struct{ testing.TB }
+
+func (nopT) Helper()                   {}
+func (nopT) TempDir() string           { d, _ := os.MkdirTemp("", "berth-e2e"); return d }
+func (nopT) Fatal(a ...any)            { fmt.Fprintln(os.Stderr, a...); os.Exit(2) }
+func (nopT) Fatalf(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...); os.Exit(2) }
+func (nopT) Logf(f string, a ...any)   { fmt.Fprintf(os.Stderr, f+"\n", a...) }
 
 func cleanup(who string) {
 	kc, err := kube.New(kubeCtx)
@@ -99,7 +114,7 @@ func contains(t *testing.T, got, want, what string) {
 
 func up(t *testing.T, name string, args ...string) {
 	t.Helper()
-	must(t, berth(nil, "", append([]string{"up", "tiny", name, "--no-aws"}, args...)...), "up "+name)
+	must(t, berth(nil, "", append([]string{"up", "--tier", "tiny", "--name", name, "--no-aws"}, args...)...), "up "+name)
 	t.Cleanup(func() { berth(nil, "", "down", name) })
 }
 
@@ -119,10 +134,10 @@ func TestLifecycleAndExitCodes(t *testing.T) {
 		t.Fatalf("hostUsers must be false: %v", err)
 	}
 	// a second lease with the same name is refused while the first runs
-	if r := berth(nil, "", "up", "tiny", "life", "--no-aws"); r.code == 0 || !strings.Contains(r.err, "already exists") {
+	if r := berth(nil, "", "up", "--tier", "tiny", "--name", "life", "--no-aws"); r.code == 0 || !strings.Contains(r.err, "already exists") {
 		t.Errorf("duplicate lease: %+v", r)
 	}
-	if r := berth(nil, "", "up", "tiny", "Bad_Name", "--no-aws"); r.code == 0 || !strings.Contains(r.err, "lowercase") {
+	if r := berth(nil, "", "up", "--tier", "tiny", "--name", "Bad_Name", "--no-aws"); r.code == 0 || !strings.Contains(r.err, "lowercase") {
 		t.Errorf("bad name: %+v", r)
 	}
 }
@@ -171,7 +186,7 @@ func TestDelegation(t *testing.T) {
 	must(t, berth(nil, "stored-value", "secret", "set", "STORED_ONLY"), "secret set")
 
 	env := append(fakeAWS(t), "FAKE_TOKEN=shell-value-123")
-	r = must(t, berth(env, "", "up", "4cores", "deleg", "--aws-profile", "fake"), "up with delegation")
+	r = must(t, berth(env, "", "up", "--tier", "4cores", "--name", "deleg", "--aws-profile", "fake"), "up with delegation")
 	t.Cleanup(func() { berth(nil, "", "down", "deleg") })
 	contains(t, r.err, "aws: delivering profile fake (--aws-profile), expires", "aws")
 	contains(t, r.err, "env: delivering FAKE_TOKEN(shell) STORED_ONLY(stored)", "env")
@@ -285,7 +300,7 @@ func TestJobs(t *testing.T) {
 
 func TestAJobKeepsTheLeaseAlive(t *testing.T) {
 	// a very short grace: once no shell is attached, only the running job can keep this lease up
-	must(t, berth([]string{"BERTH_GRACE=5"}, "", "up", "tiny", "alive", "--no-aws"), "up with grace 5s")
+	must(t, berth([]string{"BERTH_GRACE=5"}, "", "up", "--tier", "tiny", "--name", "alive", "--no-aws"), "up with grace 5s")
 	t.Cleanup(func() { berth(nil, "", "down", "alive") })
 	must(t, berth(nil, "", "run", "alive", "--keep", "2", "--", "sleep", "14"), "run")
 	time.Sleep(11 * time.Second)
@@ -295,18 +310,18 @@ func TestAJobKeepsTheLeaseAlive(t *testing.T) {
 }
 
 func TestHomeRule(t *testing.T) {
-	must(t, berth(nil, "", "up", "tiny", "h1", "--home", "--no-aws"), "up --home")
+	must(t, berth(nil, "", "up", "--tier", "tiny", "--name", "h1", "--home", "--no-aws"), "up --home")
 	t.Cleanup(func() { berth(nil, "", "down", "h1"); berth(nil, "", "down", "h2") })
 	must(t, berth(nil, "", "exec", "h1", "--", "bash", "-c", "echo kept > ~/n.txt"), "write")
 	// h1 has no sessions: the next --home lease ends it and carries on
-	r := must(t, berth(nil, "", "up", "tiny", "h2", "--home", "--no-aws"), "second --home")
+	r := must(t, berth(nil, "", "up", "--tier", "tiny", "--name", "h2", "--home", "--no-aws"), "second --home")
 	contains(t, r.err, "ending idle lease h1", "idle home lease")
 	contains(t, must(t, berth(nil, "", "exec", "h2", "--", "cat", "n.txt"), "cat").out, "kept", "home persists")
 	// h2 is busy: a third is refused
 	done := make(chan struct{})
 	go func() { berth(nil, "", "exec", "h2", "--", "sleep", "20"); close(done) }()
 	time.Sleep(3 * time.Second)
-	if r := berth(nil, "", "up", "tiny", "h3", "--home", "--no-aws"); r.code == 0 || !strings.Contains(r.err, "still in use") {
+	if r := berth(nil, "", "up", "--tier", "tiny", "--name", "h3", "--home", "--no-aws"); r.code == 0 || !strings.Contains(r.err, "still in use") {
 		t.Errorf("a busy home lease must refuse a second one: %+v", r)
 	}
 	<-done
@@ -324,18 +339,18 @@ func TestPolicyClassesAndTTL(t *testing.T) {
 	r := berthAs(agent, nil, "", "limits")
 	contains(t, r.out, "class agent", "class")
 	contains(t, r.out, "NO", "tiny is not allowed for agents")
-	if r := berthAs(agent, nil, "", "up", "tiny", "x", "--no-aws"); r.code == 0 || !strings.Contains(r.err, "not allowed for class 'agent'") {
+	if r := berthAs(agent, nil, "", "up", "--tier", "tiny", "--name", "x", "--no-aws"); r.code == 0 || !strings.Contains(r.err, "not allowed for class 'agent'") {
 		t.Errorf("agents must be refused the tiny tier: %+v", r)
 	}
 	// a request above the maximum is clamped with a note
-	r = berth([]string{"BERTH_TTL=20h"}, "", "up", "tiny", "clamp", "--no-aws")
+	r = berth([]string{"BERTH_TTL=20h"}, "", "up", "--tier", "tiny", "--name", "clamp", "--no-aws")
 	t.Cleanup(func() { berth(nil, "", "down", "clamp") })
 	contains(t, r.err, "above the max 12h", "clamp note")
 	contains(t, r.err, "ttl=12h", "clamped value")
 	berth(nil, "", "down", "clamp")
 	// the TTL ends a lease and is also the pod's activeDeadlineSeconds
 	time.Sleep(4 * time.Second)
-	must(t, berth([]string{"BERTH_TTL=20s"}, "", "up", "tiny", "ttl", "--no-aws"), "up ttl")
+	must(t, berth([]string{"BERTH_TTL=20s"}, "", "up", "--tier", "tiny", "--name", "ttl", "--no-aws"), "up ttl")
 	p, _ := kc.CS.CoreV1().Pods("berth-"+principal).Get(context.Background(), "ttl", metav1.GetOptions{})
 	if p.Spec.ActiveDeadlineSeconds == nil || *p.Spec.ActiveDeadlineSeconds != 80 {
 		t.Errorf("activeDeadlineSeconds: %v", p.Spec.ActiveDeadlineSeconds)

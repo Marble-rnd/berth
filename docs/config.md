@@ -50,8 +50,9 @@ A value above the policy maximum is clamped, with a note.
 `BERTH_HOST_GATEWAY`, `BERTH_JOB_KEEP`, `BERTH_QUIET`, and `BERTH_MAX_PODS`, `BERTH_MAX_CPU`, `BERTH_MAX_MEM`,
 `BERTH_MAX_STORAGE` (quota used when the policy sets none).
 
-**The lease image** comes from the policy (`image:`, see [policy.md](policy.md)), never from the person. `BERTH_IMAGE` is honored only on a kind
-cluster, to try an image that is not in a policy yet; anywhere else it is ignored and `berth up` says so.
+**The lease image** is named by the person (`berth up IMAGE`) and comes from the policy's `images:` (see [policy.md](policy.md)): the person never gives a
+reference. `BERTH_IMAGE` is honored only on a kind cluster, where it replaces the reference only (the image and tier names are still checked); anywhere
+else it is ignored and `berth up` says so.
 
 **Which cluster berth acts on.** A kind cluster is always fine. Any other cluster is used when you name it (`BERTH_CONTEXT`, or `--context`).
 If you name nothing and your current kubectl context is not kind, berth refuses and says which context it was: it is easy to be in staging or

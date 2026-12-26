@@ -54,6 +54,7 @@ check-kind:
 	$(MAKE) dev-images
 	kind load docker-image berth-tools:$$(hack/devtag.sh) --name $(patsubst kind-%,%,$(BERTH_CONTEXT))
 	TOOLS=berth-tools:$$(hack/devtag.sh) overlay/test/run.sh $(BERTH_CONTEXT)
+	BERTH_TOOLS=berth-tools:$$(hack/devtag.sh) BERTH_CONTEXT=$(BERTH_CONTEXT) $(GO) test -tags e2e ./e2e/ -run TestImagesAndTiersInOverlayMode -v -timeout 15m
 
 dev-tag:
 	@hack/devtag.sh

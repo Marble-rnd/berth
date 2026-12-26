@@ -35,7 +35,7 @@ only new people wait.
 
 ## A lease
 
-`berth up` does, in order: read the principal's class and the policy; refuse a tier the class may not use; apply the quota; free a persistent home
+`berth up` does, in order: read the principal's class and the policy; refuse an image or a tier the class may not use, or a tier the image is not vetted for; apply the quota; free a persistent home
 that nobody is using; resolve the limits (what you ask for, clamped to the maximum); resolve AWS credentials; collect environment variables and
 files; create the per-lease objects; create the pod; make the pod the owner of those objects; wait until the Docker daemon in the pod answers.
 
