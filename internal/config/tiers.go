@@ -120,7 +120,7 @@ func lintTiers(tiers map[string]any) []string {
 			w = append(w, fmt.Sprintf("tier name '%s' must be lower case letters, digits and '-'", name))
 		}
 		t := asMap(tiers[name])
-		w = append(w, unknownKeys(t, path, "cpu", "memory", "node_selector", "tolerations")...)
+		w = append(w, unknownKeys(t, path, "cpu", "memory", "image", "node_selector", "tolerations")...) // image: removed, says so below
 		for _, k := range []string{"cpu", "memory"} {
 			v, ok := t[k]
 			if !ok {

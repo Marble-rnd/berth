@@ -42,6 +42,12 @@ chart-test: build
 # ---- local-first development (no releases, x86 only): see docs/development.md
 # make check       everything that needs no cluster: gofmt, vet, unit tests with -race, helm lint
 # make check-kind  the cluster gates, on a fresh kind cluster made with hack/kind-node: BERTH_CONTEXT=kind-... make check-kind
+# the dev tag is read once, when make starts, and handed to sub-makes: editing a file during a long run (check-kind) must not change which image a later step looks for
+ifndef DEVTAG
+DEVTAG := $(shell hack/devtag.sh)
+endif
+export DEVTAG
+
 check:
 	@test -z "$$(gofmt -l cmd internal e2e)" || { echo "gofmt needs to run on:"; gofmt -l cmd internal e2e; exit 1; }
 	$(GO) vet ./... && $(GO) vet -tags e2e ./e2e/
@@ -52,23 +58,23 @@ check:
 check-kind:
 	$(MAKE) chart-test BERTH_CONTEXT=$(BERTH_CONTEXT)
 	$(MAKE) dev-images
-	kind load docker-image berth-tools:$$(hack/devtag.sh) --name $(patsubst kind-%,%,$(BERTH_CONTEXT))
-	TOOLS=berth-tools:$$(hack/devtag.sh) overlay/test/run.sh $(BERTH_CONTEXT)
-	BERTH_TOOLS=berth-tools:$$(hack/devtag.sh) BERTH_CONTEXT=$(BERTH_CONTEXT) $(GO) test -tags e2e ./e2e/ -run TestImagesAndTiersInOverlayMode -v -timeout 15m
+	kind load docker-image berth-tools:$(DEVTAG) --name $(patsubst kind-%,%,$(BERTH_CONTEXT))
+	TOOLS=berth-tools:$(DEVTAG) overlay/test/run.sh $(BERTH_CONTEXT)
+	BERTH_TOOLS=berth-tools:$(DEVTAG) BERTH_CONTEXT=$(BERTH_CONTEXT) $(GO) test -tags e2e ./e2e/ -run TestImagesAndTiersInOverlayMode -v -timeout 15m
 
 dev-tag:
 	@hack/devtag.sh
 
 # x86 images tagged with the dev tag: berth (the provisioner) and berth-tools (the overlay)
 dev-images:
-	docker build --platform linux/amd64 -t berth/berth:$$(hack/devtag.sh) -t ghcr.io/marble-rnd/berth:$$(hack/devtag.sh) --build-arg VERSION=$$(hack/devtag.sh) .
-	docker buildx build --platform linux/amd64 --load -t berth-tools:$$(hack/devtag.sh) -t ghcr.io/marble-rnd/berth-tools:$$(hack/devtag.sh) overlay
+	docker build --platform linux/amd64 -t berth/berth:$(DEVTAG) -t ghcr.io/marble-rnd/berth:$(DEVTAG) --build-arg VERSION=$(DEVTAG) .
+	docker buildx build --platform linux/amd64 --load -t berth-tools:$(DEVTAG) -t ghcr.io/marble-rnd/berth-tools:$(DEVTAG) overlay
 
 # pushes them to the public packages as dev-* tags (needs: gh auth token | docker login ghcr.io -u <user> --password-stdin).
 # Old dev-* versions are cleaned up by hand later, from the package settings or the packages API.
 dev-push: dev-images
-	docker push ghcr.io/marble-rnd/berth:$$(hack/devtag.sh)
-	docker push ghcr.io/marble-rnd/berth-tools:$$(hack/devtag.sh)
+	docker push ghcr.io/marble-rnd/berth:$(DEVTAG)
+	docker push ghcr.io/marble-rnd/berth-tools:$(DEVTAG)
 
 # the chart into a kubeman worktree: make dev-vendor KUBEMAN=../kubeman-workers
 dev-vendor:
