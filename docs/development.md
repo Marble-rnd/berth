@@ -47,6 +47,27 @@ binary, and run it with `BERTH_BIN=...`. The Mac needs a kubeconfig that reaches
 
 The tests use fake credentials: AWS's documented example key `AKIAIOSFODNN7EXAMPLE` and a `credential_process` that prints it with an expiry.
 
+## Local-first development (until further notice)
+
+Cutting a release for every change was slow, so for now work is local: no release tags, no multi-arch builds, x86 images only. Full CI and
+releases come back later; the workflows are unchanged and still run on main, tags and pull requests.
+
+- **Commit locally.** Push to `main` only at milestones (a push to main starts CI, Release and the overlay build). Between milestones `make wip`
+  pushes HEAD to the `wip` branch as a backup; no workflow runs on it.
+- **Gates before anything reaches a cluster.** `make check` (gofmt, vet, unit tests with -race, helm lint) needs no cluster.
+  `BERTH_CONTEXT=kind-... make check-kind` runs the chart test and the overlay tests on a kind cluster made with `hack/kind-node`.
+- **Dev images.** `make dev-images` builds `berth` and `berth-tools` for linux/amd64, tagged `dev-<commit>` (plus a short hash of uncommitted
+  changes when the tree is dirty: `hack/devtag.sh`). `make dev-push` pushes them to the public packages (log in first:
+  `gh auth token | docker login ghcr.io -u <user> --password-stdin`). They are not scanned or attested, and an arm64 node cannot run them, so arm
+  tiers cannot be tried on a cluster in this mode. Old `dev-*` versions are cleaned up by hand from the package settings now and then.
+- **Chart to kubeman.** `make dev-vendor KUBEMAN=../kubeman-workers` copies the chart into a kubeman worktree, stamped with the dev tag (the chart's
+  default image tags follow it), writes `vendor/charts/berth/.berth-source` (which berth commit, clean or dirty) and checks that kubeman builds and
+  the chart renders with the berth Application's values. It commits nothing and removes nothing (files that only the old copy has are listed for a
+  person to remove). A person reviews the diff and opens the PR; merging deploys, because Argo CD syncs `marble-workers`.
+- **Kind is the main loop;** a real cluster only at milestones, through that PR. Argo CD reverts manual changes (selfHeal).
+- **Going back to releases:** cut a release that contains everything, replace the vendored copy with the released OCI chart (`vendor/update.sh`), and
+  drop the `.berth-source` marker.
+
 ## Things that were learned the hard way
 
 - An exec with none of stdin, stdout and stderr is rejected by the API; `kube.Exec` defaults stdout to a discard writer.

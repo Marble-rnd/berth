@@ -4,7 +4,7 @@ VERSION ?= 0.1.0-dev
 LDFLAGS := -s -w -X github.com/Marble-rnd/berth/internal/cli.Version=$(VERSION)
 PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
-.PHONY: build dist test e2e vet fmt image chart-lint chart-test
+.PHONY: build dist test e2e vet fmt image chart-lint chart-test check check-kind dev-tag dev-images dev-push dev-vendor wip
 build:
 	$(GO) build -o bin/berth ./cmd/berth
 
@@ -38,3 +38,41 @@ chart-test: build
 	$(MAKE) image
 	kind load docker-image berth/berth:dev --name $(patsubst kind-%,%,$(BERTH_CONTEXT))
 	hack/test-chart.sh $(BERTH_CONTEXT)
+
+# ---- local-first development (no releases, x86 only): see docs/development.md
+# make check       everything that needs no cluster: gofmt, vet, unit tests with -race, helm lint
+# make check-kind  the cluster gates, on a fresh kind cluster made with hack/kind-node: BERTH_CONTEXT=kind-... make check-kind
+check:
+	@test -z "$$(gofmt -l cmd internal e2e)" || { echo "gofmt needs to run on:"; gofmt -l cmd internal e2e; exit 1; }
+	$(GO) vet ./... && $(GO) vet -tags e2e ./e2e/
+	$(GO) test -race ./...
+	$(MAKE) chart-lint
+	@echo "check: ok"
+
+check-kind:
+	$(MAKE) chart-test BERTH_CONTEXT=$(BERTH_CONTEXT)
+	$(MAKE) dev-images
+	kind load docker-image berth-tools:$$(hack/devtag.sh) --name $(patsubst kind-%,%,$(BERTH_CONTEXT))
+	TOOLS=berth-tools:$$(hack/devtag.sh) overlay/test/run.sh $(BERTH_CONTEXT)
+
+dev-tag:
+	@hack/devtag.sh
+
+# x86 images tagged with the dev tag: berth (the provisioner) and berth-tools (the overlay)
+dev-images:
+	docker build --platform linux/amd64 -t berth/berth:$$(hack/devtag.sh) -t ghcr.io/marble-rnd/berth:$$(hack/devtag.sh) --build-arg VERSION=$$(hack/devtag.sh) .
+	docker buildx build --platform linux/amd64 --load -t berth-tools:$$(hack/devtag.sh) -t ghcr.io/marble-rnd/berth-tools:$$(hack/devtag.sh) overlay
+
+# pushes them to the public packages as dev-* tags (needs: gh auth token | docker login ghcr.io -u <user> --password-stdin).
+# Old dev-* versions are cleaned up by hand later, from the package settings or the packages API.
+dev-push: dev-images
+	docker push ghcr.io/marble-rnd/berth:$$(hack/devtag.sh)
+	docker push ghcr.io/marble-rnd/berth-tools:$$(hack/devtag.sh)
+
+# the chart into a kubeman worktree: make dev-vendor KUBEMAN=../kubeman-workers
+dev-vendor:
+	hack/vendor-to-kubeman.sh $(KUBEMAN)
+
+# backup without CI: the wip branch triggers no workflow (they run on main, tags and pull requests)
+wip:
+	git push origin HEAD:refs/heads/wip --force-with-lease
