@@ -9,12 +9,16 @@ import (
 	"github.com/Marble-rnd/berth/internal/kube"
 )
 
+// Every script here is POSIX sh and runs as `sh -c` in the lease: an image does not have to have bash (a bare Alpine has none).
 // Detached jobs. State lives in /tmp/berth-jobs/N inside the lease (cmd, pid, out, rc, start). A running job is a registered session, so the
 // lease stays alive for it (within the TTL); keep holds the lease for a while after the job ends so results can be fetched.
 const runScript = `keep=$1; cdir=$2; shift 2
 mkdir -p /tmp/berth-jobs; n=$(( $(cat /tmp/berth-jobs/.n 2>/dev/null || echo 0) + 1 )); echo $n > /tmp/berth-jobs/.n
-d=/tmp/berth-jobs/$n; mkdir -p "$d"; { printf "%q " "$@"; echo; } > "$d/cmd"; date +%s > "$d/start"
-setsid bash -c 'd=$1; keep=$2; cdir=$3; shift 3
+d=/tmp/berth-jobs/$n; mkdir -p "$d"; date +%s > "$d/start"
+# the command as it is shown by berth top: arguments with anything unusual in them are single-quoted (POSIX sh has no printf %q)
+q() { case $1 in ''|*[!A-Za-z0-9_@%+=:,./-]*) printf "'%s' " "$(printf %s "$1" | sed "s/'/'\\\\''/g")" ;; *) printf '%s ' "$1" ;; esac; }
+{ for a in "$@"; do q "$a"; done; echo; } > "$d/cmd"
+setsid sh -c 'd=$1; keep=$2; cdir=$3; shift 3
   echo $$ > "$d/pid"; touch "/tmp/berth-sessions/$$"; trap "rm -f /tmp/berth-sessions/$$" EXIT
   case $cdir in /*) t=$cdir;; *) t=$HOME/$cdir;; esac; cd "$t" 2>/dev/null || { echo "berth: cannot cd to $cdir" > "$d/out"; echo 127 > "$d/rc"; exit; }
   "$@" > "$d/out" 2>&1 < /dev/null; echo $? > "$d/rc"; sleep "$keep"' berth-job "$d" "$keep" "$cdir" "$@" > /dev/null 2>&1 < /dev/null &
@@ -44,10 +48,10 @@ const waitScript = jobSel + `pid=$(cat "$d/pid" 2>/dev/null)
 while [ ! -e "$d/rc" ]; do kill -0 "$pid" 2>/dev/null || { echo "berth: job $j was lost" >&2; exit 125; }; sleep 1; done; exit "$(cat "$d/rc")"`
 
 const killScript = jobSel + `[ -e "$d/rc" ] && { echo "job $j already finished" >&2; exit 0; }
-pid=$(cat "$d/pid"); kill -TERM -- "-$pid" 2>/dev/null; sleep 3; kill -KILL -- "-$pid" 2>/dev/null; [ -e "$d/rc" ] || echo 143 > "$d/rc"; echo "job $j killed" >&2`
+pid=$(cat "$d/pid"); kill -TERM "-$pid" 2>/dev/null; sleep 3; kill -KILL "-$pid" 2>/dev/null; [ -e "$d/rc" ] || echo 143 > "$d/rc"; echo "job $j killed" >&2`
 
 func (m *Manager) script(ctx context.Context, lease, script string, args ...string) (int, error) {
-	cmd := append([]string{sessionBin, "bash", "-c", script, "_"}, args...)
+	cmd := append([]string{sessionBin, "sh", "-c", script, "_"}, args...)
 	return m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: lease, Container: Container, Command: cmd, Stdout: m.Out, Stderr: m.Err})
 }
 
@@ -61,7 +65,7 @@ func (m *Manager) RunJob(ctx context.Context, lease, dir string, keep int, comma
 	}
 	var out strings.Builder
 	args := append([]string{strconv.Itoa(keep), dir}, command...)
-	cmd := append([]string{sessionBin, "bash", "-c", runScript, "_"}, args...)
+	cmd := append([]string{sessionBin, "sh", "-c", runScript, "_"}, args...)
 	code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: lease, Container: Container, Command: cmd, Stdout: &out, Stderr: m.Err})
 	if err != nil {
 		return "", err

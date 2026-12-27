@@ -211,7 +211,7 @@ const countSessions = `n=0; for f in /tmp/berth-sessions/*; do [ -e "$f" ] && ki
 // LiveSessions counts the shells, execs and running jobs of a lease. It answers 1 when it cannot ask, so a lease is never ended by mistake.
 func (m *Manager) LiveSessions(ctx context.Context, name string) int {
 	var out strings.Builder
-	code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: name, Container: Container, Command: []string{"bash", "-c", countSessions}, Stdout: &out})
+	code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: name, Container: Container, Command: []string{"sh", "-c", countSessions}, Stdout: &out})
 	if err != nil || code != 0 {
 		return 1
 	}

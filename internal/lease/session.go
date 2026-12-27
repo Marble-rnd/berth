@@ -25,8 +25,8 @@ const sessionBin = "/opt/berth/berth-session"
 // bannerScript runs in the lease: it prints the mount map (with real sizes from df) and then becomes the session.
 const bannerScript = `echo; echo "── $1"; shift
 printf "  %-34s %-10s %-26s %-36s %s\n" PATH KEEPS WHAT BACKING "USED/SIZE"
-for row in "$@"; do IFS="|" read -r p k w b <<<"$row"
-  u=$(df -h --output=used,size "$p" 2>/dev/null | tail -1 | awk "{print \$1\"/\"\$2}")
+for row in "$@"; do p=${row%%|*}; row=${row#*|}; k=${row%%|*}; row=${row#*|}; w=${row%%|*}; b=${row#*|}
+  u=$(df -P -h "$p" 2>/dev/null | awk 'NR==2 {print $3"/"$2}')
   printf "  %-34s %-10s %-26s %-36s %s\n" "$p" "$k" "$w" "$b" "$u"; done
 echo "  everything else (/, /tmp, installed tools)  ephemeral: lost with the lease"; echo
 exec /opt/berth/berth-session`
@@ -129,7 +129,7 @@ func (m *Manager) Shell(ctx context.Context, lease string, in *os.File, out, err
 			}
 			size = newSizeQueue(rctx, int(in.Fd()))
 		}
-		args := append([]string{"bash", "-c", bannerScript, "_", header(pod)}, mountRows(pod)...)
+		args := append([]string{"sh", "-c", bannerScript, "_", header(pod)}, mountRows(pod)...)
 		o := kube.ExecOptions{Namespace: m.NS, Pod: lease, Container: Container, Command: args, Stdin: in, Stdout: out, Stderr: errw, TTY: tty}
 		if size != nil {
 			o.Size = size
@@ -186,12 +186,15 @@ func (m *Manager) refresh(ctx context.Context, lease, profile string) error {
 	return m.KC.ApplySecret(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "creds-" + lease, Namespace: m.NS}, Data: map[string][]byte{"aws.json": b}})
 }
 
-const upScript = `d=${1/#\~/$HOME}; base=$2; [ -n "$1" ] && [ "$1" != "~" ] || d=$HOME/
-if [ -d "$d" ] || [[ $1 == */ ]]; then mkdir -p "$d" && exec tar -xf - -C "$d" --no-same-owner
+// upScript and downScript are POSIX sh (no [[ ]], no ${x/y/z}, no arrays): they run as `sh -c` in any image. $1 is the path on the lease: a leading ~ is the
+// home, a trailing / says "into this directory".
+const upScript = `case $1 in ""|"~") d=$HOME/ ;; "~/"*) d=$HOME/${1#"~/"} ;; *) d=$1 ;; esac; base=$2
+if [ -d "$d" ] || case $1 in */) true ;; *) false ;; esac; then mkdir -p "$d" && exec tar -xf - -C "$d" --no-same-owner
 else mkdir -p "$(dirname "$d")" || exit 1  # a destination that cannot exist is found before the upload, not after it
 t=$(mktemp -d); tar -xf - -C "$t" --no-same-owner && rm -rf "$d" && mv "$t/$base" "$d"; r=$?; rm -rf "$t"; exit $r; fi`
 
-const downScript = `p=${1/#\~/$HOME}; [ -e "$p" ] || { echo "berth cp: $1: no such file on the lease" >&2; tar -cf - -T /dev/null; exit 3; }
+const downScript = `case $1 in "~") p=$HOME ;; "~/"*) p=$HOME/${1#"~/"} ;; *) p=$1 ;; esac
+[ -e "$p" ] || { echo "berth cp: $1: no such file on the lease" >&2; tar -cf - -T /dev/null; exit 3; }
 shift; p=${p%/}; exec tar -C "$(dirname "$p")" "$@" -cf - "$(basename "$p")"`
 
 // CopyTo copies a local file or directory into a lease. The local side is packed in Go; the lease unpacks with its own tar.
@@ -208,7 +211,7 @@ func (m *Manager) CopyTo(ctx context.Context, lease, src, rpath string, excludes
 	go func() { pw.CloseWithError(tarx.Pack(pw, src, excludes)) }()
 	code, err := m.KC.Exec(ctx, kube.ExecOptions{
 		Namespace: m.NS, Pod: lease, Container: Container,
-		Command: []string{sessionBin, "bash", "-c", upScript, "_", rpath, filepath.Base(filepath.Clean(src))},
+		Command: []string{sessionBin, "sh", "-c", upScript, "_", rpath, filepath.Base(filepath.Clean(src))},
 		Stdin:   pr, Stderr: m.Err,
 	})
 	pr.Close()
@@ -242,7 +245,7 @@ func (m *Manager) CopyFrom(ctx context.Context, lease, rpath, dst string, exclud
 		defer os.RemoveAll(tmp)
 		into = tmp
 	}
-	args := []string{sessionBin, "bash", "-c", downScript, "_", rpath}
+	args := []string{sessionBin, "sh", "-c", downScript, "_", rpath}
 	for _, e := range excludes {
 		args = append(args, "--exclude", e)
 	}

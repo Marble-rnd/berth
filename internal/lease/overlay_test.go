@@ -304,7 +304,7 @@ classes:
 		t.Fatal(err)
 	}
 	human, agent := &Principal{Class: "human", Policy: pol}, &Principal{Class: "agent", Policy: pol}
-	if got, _, err := leaseTools(human, ""); err != nil || strings.Join(got, ",") != "curl,git,jq,nvm,rsync,ssh,uv,yq" {
+	if got, _, err := leaseTools(human, ""); err != nil || strings.Join(got, ",") != "bash,curl,git,jq,micro,nano,nvm,rsync,ssh,uv,vim,yq,zsh" {
 		t.Errorf("human default: %v %v", got, err)
 	}
 	if got, _, err := leaseTools(agent, ""); err != nil || strings.Join(got, ",") != "git" {

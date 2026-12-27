@@ -530,7 +530,7 @@ func TestToolInspect(t *testing.T) {
 			t.Errorf("tool inspect nvm lacks %q:\n%s", want, got)
 		}
 	}
-	if err := m.ToolInspect(context.Background(), "vim"); err == nil || !strings.Contains(err.Error(), "unknown tool vim (tools: git, curl") {
+	if err := m.ToolInspect(context.Background(), "emacs"); err == nil || !strings.Contains(err.Error(), "unknown tool emacs (tools: git, curl") {
 		t.Errorf("unknown tool: %v", err)
 	}
 	m = toolsManager(t, toolPolicy)
