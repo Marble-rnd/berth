@@ -1,0 +1,10 @@
+#!/bin/sh
+# berth tool: vim (installed as vim, vi, view and ex: the Dockerfile fills in the name; vim decides what it is from the name it is run under, which is why
+# libexec/vi, view and ex are links to the real binary). vim finds its runtime files (syntax, indent, file types, colours) from VIMRUNTIME, and without a
+# vimrc of the person's own it loads defaults.vim from there, which turns syntax colouring on. Terminal descriptions: as for bash.
+T=/opt/berth-tools/vim
+TERMINFO_DIRS=${TERMINFO_DIRS:+$TERMINFO_DIRS:}/etc/terminfo:/lib/terminfo:/usr/share/terminfo:$T/share/terminfo; export TERMINFO_DIRS
+VIM=$T/share/vim; export VIM
+for d in "$T"/share/vim/vim[0-9]*; do [ -d "$d" ] && VIMRUNTIME=$d; done
+export VIMRUNTIME
+exec "$T/libexec/@NAME@" "$@"

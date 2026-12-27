@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs in the Alpine builder. Copies git, curl, ssh and rsync out of Alpine with the libraries they need and the musl loader, and makes every ELF file
+# Runs in the Alpine builder. Copies git, curl, ssh, rsync, bash, zsh, nano and vim out of Alpine with the libraries they need and the musl loader, and makes every ELF file
 # relocatable: its interpreter is the loader *inside the same tool directory* at the fixed path the pod mounts it at (/opt/berth-tools/<tool>/lib/ld-musl-*),
 # and its rpath is $ORIGIN-relative. So a tool runs on any image (glibc or musl, any distribution) without touching the image's own libc.
 #   bundle.sh   (no arguments; writes /out/<tool>/...)
@@ -58,6 +58,59 @@ for b in scp sftp; do [ -e "/usr/bin/$b" ] && put ssh "/usr/bin/$b" "libexec/$b"
 
 # --- rsync
 put rsync /usr/bin/rsync bin/rsync
+
+# putso TOOL SRC DEST: a shared object that a program loads itself (a zsh module): installed under /out/TOOL/DEST with its libraries, rpath pointing at the tool's lib/
+putso() {
+  t=$1; src=$2; dest=$3
+  install -D -m0755 "$src" "$OUT/$t/$dest"
+  libs "$t" "$src"
+  patchelf --set-rpath "\$ORIGIN/$(up "$dest")lib" "$OUT/$t/$dest"
+}
+
+# terminfo TOOL: the terminal descriptions a shell or editor needs when the image has no terminfo database (a bare Alpine has none): a short list, found in Alpine's
+# ncurses-terminfo, copied under /out/TOOL/share/terminfo (the wrappers add that directory to TERMINFO_DIRS, after the image's own)
+terminfo() {
+  t=$1
+  for n in xterm xterm-256color xterm-color xterm-16color xterm-direct xterm-kitty screen screen-256color tmux tmux-256color linux vt100 vt220 ansi dumb rxvt rxvt-256color alacritty foot wezterm st-256color; do
+    f=$(find /usr/share/terminfo /etc/terminfo -path "*/$n" \( -type f -o -type l \) 2>/dev/null | head -1)
+    [ -n "$f" ] || continue
+    d="$OUT/$t/share/terminfo/$(basename "$(dirname "$f")")"
+    mkdir -p "$d" && cp -L "$f" "$d/$n"
+  done
+  [ -e "$OUT/$t/share/terminfo/x/xterm-256color" ] || { echo "bundle.sh: no terminfo for xterm-256color" >&2; exit 1; }
+}
+
+# --- bash: a login shell and the scripts' interpreter; readline and ncurses come along
+put bash /bin/bash libexec/bash
+terminfo bash
+
+# --- zsh: the binary, its modules (loaded with dlopen: each gets its libraries and an rpath to the tool's lib/) and its functions (completion, prompts)
+put zsh /bin/zsh libexec/zsh
+zv=$(ls /usr/lib/zsh)
+find "/usr/lib/zsh/$zv" -name '*.so' | while read -r m; do
+  rel=${m#/usr/lib/zsh/$zv/}
+  putso zsh "$m" "lib/zsh/$zv/$rel"
+done
+mkdir -p "$OUT/zsh/share/zsh" && cp -a "/usr/share/zsh/$zv" "$OUT/zsh/share/zsh/"
+terminfo zsh
+
+# --- nano: the binary and its syntax files (a separate Alpine package)
+put nano /usr/bin/nano libexec/nano
+mkdir -p "$OUT/nano/share/nano" && cp /usr/share/nano/*.nanorc "$OUT/nano/share/nano/"
+terminfo nano
+
+# --- vim: the binary (vi, view and ex are links to it: vim decides what it is from its name) and the runtime files it needs for syntax, indent and file types,
+# without the documentation, tutor, translations, spelling and printing files, which are most of the size
+put vim /usr/bin/vim libexec/vim
+for n in vi view ex; do ln -s vim "$OUT/vim/libexec/$n"; done
+vv=$(ls /usr/share/vim)
+mkdir -p "$OUT/vim/share/vim/$vv" "$OUT/vim/share/licenses"
+for f in "/usr/share/vim/$vv"/*; do
+  case "$(basename "$f")" in doc|tutor|lang|spell|print|tools|bitmaps) continue ;; esac
+  cp -a "$f" "$OUT/vim/share/vim/$vv/"
+done
+cp "/usr/share/vim/$vv/doc/uganda.txt" "$OUT/vim/share/licenses/vim-license.txt"
+terminfo vim
 
 # a loader and libstdc++/libgcc for node: the unofficial musl builds of Node (what nvm installs on Alpine) link them dynamically and Alpine's base has neither
 mkdir -p "$OUT/nvm/lib"

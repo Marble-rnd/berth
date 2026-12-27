@@ -2,6 +2,7 @@
 # /tools/<name>; the pod mounts the ones the lease asked for at /opt/berth-tools/<name> (an image volume with a subPath each), so a lease sees only its own.
 # Every tool runs on glibc and on musl images, without anything from the image: the programs that need libraries (git, curl, ssh, rsync) are the Alpine
 # (musl) builds copied out with their libraries and the musl loader and made relocatable (scripts/bundle.sh); the rest are static binaries.
+# That covers git, curl, ssh, rsync and the shells and editors (bash, zsh, nano, vim: with their terminfo and runtime files); micro is a static Go binary.
 # Build context is this directory:  docker build -t berth-toolbox toolbox/   (add --build-arg STRICT_PINS=0 to try a new version: see versions.env)
 # Contract and layout: docs/toolbox.md. Licences and sources: share/licenses/NOTICE inside the image.
 
@@ -25,16 +26,19 @@ set -euo pipefail
   get "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${ARCH_GO}.tar.gz" "$(pin GH_SHA256)" gh.tgz
   get "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${ARCH_GO}/kubectl" "$(pin KUBECTL_SHA256)" kubectl
   get "https://github.com/nvm-sh/nvm/archive/refs/tags/${NVM_VERSION}.tar.gz" "${NVM_SHA256}" nvm.tgz
-  mkdir -p /out/jq/bin /out/yq/bin /out/uv/bin /out/gh/bin /out/kubectl/bin /out/nvm/share
+  case "$TARGETARCH" in amd64) MICRO_ASSET=linux64-static ;; arm64) MICRO_ASSET=linux-arm64 ;; esac
+  get "https://github.com/zyedidia/micro/releases/download/v${MICRO_VERSION}/micro-${MICRO_VERSION}-${MICRO_ASSET}.tar.gz" "$(pin MICRO_SHA256)" micro.tgz
+  mkdir -p /out/jq/bin /out/yq/bin /out/uv/bin /out/gh/bin /out/kubectl/bin /out/nvm/share /out/micro/bin /out/micro/share/licenses
   install -m0755 jq /out/jq/bin/jq
   install -m0755 yq /out/yq/bin/yq
   install -m0755 kubectl /out/kubectl/bin/kubectl
   tar xzf uv.tgz && install -m0755 "uv-${UVARCH}-unknown-linux-musl/uv" "uv-${UVARCH}-unknown-linux-musl/uvx" /out/uv/bin/
   tar xzf gh.tgz && install -m0755 "gh_${GH_VERSION}_linux_${ARCH_GO}/bin/gh" /out/gh/bin/gh
+  tar xzf micro.tgz && m="micro-${MICRO_VERSION}" && install -m0755 "$m/micro" /out/micro/bin/micro && install -m0644 "$m/LICENSE" "$m/LICENSE-THIRD-PARTY" /out/micro/share/licenses/
   tar xzf nvm.tgz && d="nvm-${NVM_VERSION#v}" && mkdir -p /out/nvm/share/nvm && install -m0644 "$d/nvm.sh" "$d/LICENSE.md" /out/nvm/share/nvm/ && install -m0755 "$d/nvm-exec" /out/nvm/share/nvm/
 EOF
 
-# --- the programs that come from Alpine, made relocatable
+# --- the programs that come from Alpine (git, curl, ssh, rsync, bash, zsh, nano, vim), made relocatable
 FROM base AS apk
 ARG STRICT_PINS=1
 RUN --mount=type=bind,source=versions.env,target=/v/versions.env <<'EOF'
@@ -42,7 +46,8 @@ RUN --mount=type=bind,source=versions.env,target=/v/versions.env <<'EOF'
 set -eu
   . /v/versions.env
   apk add --no-cache patchelf musl-utils libstdc++ libgcc \
-    "git=${GIT_APK}" "curl=${CURL_APK}" "openssh-client-default=${OPENSSH_APK}" "rsync=${RSYNC_APK}"
+    "git=${GIT_APK}" "curl=${CURL_APK}" "openssh-client-default=${OPENSSH_APK}" "rsync=${RSYNC_APK}" \
+    "bash=${BASH_APK}" "zsh=${ZSH_APK}" "nano=${NANO_APK}" "nano-syntax=${NANO_SYNTAX_APK}" "vim=${VIM_APK}" "vim-common=${VIM_COMMON_APK}" "ncurses-terminfo=${TERMINFO_APK}"
 EOF
 COPY scripts/bundle.sh /usr/local/bin/bundle.sh
 RUN mkdir -p /out/share/licenses && sh /usr/local/bin/bundle.sh \
@@ -63,15 +68,22 @@ COPY wrappers/git /tools/git/bin/git
 COPY wrappers/curl /tools/curl/bin/curl
 COPY wrappers/scp wrappers/sftp /tools/ssh/bin/
 COPY scripts/nvm /tools/nvm/bin/nvm
+COPY wrappers/bash /tools/bash/bin/bash
+COPY wrappers/zsh /tools/zsh/bin/zsh
+COPY wrappers/nano /tools/nano/bin/nano
+COPY wrappers/vim /tmp/vim-wrapper
+COPY files/zsh/ /tools/zsh/share/zdotdir/
+COPY files/nano/nanorc /tools/nano/share/nano/nanorc
 COPY env/ /tmp/env/
 RUN set -eu; for t in /tmp/env/*.sh; do n=$(basename "$t" .sh); [ -d "/tools/$n" ] && install -m0644 "$t" "/tools/$n/env.sh"; done; \
-    chmod 0755 /tools/git/bin/git /tools/curl/bin/curl /tools/ssh/bin/scp /tools/ssh/bin/sftp /tools/nvm/bin/nvm; \
+    chmod 0755 /tools/git/bin/git /tools/curl/bin/curl /tools/ssh/bin/scp /tools/ssh/bin/sftp /tools/nvm/bin/nvm /tools/bash/bin/bash /tools/zsh/bin/zsh /tools/nano/bin/nano; \
+    mkdir -p /tools/vim/bin; for n in vim vi view ex; do sed "s/@NAME@/$n/" /tmp/vim-wrapper > "/tools/vim/bin/$n"; chmod 0755 "/tools/vim/bin/$n"; done; \
     ls /tools
 COPY NOTICE /tools/NOTICE
 COPY licenses /tools/licenses
 
 FROM scratch
 LABEL org.opencontainers.image.source="https://github.com/Marble-rnd/berth" \
-      org.opencontainers.image.description="berth-toolbox: git, curl, ssh, rsync, jq, yq, nvm, uv, gh and kubectl, mounted into a lease on request" \
-      org.opencontainers.image.licenses="Apache-2.0 AND GPL-2.0-only AND GPL-2.0-or-later AND MIT AND BSD-2-Clause AND BSD-3-Clause AND ISC AND curl"
+      org.opencontainers.image.description="berth-toolbox: git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim, gh and kubectl, mounted into a lease on request" \
+      org.opencontainers.image.licenses="Apache-2.0 AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-or-later AND Vim AND MIT AND BSD-2-Clause AND BSD-3-Clause AND ISC AND curl"
 COPY --from=assemble /tools /tools

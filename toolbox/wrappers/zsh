@@ -1,0 +1,11 @@
+#!/bin/sh
+# berth tool: zsh. The real binary is libexec/zsh. Its modules and functions live under the tool's own directory, and zsh only finds them through
+# module_path and fpath, which it cannot take from the environment: so it is started with ZDOTDIR pointing at the tool's startup shim (share/zdotdir/.zshenv).
+# The shim sets the two paths, puts ZDOTDIR back to where the person's own startup files are (BERTH_ZUSER), and runs them. See docs/toolbox.md.
+T=/opt/berth-tools/zsh
+TERMINFO_DIRS=${TERMINFO_DIRS:+$TERMINFO_DIRS:}/etc/terminfo:/lib/terminfo:/usr/share/terminfo:$T/share/terminfo; export TERMINFO_DIRS
+# a zsh started from one of ours inherits our directories: the person's own is the one before
+case "${ZDOTDIR:-}" in "$T"/share/*) ZDOTDIR=${BERTH_ZUSER:-$HOME} ;; esac
+BERTH_ZUSER=${ZDOTDIR:-$HOME}; export BERTH_ZUSER
+ZDOTDIR=$T/share/zdotdir; export ZDOTDIR
+exec "$T/libexec/zsh" "$@"

@@ -1,0 +1,2 @@
+# berth tool nano: used when you have no ~/.nanorc (a lease's image has no /etc/nanorc). nano's defaults, plus syntax colours.
+include "/opt/berth-tools/nano/share/nano/*.nanorc"

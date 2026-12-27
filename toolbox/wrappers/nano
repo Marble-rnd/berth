@@ -1,0 +1,10 @@
+#!/bin/sh
+# berth tool: nano. The real binary is libexec/nano. nano gets its settings (and its syntax colours) from /etc/nanorc and ~/.nanorc; a lease's image has no
+# /etc/nanorc, so unless the person has an rc file of their own this passes the tool's, which includes the syntax files. (A person with their own file can
+# add:  include "/opt/berth-tools/nano/share/nano/*.nanorc"  to it.) Terminal descriptions: as for bash.
+T=/opt/berth-tools/nano
+TERMINFO_DIRS=${TERMINFO_DIRS:+$TERMINFO_DIRS:}/etc/terminfo:/lib/terminfo:/usr/share/terminfo:$T/share/terminfo; export TERMINFO_DIRS
+if [ ! -e "${HOME:-/nonexistent}/.nanorc" ] && [ ! -e "${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/nano/nanorc" ]; then
+  set -- --rcfile="$T/share/nano/nanorc" "$@"
+fi
+exec "$T/libexec/nano" "$@"

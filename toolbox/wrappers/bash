@@ -1,0 +1,7 @@
+#!/bin/sh
+# berth tool: bash. The real binary is libexec/bash (it comes with readline and its own libraries); this tells it where the terminal descriptions are.
+# A bare Alpine has no terminfo database, and without one readline falls back to a dumb terminal (no line editing, no history keys). The image's own
+# directories are searched first, then the few entries the tool carries.
+T=/opt/berth-tools/bash
+TERMINFO_DIRS=${TERMINFO_DIRS:+$TERMINFO_DIRS:}/etc/terminfo:/lib/terminfo:/usr/share/terminfo:$T/share/terminfo; export TERMINFO_DIRS
+exec "$T/libexec/bash" "$@"

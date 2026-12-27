@@ -28,12 +28,17 @@ var Tools = []ToolDef{
 	{Name: "yq", Description: "yq, a YAML processor (mikefarah/yq)", Version: "4.55.1"},
 	{Name: "nvm", Description: "nvm: install and switch Node.js versions (in your home; node, npm and npx are found by every command after nvm install)", Version: "0.42.0", Requires: []string{"curl"}},
 	{Name: "uv", Description: "uv and uvx: Python versions, virtual environments and packages (in your home)", Version: "0.14.0"},
+	{Name: "bash", Description: "bash, the shell: berth exec LEASE bash -l (an interactive berth exec opens bash when the lease has it)", Version: "5.2.37"},
+	{Name: "zsh", Description: "zsh, with its modules and functions: berth exec LEASE zsh -l (no new-user questions on a home without ~/.zshrc)", Version: "5.9"},
+	{Name: "micro", Description: "micro, a small editor with familiar keys (Ctrl-S saves, Ctrl-Q quits)", Version: "2.0.15"},
+	{Name: "nano", Description: "nano, with syntax colours", Version: "8.4"},
+	{Name: "vim", Description: "vim, with its runtime files and syntax colours; also vi, view and ex", Version: "9.1.1566"},
 	{Name: "gh", Description: "GitHub CLI", Version: "2.108.0"},
 	{Name: "kubectl", Description: "kubectl", Version: "1.38.0"},
 }
 
 // DefaultTools are on in a lease that does not ask for others, unless the policy changes it (tools.default).
-var DefaultTools = []string{"git", "curl", "ssh", "rsync", "jq", "yq", "nvm", "uv"}
+var DefaultTools = []string{"git", "curl", "ssh", "rsync", "jq", "yq", "nvm", "uv", "bash", "zsh", "micro", "nano", "vim"}
 
 // ToolName is what a tool may be called (the names are fixed by the image, so this only guards against junk in a policy).
 var ToolName = TierName

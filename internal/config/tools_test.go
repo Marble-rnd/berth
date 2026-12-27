@@ -52,8 +52,8 @@ func TestResolveToolsRefusals(t *testing.T) {
 	all := sortedCopy(ToolNames())
 	restricted := []string{"curl", "git"}
 	for spec, want := range map[string]string{
-		"git,vim":      `unknown tool "vim"`,
-		"+vim":         `unknown tool "vim"`,
+		"git,emacs":    `unknown tool "emacs"`,
+		"+emacs":       `unknown tool "emacs"`,
 		"git,+gh":      "mixes a list",
 		",":            "names no tool",
 		"aws":          `unknown tool "aws"`,
@@ -168,7 +168,7 @@ func TestLintTools(t *testing.T) {
 	has("overlay: {image: o:1, mode: copy}\ntoolbox: {image: t:1}\n", "overlay.mode must be volume")
 	has("overlay: {image: o:1}\ntoolbox: {}\n", "toolbox.image must be")
 	has("overlay: {image: o:1}\ntoolbox: {image: t:1, mode: x}\n", "unknown key 'toolbox.mode'")
-	has(good+"defaults: {tools: {allowed: [git, vim]}}\n", "unknown tool 'vim'")
+	has(good+"defaults: {tools: {allowed: [git, emacs]}}\n", "unknown tool 'emacs'")
 	has(good+"defaults: {tools: {default: [aws]}}\n", "unknown tool 'aws'")
 	has(good+"defaults: {tools: {allowed: [git], default: [git, uv]}}\n", "defaults.tools.default lists 'uv', which is not in defaults.tools.allowed")
 	has(good+"defaults: {tools: {alowed: [git]}}\n", "unknown key 'defaults.tools.alowed'")
@@ -201,6 +201,7 @@ func TestToolVersionsMatchTheToolbox(t *testing.T) {
 	plain := func(key string) string { return strings.TrimPrefix(env[key], "v") }
 	want := map[string]string{
 		"git": apk("GIT_APK"), "curl": apk("CURL_APK"), "ssh": apk("OPENSSH_APK"), "rsync": apk("RSYNC_APK"),
+		"bash": apk("BASH_APK"), "zsh": apk("ZSH_APK"), "nano": apk("NANO_APK"), "vim": apk("VIM_APK"), "micro": plain("MICRO_VERSION"),
 		"jq": plain("JQ_VERSION"), "yq": plain("YQ_VERSION"), "nvm": plain("NVM_VERSION"), "uv": plain("UV_VERSION"),
 		"gh": plain("GH_VERSION"), "kubectl": plain("KUBECTL_VERSION"),
 	}
