@@ -70,6 +70,8 @@ func TestShellChoice(t *testing.T) {
 		t.Errorf("passwd shell on a bare alpine = %s", got)
 	}
 	contains(t, must(t, berth(nil, "", "info"), "info").out, "Shell:       bash when the lease has it, else sh", "info says the default")
+	// the policy's quota is three pods: end each lease when its checks are done
+	must(t, berth(nil, "", "down", "sh-def", "sh-none"), "down the first two")
 
 	// shell: zsh in the config: a login zsh from the toolbox, with the tools on PATH
 	setConfig("shell: zsh\n")
@@ -89,15 +91,19 @@ func TestShellChoice(t *testing.T) {
 		}
 	}
 
+	must(t, berth(nil, "", "down", "sh-cfg"), "down sh-cfg")
+
 	// the flag beats the config; BERTH_SHELL sits between them
 	must(t, berth(nil, "", "up", "debian13", "--name", "sh-flag", "--shell", "sh", "--no-aws"), "up --shell sh")
 	if got, _ := shellOf(t, "sh-flag"); got != "sh" {
 		t.Errorf("--shell sh over shell: zsh gave %s", got)
 	}
+	must(t, berth(nil, "", "down", "sh-flag"), "down sh-flag")
 	must(t, berth([]string{"BERTH_SHELL=bash"}, "", "up", "debian13", "--name", "sh-env", "--no-aws"), "up with BERTH_SHELL")
 	if got, _ := shellOf(t, "sh-env"); got != "bash" {
 		t.Errorf("BERTH_SHELL=bash over shell: zsh gave %s", got)
 	}
+	must(t, berth(nil, "", "down", "sh-env"), "down sh-env")
 
 	// a shell the lease does not have: berth up says what to expect, and the shell says it was not honored
 	r := must(t, berth(nil, "", "up", "alpine322", "--name", "sh-gone", "--tools", "git", "--shell", "zsh", "--no-aws"), "up alpine322 --tools git --shell zsh")
