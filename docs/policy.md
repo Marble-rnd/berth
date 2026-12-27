@@ -63,11 +63,11 @@ An **image** is what people start: a name, a pinned reference, the tier `berth u
 
 ```yaml
 images:
-  node26: {image: "public.ecr.aws/docker/library/node:26-trixie@sha256:92161bd4...", tier: x86-4, tiers: [x86-4, arm-4]}
-  py311:  {image: "public.ecr.aws/docker/library/python:3.11-trixie@sha256:451ded09...", tier: x86-4, tiers: [x86-4, arm-4]}
+  debian13:  {image: "public.ecr.aws/docker/library/debian:13@sha256:db311a28...", tier: x86-4, tiers: [x86-4, arm-4]}
+  alpine322: {image: "public.ecr.aws/docker/library/alpine:3.22@sha256:49340b34...", tier: x86-4, tiers: [x86-4, arm-4]}
 ```
 
-- `berth up node26` starts the image in its own `tier`. `berth up node26 --tier arm-4` picks another tier from its `tiers:` list; a tier that is not in the
+- `berth up debian13` starts the image in its own `tier`. `berth up debian13 --tier arm-4` picks another tier from its `tiers:` list; a tier that is not in the
   list is refused, and the message lists the ones that are. An unknown image name is refused too, with the list of images.
 - `tier` is required and must be in `tiers`. `tiers` lists only tiers that exist. `berth admin policy check` warns about every mistake of this kind.
 - A class may be limited to some images with `allowed_images` (a class, or `defaults`; a class's list replaces the one in `defaults`; no list means every
@@ -87,6 +87,10 @@ because a toleration of its own would let it land on any tainted pool. It may no
 
 `overlay:` (top level) turns on the overlay: `image` is the berth-tools image and `mode` is `volume` (default) or `copy`. With it a lease runs the person's own
 image with berth's tools added at start; without it the image must have berth baked in. See [overlay.md](overlay.md).
+
+`toolbox:` (top level) turns on the tools: `image` is the berth-toolbox image (needs `overlay:` in volume mode). `tools:` (in `defaults` or a class, not a tier) is
+`{allowed: [...], default: [...]}`: the tools a class may ask for with `berth up --tools`, and the ones a lease gets when it asks for nothing; the class's value wins over `defaults`,
+each of the two separately, and absent means every tool and the default set (git, curl, ssh, rsync, jq, yq, nvm, uv). See [toolbox.md](toolbox.md).
 
 `sudo: allow | deny` (in `defaults` or in a class, not in a tier) says whether leases of a class may ask for sudo with `berth up --sudo`. The class's value
 wins over `defaults`; the default is `deny`, for humans and agents alike. It needs the overlay.

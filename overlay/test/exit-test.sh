@@ -49,6 +49,38 @@ if command -v script >/dev/null 2>&1; then
 else
   printf 'SKIP  interactive login shell on a pty (no `script` here)\n'
 fi
+# The toolbox (docs/toolbox.md): TOOLSET is what the pod asked for (volume mode). Run through berth-session (what berth exec does), in a login shell, and on a pty.
+if [ -n "${TOOLSET:-}" ]; then
+  has() { case ",$TOOLSET," in *",$1,"*) return 0;; esac; return 1; }
+  t "tools: each asked-for tool is on PATH from /opt/berth-tools, and read-only" sh -c '
+    for n in $(echo "'"$TOOLSET"'" | tr , " "); do
+      b=$(ls /opt/berth-tools/$n/bin | head -1); r=$(command -v "$b") || { echo "$b not found"; exit 1; }
+      case $r in /opt/berth-tools/$n/bin/*|$NVM_DIR/current/bin/*) ;; *) echo "$b is $r"; exit 1;; esac
+    done
+    ! (: > /opt/berth-tools/$(echo "'"$TOOLSET"'" | cut -d, -f1)/x) 2>/dev/null'
+  t "tools: only the asked-for tools are there" sh -c 'for d in /opt/berth-tools/*; do n=$(basename $d); case ",'"$TOOLSET"'," in *",$n,"*) ;; *) echo "unexpected $n"; exit 1;; esac; done'
+  has git && {
+    t "tools: git clone over https works (a CA bundle the image may not have)" sh -c 'rm -rf /tmp/rp && git clone -q --depth 1 https://github.com/Marble-rnd/berth /tmp/rp && git -C /tmp/rp log -1 --format=%h | grep -q .'
+    t "tools: git commit" sh -c 'cd /tmp && rm -rf gx && git init -q gx && cd gx && git -c user.name=a -c user.email=a@b commit -q --allow-empty -m x && git log --oneline | grep -q x'
+    lt "tools: a login shell finds git" 'command -v git | grep -q /opt/berth-tools/git/bin/git && git --version'
+  }
+  has curl && t "tools: curl https" sh -c 'curl -sS -o /dev/null -w "%{http_code}" https://example.com | grep -q 200'
+  has ssh && t "tools: ssh, ssh-keygen and scp (which finds ssh)" sh -c 'ssh -V 2>&1 | grep -q OpenSSH && ssh-keygen -q -t ed25519 -N "" -f /tmp/k && scp 2>&1 | head -1 | grep -qi usage'
+  has rsync && t "tools: rsync between two directories" sh -c 'rm -rf /tmp/rs1 /tmp/rs2 && mkdir -p /tmp/rs1/d && echo x > /tmp/rs1/d/f && rsync -a /tmp/rs1/ /tmp/rs2/ && cat /tmp/rs2/d/f | grep -q x'
+  has jq && t "tools: jq" sh -c 'echo "{\"a\":1}" | jq -e ".a == 1" >/dev/null'
+  has yq && t "tools: yq" sh -c 'echo "a: 1" | yq -e ".a == 1" >/dev/null'
+  has nvm && {
+    t "tools: berth exec nvm install (nvm is a function; the launcher runs it)" sh -c 'nvm install --lts >/tmp/nvm.out 2>&1 || { tail -5 /tmp/nvm.out; exit 1; }; nvm --version'
+    t "tools: node and npm are found by a later command (not the shell that ran nvm)" sh -c 'node -v | grep -q "^v" && npm -v | grep -q . && node -e "console.log(6*7)" | grep -q 42'
+    lt "tools: a login shell finds node after nvm install" 'node -v | grep -q "^v"'
+  }
+  has uv && t "tools: uv python install, venv and pip install" sh -c 'cd /tmp && rm -rf uvt && mkdir uvt && cd uvt && uv python install 3.12 -q && uv venv -q --python 3.12 v && uv pip install -q --python v/bin/python six && v/bin/python -c "import six"'
+  if command -v script >/dev/null 2>&1 && has nvm; then
+    out=$(printf 'type nvm | head -1\nnode -v\nexit\n' | timeout 120 script -qec "kubectl --context $CTX -n $NS exec -it $p -c main -- $lsh -l" /dev/null 2>&1 | tr -d '\r')
+    if printf '%s' "$out" | grep -qi 'function' && printf '%s' "$out" | grep -Eq 'v[0-9]+\.[0-9]+\.[0-9]+'; then printf 'PASS  %s\n' "tools: an interactive login shell has the nvm function and the installed node"
+    else printf 'FAIL  %s\n        %s\n' "tools: an interactive login shell has the nvm function and the installed node" "$(printf '%s' "$out" | tail -5 | tr '\n' '|' | cut -c1-400)"; fails=$((fails+1)); fi
+  fi
+fi
 if [ "$sudo" = 1 ]; then
   t "sudo works when the lease is allowed it (uid 0, can write /etc)" sh -c 'test "$(sudo id -u)" = 0 && sudo sh -c ": >> /etc/hosts"'
 else

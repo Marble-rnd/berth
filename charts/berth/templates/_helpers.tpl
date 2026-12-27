@@ -214,3 +214,33 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 {{- end -}}
 {{- $list | toJson -}}
 {{- end -}}
+
+{{/* berth.toolNames: the tools the toolbox image holds (keep in step with config.Tools; a Go test compares them). */}}
+{{- define "berth.toolNames" -}}
+{{- list "curl" "git" "gh" "jq" "kubectl" "nvm" "rsync" "ssh" "uv" "yq" | sortAlpha | toJson -}}
+{{- end -}}
+
+{{/* berth.toolboxImage: the berth-toolbox image when tools are on, "" when they are off. Tools are image volumes mounted into an overlay lease, so
+     they need the overlay on, in volume mode. toolbox.image empty means the one released with this chart. */}}
+{{- define "berth.toolboxImage" -}}
+{{- if .Values.toolbox.enabled -}}
+{{- if not .Values.overlay.enabled -}}{{- fail "toolbox.enabled needs overlay.enabled: tools are mounted into an overlay lease" -}}{{- end -}}
+{{- if ne (.Values.overlay.mode | default "volume") "volume" -}}{{- fail "toolbox.enabled needs overlay.mode volume: tools are image volumes" -}}{{- end -}}
+{{- .Values.toolbox.image | default (printf "ghcr.io/marble-rnd/berth-toolbox:%s" .Chart.AppVersion) -}}
+{{- end -}}
+{{- end -}}
+
+{{/* berth.toolsAllowed: the tools a class may ask for, as a JSON list: classes.C.tools.allowed > defaults.tools.allowed > every tool. Names are checked. */}}
+{{- define "berth.toolsAllowed" -}}
+{{- $p := .root.Values.policy | default dict -}}
+{{- $names := include "berth.toolNames" .root | fromJsonArray -}}
+{{- $list := $names -}}
+{{- $d := ($p.defaults | default dict).tools | default dict -}}
+{{- if $d.allowed -}}{{- $list = $d.allowed -}}{{- end -}}
+{{- if ne .class "*" -}}
+{{- $c := (get ($p.classes | default dict) .class | default dict).tools | default dict -}}
+{{- if $c.allowed -}}{{- $list = $c.allowed -}}{{- end -}}
+{{- end -}}
+{{- range $t := $list -}}{{- if not (has $t $names) -}}{{- fail (printf "policy tools: unknown tool %q (tools: %s)" $t (join ", " $names)) -}}{{- end -}}{{- end -}}
+{{- $list | sortAlpha | toJson -}}
+{{- end -}}

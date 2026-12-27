@@ -7,8 +7,11 @@ tiers:
   4cores:  {cpu: 3500m, memory: 6Gi}
   16cores: {cpu: "15",  memory: 26Gi}
 images:
-  debian13: {image: "docker.io/library/debian:13", tier: tiny, tiers: [tiny, 4cores, 16cores]}
-  node26:   {image: "docker.io/library/node:26-trixie", tier: 4cores, tiers: [4cores, 16cores]}
+  debian13:  {image: "docker.io/library/debian:13", tier: tiny, tiers: [tiny, 4cores, 16cores]}
+  alpine322: {image: "docker.io/library/alpine:3.22", tier: 4cores, tiers: [4cores, 16cores]}
+# git, curl, nvm, uv and the rest come from the toolbox, not from the image (docs/toolbox.md); the overlay brings rootless Docker
+overlay: {image: "ghcr.io/marble-rnd/berth-tools:0.2.0"}
+toolbox: {image: "ghcr.io/marble-rnd/berth-toolbox:0.2.0"}
 defaults:
   grace: 30s            # wait after the last shell closes
   idle: 5m              # wait for the first shell
@@ -17,6 +20,7 @@ defaults:
   max_idle: 30m
   max_ttl: 12h
   quota: { pods: 3, cpu: 32, memory: 64Gi, storage: 100Gi }
+  tools: { default: [git, curl, ssh, rsync, jq, yq, nvm, uv] }   # what a lease gets with no --tools (this is also the built-in default)
   tiers:
     16cores: { ttl: 4h, max_ttl: 8h }          # the expensive tier: shorter by default
 classes:
@@ -29,7 +33,8 @@ classes:
     max_idle: 5m
     max_ttl: 2h
     allowed_tiers: [4cores, 16cores]             # agents never get the tiny tier
-    allowed_images: [node26]                     # and only this image
+    allowed_images: [alpine322]                  # and only this image
+    tools: { allowed: [git, curl, jq, yq], default: [git] }   # and a short list of tools
     quota: { pods: 10, cpu: 64, memory: 128Gi, storage: 50Gi }
     tiers:
       16cores: { ttl: 30m, max_ttl: 1h }

@@ -3,6 +3,15 @@
 # This is what a person's PATH is built here: bin (docker, sudo) first, then the image's own PATH, then the busybox applets. libexec is not on it.
 R=${BERTH_RO:-/opt/berth}
 PATH="/opt/berth/bin:$R/bin:$PATH:/opt/berth/sbin"; export PATH
+# the tools this lease asked for (docs/toolbox.md): each is mounted at /opt/berth-tools/NAME, so only the lease's own are there. Their bin goes before the
+# image's own PATH (a lease gets the tool it asked for, whatever the image has), and a tool's env.sh adds what it needs (nvm's directory, uv's settings).
+for _t in /opt/berth-tools/*; do
+  [ -d "$_t/bin" ] || continue
+  case ":$PATH:" in *":$_t/bin:"*) ;; *) PATH="$_t/bin:$PATH" ;; esac
+done
+export PATH
+for _t in /opt/berth-tools/*; do [ -r "$_t/env.sh" ] && . "$_t/env.sh"; done
+unset _t
 : "${XDG_RUNTIME_DIR:=/tmp/xdg}"; export XDG_RUNTIME_DIR DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
 # a minimal image has no CA bundle, and the docker CLI (buildx fetches registry tokens itself) is a Go program that reads this
 [ -s /etc/ssl/certs/ca-certificates.crt ] || export SSL_CERT_FILE=$R/etc/ssl/ca-certificates.crt

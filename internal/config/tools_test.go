@@ -217,3 +217,26 @@ func TestToolVersionsMatchTheToolbox(t *testing.T) {
 		}
 	}
 }
+
+// The chart validates tool names against its own list (berth.toolNames in _helpers.tpl): it has to be the catalogue.
+func TestChartKnowsTheSameTools(t *testing.T) {
+	raw, err := os.ReadFile("../../charts/berth/templates/_helpers.tpl")
+	if err != nil {
+		t.Skip("chart not found")
+	}
+	s := string(raw)
+	i := strings.Index(s, `define "berth.toolNames"`)
+	if i < 0 {
+		t.Fatal("berth.toolNames is missing from the chart helpers")
+	}
+	line := s[i:]
+	line = line[strings.Index(line, "list "):]
+	line = line[:strings.Index(line, "|")]
+	var chart []string
+	for _, f := range strings.Fields(line)[1:] {
+		chart = append(chart, strings.Trim(f, `"`))
+	}
+	if !reflect.DeepEqual(sortedCopy(chart), sortedCopy(ToolNames())) {
+		t.Errorf("the chart's tools %v differ from the client's catalogue %v", sortedCopy(chart), sortedCopy(ToolNames()))
+	}
+}

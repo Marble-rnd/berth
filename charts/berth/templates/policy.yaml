@@ -15,6 +15,11 @@
 {{- if $ov }}
 {{- $_ := set $policy "overlay" (dict "image" $ov "mode" (.Values.overlay.mode | default "volume")) }}
 {{- end }}
+{{- /* The toolbox: tools mounted into a lease from the berth-toolbox image. */}}
+{{- $tb := include "berth.toolboxImage" . }}
+{{- if $tb }}
+{{- $_ := set $policy "toolbox" (dict "image" $tb) }}
+{{- end }}
 {{- $tun := include "berth.tunPath" . }}
 {{- if $tun }}
 {{- $_ := set $policy "tun_path" $tun }}

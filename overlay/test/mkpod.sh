@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 # usage: mkpod.sh NAME IMAGE [sudo(0|1)]   -> a lease-shaped pod on stdout, the way the client will build it with the overlay
-#   env: NOPROFILE=1 leaves out the /etc/profile.d mount (to show that the login-shell checks fail without it), NS (default berth-overlay-test), TOOLS (the berth-tools image), MODE (copy|volume), TUNPATH (default /dev/net/tun), NODESELECTOR (yaml map)
+#   env: TOOLBOX (the berth-toolbox image) and TOOLSET (comma-separated tool names): mount those tools from it, volume mode only; NOPROFILE=1 leaves out the /etc/profile.d mount (to show that the login-shell checks fail without it), NS (default berth-overlay-test), TOOLS (the berth-tools image), MODE (copy|volume), TUNPATH (default /dev/net/tun), NODESELECTOR (yaml map)
 ns=${NS:-berth-overlay-test}; tools=${TOOLS:-berth-tools:dev}; tun=${TUNPATH:-/dev/net/tun}; name=$1; image=$2; sudo=${3:-0}; mode=${MODE:-copy}
 if [ "$mode" = volume ]; then ro=/opt/berth-ro/bundle; else ro=/opt/berth; fi
+toolmounts=""; toolvol=""
+if [ -n "${TOOLSET:-}" ]; then
+  toolvol="  - {name: toolbox, image: {reference: ${TOOLBOX:-berth-toolbox:dev}, pullPolicy: IfNotPresent}}"
+  for t in ${TOOLSET//,/ }; do toolmounts="$toolmounts    - {name: toolbox, mountPath: /opt/berth-tools/$t, subPath: tools/$t, readOnly: true}"$'\n'; done
+fi
 cat <<Y
 apiVersion: v1
 kind: Pod
-metadata: {name: $name, namespace: $ns, labels: {app: berth-overlay-test}}
+metadata: {name: $name, namespace: $ns, labels: {app: berth-overlay-test}$( [ -n "${TOOLSET:-}" ] && echo ", annotations: {berth/tools: \"$TOOLSET\"}" )}
 spec:
   hostUsers: false
 $( [ -n "${NODESELECTOR:-}" ] && echo "  nodeSelector: $NODESELECTOR" )
@@ -64,6 +69,7 @@ $( [ "$mode" = volume ] && echo "    - {name: tools, mountPath: /opt/berth-ro, r
     - {name: etc-overlay, mountPath: /etc/subuid, subPath: subuid}
     - {name: etc-overlay, mountPath: /etc/subgid, subPath: subgid}
 $( [ -z "${NOPROFILE:-}" ] && echo "    - {name: etc-overlay, mountPath: /etc/profile.d/zz-berth.sh, subPath: zz-berth.sh, readOnly: true}" )
+${toolmounts%$'\n'}
   volumes:
   - {name: berth, emptyDir: {}}
 $( [ "$mode" = volume ] && echo "  - {name: tools, image: {reference: $tools, pullPolicy: IfNotPresent}}" )
@@ -71,4 +77,5 @@ $( [ "$mode" = volume ] && echo "  - {name: tools, image: {reference: $tools, pu
   - {name: home, emptyDir: {}}
   - {name: docker-data, emptyDir: {}}
   - {name: tun, hostPath: {path: $tun, type: CharDevice}}
+${toolvol}
 Y

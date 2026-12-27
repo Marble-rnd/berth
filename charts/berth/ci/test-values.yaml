@@ -35,6 +35,7 @@ policy:
       max_ttl: 2h
       allowed_tiers: [4cores, 16cores]
       allowed_images: [base]
+      tools: {allowed: [git, curl], default: [git]}
       quota: {pods: 10, cpu: 64}
       tiers:
         16cores: {max_ttl: 1h}

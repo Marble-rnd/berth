@@ -260,12 +260,14 @@ kubectl "${ADM[@]}" get clusterrole berth-namespace-jane >/dev/null 2>&1; check 
 
 echo "== the overlay: admission holds a lease to exactly the overlay shape"
 OVIMG=ghcr.io/marble-rnd/berth-tools:test
-helm --kube-context "$CTX" upgrade "$REL" charts/berth -n default --reuse-values --set overlay.enabled=true --set overlay.image="$OVIMG" --set policy.classes.human.sudo=allow >/dev/null; check "the chart upgrades to overlay mode" ok $?
+TBIMG=ghcr.io/marble-rnd/berth-toolbox:test
+helm --kube-context "$CTX" upgrade "$REL" charts/berth -n default --reuse-values --set overlay.enabled=true --set overlay.image="$OVIMG" --set toolbox.enabled=true --set toolbox.image="$TBIMG" --set policy.classes.human.sudo=allow >/dev/null; check "the chart upgrades to overlay mode" ok $?
 for p in $(kubectl --context "$CTX" get validatingadmissionpolicy -l "app.kubernetes.io/instance=$REL" -o name); do
   for i in $(seq 30); do [ "$(kubectl --context "$CTX" get "$p" -o jsonpath='{.status.observedGeneration}' 2>/dev/null)" ] && break; sleep 1; done
 done
 sleep 8
 kubectl "${ADM[@]}" -n berth-system get cm berth-policy -o jsonpath='{.data.policy\.yaml}' | grep -q "image: $OVIMG"; check "the policy the client reads names the overlay image" ok $?
+kubectl "${ADM[@]}" -n berth-system get cm berth-policy -o jsonpath='{.data.policy\.yaml}' | grep -q "image: $TBIMG"; check "the policy the client reads names the toolbox image" ok $?
 ONOSTD='[/opt/berth/libexec/busybox, sh, /opt/berth/libexec/berth-init]'
 # denied by the admission policy AND with this rule's message (so a denial cannot pass for another reason)
 denies_with() { local want=$1 out; shift; out=$(kubectl "$@" create --dry-run=server -f - 2>&1); [ $? -ne 0 ] && grep -q 'ValidatingAdmissionPolicy' <<<"$out" && grep -qF -- "$want" <<<"$out"; }
@@ -274,7 +276,14 @@ denies_with() { local want=$1 out; shift; out=$(kubectl "$@" create --dry-run=se
 opod() { # tier ns sudo(0|1)
   local tier=$1 ns=$2 sudo=$3 oimg=${X_OVIMG:-$OVIMG} main=${X_MAIN:-$ONOSTD} anno=${X_ANNO:-$3}
   local cpu=1 mem=1Gi; [ "$tier" = 4cores ] && { cpu=3; mem=4Gi; }
-  local an=""; [ "$anno" = 1 ] && an=', annotations: {berth/sudo: "true"}'
+  local annos=""; [ "$anno" = 1 ] && annos='berth/sudo: "true"'
+  [ -n "${X_TOOLS:-}" ] && annos="${annos:+$annos, }berth/tools: \"${X_TOOLSANNO:-$X_TOOLS}\""
+  local an=""; [ -n "$annos" ] && an=", annotations: {$annos}"
+  local toolmounts="" toolvol="" t
+  if [ -n "${X_TOOLS:-}" ]; then
+    toolvol="  - {name: toolbox, image: {reference: ${X_TBIMG:-$TBIMG}, pullPolicy: IfNotPresent}}"
+    for t in ${X_TOOLS//,/ }; do toolmounts="$toolmounts    - {name: toolbox, mountPath: /opt/berth-tools/$t, subPath: tools/$t, readOnly: true}"$'\n'; done
+  fi
   local ovenv=${X_OVENV:-"[{name: BERTH_SUDO, value: \"$sudo\"}, {name: BERTH_MODE, value: volume}]"}
   local ovmounts=${X_OVMOUNTS:-"[{name: berth, mountPath: /opt/berth}]"}
   cat <<Y
@@ -323,7 +332,7 @@ ${X_MAINENVFROM:+    envFrom: $X_MAINENVFROM}
     - {name: etc-overlay, mountPath: /etc/subuid, subPath: subuid}
     - {name: etc-overlay, mountPath: /etc/subgid, subPath: subgid}
     - {name: etc-overlay, mountPath: /etc/profile.d/zz-berth.sh, subPath: zz-berth.sh, readOnly: true}
-${X_MAINMOUNTS:-}
+${toolmounts}${X_MAINMOUNTS:-}
     resources: {limits: {cpu: "$cpu", memory: $mem}}
   volumes:
   - {name: berth, emptyDir: {}}
@@ -334,6 +343,7 @@ ${X_MAINMOUNTS:-}
   - {name: gen, emptyDir: {medium: Memory}}
   - {name: tun, hostPath: {path: /dev/net/tun, type: CharDevice}}
   - {name: tools, image: {reference: $OVIMG, pullPolicy: IfNotPresent}}
+${toolvol}
 ${X_VOLS:-}
 Y
 }
@@ -382,6 +392,25 @@ X_VOLS='  - {name: evil, configMap: {name: mine}}' X_MAINMOUNTS='    - {name: ev
 X_MAINMOUNTS='    - {name: etc-overlay, mountPath: /etc/profile.d/evil.sh, subPath: zz-berth.sh, readOnly: true}' opod tiny berth-ann 0 | denies_with "only berth's own /etc files" "${ANN[@]}"; check "refused by admission (/etc/profile.d): the snippet mounted at another path" ok ${PIPESTATUS[1]}
 X_MAINMOUNTS='    - {name: etc-overlay, mountPath: /etc/profile.d/evil.sh, subPath: passwd, readOnly: true}' opod tiny berth-ann 0 | denies_with "only berth's own /etc files" "${ANN[@]}"; check "refused by admission (/etc/profile.d): another etc-overlay file placed there" ok ${PIPESTATUS[1]}
 opod tiny berth-ann 0 | sed 's#subPath: zz-berth.sh, readOnly: true}#subPath: zz-berth.sh}#' | denies_with "only berth's own /etc files" "${ANN[@]}"; check "refused by admission (/etc/profile.d): the snippet mounted writable" ok ${PIPESTATUS[2]}
+
+echo "== the toolbox: tools are mounted one by one, only the ones the class may have"
+# ann is a human (every tool allowed), carol an agent (git and curl only)
+X_TOOLS=git,jq,uv opod tiny berth-ann 0 | admit "${ANN[@]}"; check "tools: a human's lease with git, jq and uv mounted is admitted" ok ${PIPESTATUS[1]}
+X_TOOLS=git,curl opod 4cores berth-carol 0 | admit --kubeconfig="$CAROL"; check "tools: an agent's lease with git and curl is admitted" ok ${PIPESTATUS[1]}
+opod tiny berth-ann 0 | admit "${ANN[@]}"; check "tools: a lease with no tools at all is admitted" ok ${PIPESTATUS[1]}
+X_TOOLS=git,uv opod 4cores berth-carol 0 | denies_with "tool uv is not allowed for class \"agent\" (allowed: curl, git" --kubeconfig="$CAROL"; check "refused by admission (tool not allowed for the class): uv for an agent" ok ${PIPESTATUS[1]}
+X_TOOLS=kubectl opod 4cores berth-carol 0 | denies_with "tool kubectl is not allowed for class" --kubeconfig="$CAROL"; check "refused by admission (tool not allowed for the class): kubectl for an agent" ok ${PIPESTATUS[1]}
+X_TOOLS=git X_TOOLSANNO=git,uv opod tiny berth-ann 0 | denies_with "berth/tools annotation must name exactly the tools" "${ANN[@]}"; check "refused by admission (annotation): the annotation names a tool that is not mounted" ok ${PIPESTATUS[1]}
+X_TOOLS=git,uv X_TOOLSANNO=git opod tiny berth-ann 0 | denies_with "berth/tools annotation must name exactly the tools" "${ANN[@]}"; check "refused by admission (annotation): a mounted tool the annotation leaves out" ok ${PIPESTATUS[1]}
+X_TOOLS=git X_TBIMG=docker.io/library/alpine:3.22 opod tiny berth-ann 0 | denies_with "the only image volumes a lease may mount" "${ANN[@]}"; check "refused by admission (image volumes): another image as the toolbox" ok ${PIPESTATUS[1]}
+X_TOOLS=git opod tiny berth-ann 0 | sed 's#subPath: tools/git, readOnly: true#subPath: tools/git#' | denies_with "a tool is mounted read-only" "${ANN[@]}"; check "refused by admission (a tool is read-only): a writable tool mount" ok ${PIPESTATUS[2]}
+X_TOOLS=git opod tiny berth-ann 0 | sed 's#subPath: tools/git#subPath: tools#' | denies_with "a tool is mounted read-only" "${ANN[@]}"; check "refused by admission (subPath tools/NAME): the whole tools directory as one mount" ok ${PIPESTATUS[2]}
+X_TOOLS=git opod tiny berth-ann 0 | sed 's#mountPath: /opt/berth-tools/git#mountPath: /opt/berth-tools/other#' | denies_with "a tool is mounted read-only" "${ANN[@]}"; check "refused by admission (a tool is mounted at its own name): tools/git at another path" ok ${PIPESTATUS[2]}
+X_TOOLS=git opod tiny berth-ann 0 | sed 's#mountPath: /opt/berth-tools/git#mountPath: /usr/bin#' | denies_with "a tool is mounted read-only" "${ANN[@]}"; check "refused by admission (a tool is mounted at its own name): a tool mounted over /usr/bin" ok ${PIPESTATUS[2]}
+X_TOOLS=git X_VOLS='  - {name: evil, emptyDir: {}}' X_MAINMOUNTS='    - {name: evil, mountPath: /opt/berth-tools/ssh}' opod tiny berth-ann 0 | denies_with "nothing may be mounted at /opt/berth-tools except" "${ANN[@]}"; check "refused by admission (/opt/berth-tools): another volume mounted among the tools" ok ${PIPESTATUS[1]}
+X_TOOLS=git X_EXTRAINIT= opod tiny berth-ann 0 | sed '/name: berth-prepare/,/resources: {limits: {cpu: 500m/ s#- {name: work, mountPath: /home/runner/work}#- {name: work, mountPath: /home/runner/work}\n    - {name: toolbox, mountPath: /opt/berth-tools/git, subPath: tools/git, readOnly: true}#' | denies_with "berth-prepare mounts only what the client gives it" "${ANN[@]}"; check "refused by admission (berth-prepare mounts): the toolbox given to an init container" ok ${PIPESTATUS[2]}
+X_TOOLS=git X_VOLS='' opod tiny berth-ann 0 | sed 's#- {name: toolbox, image: {reference: [^,]*, pullPolicy: IfNotPresent}}#- {name: toolbox, emptyDir: {}}#' | denies_with "the toolbox volume is an image volume" "${ANN[@]}"; check "refused by admission (image volume): the toolbox volume as an emptyDir" ok ${PIPESTATUS[2]}
+X_VOLS='  - {name: evil, emptyDir: {}}' X_MAINMOUNTS='    - {name: evil, mountPath: /opt/berth-tools/git}' opod tiny berth-ann 0 | denies_with "nothing may be mounted at /opt/berth-tools except" "${ANN[@]}"; check "refused by admission (/opt/berth-tools): a fake tool from an emptyDir" ok ${PIPESTATUS[1]}
 
 echo; [ "$fails" -eq 0 ] && echo "all checks passed" || echo "$fails check(s) FAILED"
 exit "$fails"

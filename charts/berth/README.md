@@ -94,6 +94,15 @@ by default for now: with it off the policy has no `overlay:` and leases need ima
 exactly the overlay shape, and `sudo: allow` per class (in `policy.defaults` or `policy.classes.<class>`) decides who may use `berth up --sudo`. Needs
 Kubernetes 1.31 or newer, and `mode: volume` needs 1.33 or newer. See [docs/overlay.md](../../docs/overlay.md).
 
+## The toolbox
+
+`toolbox.enabled: true` lets a lease mount tools (git, curl, ssh, rsync, jq, yq, nvm, uv, gh, kubectl) from the `berth-toolbox` image: `berth up IMAGE --tools ...`, so the
+base images can stay bare (debian, alpine). `toolbox.image` defaults to `ghcr.io/marble-rnd/berth-toolbox:<appVersion>`; pin it by digest like `overlay.image`.
+It needs `overlay.enabled` and `overlay.mode: volume`, and is **off by default** (a lease then has what its image has). Which tools a class may ask for, and which it gets
+by default, is `policy.defaults.tools` and `policy.classes.<class>.tools` (`{allowed: [...], default: [...]}`; absent means every tool allowed and the default set
+git, curl, ssh, rsync, jq, yq, nvm, uv). Admission pins the toolbox image, allows a tool mount only as a read-only `/opt/berth-tools/NAME` from `tools/NAME` for a tool the class
+may ask for, and refuses any other mount under `/opt/berth-tools`. See [docs/toolbox.md](../../docs/toolbox.md).
+
 ## The tun device on real nodes
 
 Rootless Docker needs `/dev/net/tun`. A user-namespace pod cannot mount it from the node's `/dev`: that is devtmpfs, which cannot be idmapped, and

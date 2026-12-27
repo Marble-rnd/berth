@@ -3,9 +3,11 @@
 # whose nodes allow user-namespace pods (hack/kind-node). Each pod gets rootless Docker from berth-tools only.
 #   overlay/test/run.sh [kind-context]
 #   env: TOOLS (berth-tools image, default berth-tools:dev; it must be on the nodes: `kind load docker-image`), NS, WAIT (seconds per pod, 240),
-#        IMAGES (space separated), MODES (copy volume), SUDO_CASES ("deb13:copy alp322:volume"), KEEP=1 (leave the namespace)
+#        TOOLBOX (the berth-toolbox image on the nodes, default berth-toolbox:dev) and TOOL_CASES ("deb13 alp322": the images that also get the tools, volume mode;
+#        TOOLSET, default every default tool, is what they ask for), IMAGES (space separated), MODES (copy volume), SUDO_CASES ("deb13:copy alp322:volume"), KEEP=1 (leave the namespace)
 cd "$(dirname "$0")"
-export CTX=${1:-${CTX:-kind-berth-overlay}} NS=${NS:-berth-overlay-test} TOOLS=${TOOLS:-berth-tools:dev}
+export CTX=${1:-${CTX:-kind-berth-overlay}} NS=${NS:-berth-overlay-test} TOOLS=${TOOLS:-berth-tools:dev} TOOLBOX=${TOOLBOX:-berth-toolbox:dev}
+TOOL_CASES=${TOOL_CASES-"deb13 alp322"}
 E=public.ecr.aws/docker/library
 IMAGES=${IMAGES:-"deb13=$E/debian:13 ubu24=$E/ubuntu:24.04 alp322=$E/alpine:3.22"}
 MODES=${MODES:-"copy volume"}
@@ -42,6 +44,7 @@ run_one() { # name image sudo mode
 }
 
 for mode in $MODES; do for e in $IMAGES; do run_one "${e%%=*}-$mode" "${e#*=}" 0 "$mode"; done; done
+for n in $TOOL_CASES; do TOOLSET=${TOOLSET:-git,curl,ssh,rsync,jq,yq,nvm,uv} run_one "$n-volume-tools" "$(image_of "$n")" 0 volume; done
 for c in $SUDO_CASES; do run_one "${c%%:*}-${c##*:}-sudo" "$(image_of "${c%%:*}")" 1 "${c##*:}"; done
 echo
 echo "$((total-failed)) passed, $failed failed (of $total checks)"

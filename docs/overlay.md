@@ -33,8 +33,8 @@ Everything is static. Sizes are for amd64; the arm64 image has the same files.
 `/bundle/etc` has `daemon.json` and a CA bundle (minimal images have none, and `dockerd` needs one). `/bundle/share/licenses` has the NOTICE with the
 licence and source of every component, and the licence texts.
 
-What it does **not** have: `git`, `curl`, `ssh`, `rsync`, `jq`, `yq`, `gh`, `kubectl`, `aws`, compilers, or any language runtime. Those come from your image
-(or from tool packs, a later step).
+What it does **not** have: `git`, `curl`, `ssh`, `rsync`, `jq`, `yq`, `gh`, `kubectl`, `aws`, compilers, or any language runtime. Those come from your image,
+or from the **toolbox** (`--tools`, see [toolbox.md](toolbox.md)): git, curl, ssh, rsync, jq, yq, nvm, uv, gh and kubectl, mounted into the lease on request.
 
 ## The pod
 
@@ -98,7 +98,7 @@ with the published berth-tools image from before this fix. Update berth-tools to
 
 `berth-init` turns the credentials berth delivers (`/run/berth/creds/aws.json`) into an AWS config in `/run/berth/gen` (a memory volume, never the home), a
 `credential_process` that prints the delivered file; the pod's environment points `AWS_CONFIG_FILE` and `KUBECONFIG` there. Kubeconfigs for the EKS clusters named
-in the delegation config need the `aws` CLI and `yq`, which the overlay does not carry (tool packs will): without them `berth-init` says
+in the delegation config need the `aws` CLI and `yq`, which the overlay does not carry (`yq` is a toolbox tool; the `aws` CLI is not in the toolbox yet): without them `berth-init` says
 `kube: delegation needs aws and yq in the image; skipped` and carries on.
 
 ## What an image must provide
@@ -168,6 +168,10 @@ runs as root in the person's image:
   `/etc/profile.d`, or under it, except that one snippet; mount paths must be absolute and clean (no `..`, `//`, `/./`, trailing `/`); the `berth` and
   `etc-overlay` volumes are emptyDir volumes; the only image volume is the overlay's, named `tools` (none in copy mode). The one mount the API server adds by
   itself, the service account token, is allowed as that exact read-only mount.
+
+**Tools.** With a `toolbox:` section in the policy, a lease may also mount tools from the berth-toolbox image (a second image volume, `toolbox`, one read-only
+`subPath` mount per tool at `/opt/berth-tools/NAME`, and the annotation `berth/tools`); admission pins that image and allows only the tools the class may ask for.
+The contract is in [toolbox.md](toolbox.md).
 
 ## Building and testing
 

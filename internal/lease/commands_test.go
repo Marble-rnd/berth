@@ -438,3 +438,105 @@ func TestShortImage(t *testing.T) {
 		}
 	}
 }
+
+// ---- tool ls, tool inspect, info with tools
+
+const toolPolicy = `
+overlay: {image: "reg/tools:1", mode: volume}
+toolbox: {image: "reg/toolbox@sha256:0123456789abcdef0123456789abcdef"}
+tiers: {x86-4: {cpu: "4", memory: 8Gi}}
+images: {debian13: {image: "reg/debian:13", tier: x86-4, tiers: [x86-4]}}
+classes:
+  human: {}
+  agent: {tools: {allowed: [git, curl], default: [git]}}
+`
+
+func toolsManager(t *testing.T, policy string) *Manager {
+	t.Helper()
+	m := newMgr(t, nil)
+	if _, err := m.KC.CS.CoreV1().ConfigMaps(PolicyNamespace).Create(context.Background(), &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: PolicyName, Namespace: PolicyNamespace}, Data: map[string]string{"policy.yaml": policy}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestToolListShowsDefaultsAndWhatYourClassMayAsk(t *testing.T) {
+	m := toolsManager(t, toolPolicy)
+	if err := m.ToolList(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := m.Out.(*bytes.Buffer).String()
+	for _, want := range []string{"NAME", "VERSION", "RUNS ON", "DEFAULT", "YOU MAY ASK", "glibc, musl", "nvm", "0.42.0", "kubectl", "--tools SPEC", "reg/toolbox@sha256:0123456…"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("tool ls lacks %q:\n%s", want, got)
+		}
+	}
+	for _, line := range strings.Split(got, "\n") {
+		f := strings.Fields(line)
+		switch {
+		case len(f) > 4 && f[0] == "nvm" && (f[4] != "on" || f[5] != "yes"):
+			t.Errorf("nvm is on by default and allowed for a human: %q", line)
+		case len(f) > 4 && f[0] == "kubectl" && (f[4] != "no" || f[5] != "yes"):
+			t.Errorf("kubectl is off by default but allowed: %q", line)
+		}
+	}
+
+	m = toolsManager(t, toolPolicy)
+	agent(m) // the agent class: git and curl only, git by default (before the first call, which creates the namespace)
+	if err := m.ToolList(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(m.Out.(*bytes.Buffer).String(), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 6 {
+			continue
+		}
+		switch f[0] {
+		case "git":
+			if f[4] != "on" || f[5] != "yes" {
+				t.Errorf("git is the agent's default: %q", line)
+			}
+		case "curl":
+			if f[4] != "no" || f[5] != "yes" {
+				t.Errorf("curl is allowed but not on for an agent: %q", line)
+			}
+		case "uv", "nvm":
+			if f[4] != "no" || f[5] != "no" {
+				t.Errorf("%s is neither on nor allowed for an agent: %q", f[0], line)
+			}
+		}
+	}
+}
+
+func TestToolListOnAClusterWithoutAToolbox(t *testing.T) {
+	m := toolsManager(t, "overlay: {image: reg/tools:1}\ntiers: {x86-4: {cpu: '4', memory: 8Gi}}\nimages: {d: {image: reg/d:1, tier: x86-4, tiers: [x86-4]}}\n")
+	if err := m.ToolList(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Out.(*bytes.Buffer).String(); !strings.Contains(got, "no tools") || strings.Contains(got, "NAME") {
+		t.Errorf("no toolbox, no table:\n%s", got)
+	}
+}
+
+func TestToolInspect(t *testing.T) {
+	m := toolsManager(t, toolPolicy)
+	if err := m.ToolInspect(context.Background(), "nvm"); err != nil {
+		t.Fatal(err)
+	}
+	got := m.Out.(*bytes.Buffer).String()
+	for _, want := range []string{"Name:          nvm", "Version:       0.42.0", "Needs:         curl (added with it)", "/opt/berth-tools/nvm", "In your lease: on (--tools -nvm leaves it out)"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("tool inspect nvm lacks %q:\n%s", want, got)
+		}
+	}
+	if err := m.ToolInspect(context.Background(), "vim"); err == nil || !strings.Contains(err.Error(), "unknown tool vim (tools: git, curl") {
+		t.Errorf("unknown tool: %v", err)
+	}
+	m = toolsManager(t, toolPolicy)
+	agent(m)
+	_ = m.ToolInspect(context.Background(), "uv")
+	if !strings.Contains(m.Out.(*bytes.Buffer).String(), "In your lease: not for class agent") {
+		t.Errorf("an agent may not ask for uv:\n%s", m.Out.(*bytes.Buffer).String())
+	}
+}

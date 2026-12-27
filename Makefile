@@ -4,7 +4,7 @@ VERSION ?= 0.1.0-dev
 LDFLAGS := -s -w -X github.com/Marble-rnd/berth/internal/cli.Version=$(VERSION)
 PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
-.PHONY: build dist test e2e vet fmt image chart-lint chart-test check check-kind dev-tag dev-images dev-push dev-vendor wip
+.PHONY: build dist test e2e vet fmt image chart-lint chart-test check check-kind dev-tag dev-images toolbox-test dev-push dev-vendor wip
 build:
 	$(GO) build -o bin/berth ./cmd/berth
 
@@ -58,23 +58,30 @@ check:
 check-kind:
 	$(MAKE) chart-test BERTH_CONTEXT=$(BERTH_CONTEXT)
 	$(MAKE) dev-images
-	kind load docker-image berth-tools:$(DEVTAG) --name $(patsubst kind-%,%,$(BERTH_CONTEXT))
-	TOOLS=berth-tools:$(DEVTAG) overlay/test/run.sh $(BERTH_CONTEXT)
-	BERTH_TOOLS=berth-tools:$(DEVTAG) BERTH_CONTEXT=$(BERTH_CONTEXT) $(GO) test -tags e2e ./e2e/ -run TestImagesAndTiersInOverlayMode -v -timeout 15m
+	kind load docker-image berth-tools:$(DEVTAG) berth-toolbox:$(DEVTAG) --name $(patsubst kind-%,%,$(BERTH_CONTEXT))
+	$(MAKE) toolbox-test
+	TOOLS=berth-tools:$(DEVTAG) TOOLBOX=berth-toolbox:$(DEVTAG) overlay/test/run.sh $(BERTH_CONTEXT)
+	BERTH_TOOLS=berth-tools:$(DEVTAG) BERTH_TOOLBOX=berth-toolbox:$(DEVTAG) BERTH_CONTEXT=$(BERTH_CONTEXT) $(GO) test -tags e2e ./e2e/ -run 'TestImagesAndTiersInOverlayMode|TestToolsInOverlayMode' -v -timeout 25m
 
 dev-tag:
 	@hack/devtag.sh
 
-# x86 images tagged with the dev tag: berth (the provisioner) and berth-tools (the overlay)
+# x86 images tagged with the dev tag: berth (the provisioner), berth-tools (the overlay) and berth-toolbox (the tools)
 dev-images:
 	docker build --platform linux/amd64 -t berth/berth:$(DEVTAG) -t ghcr.io/marble-rnd/berth:$(DEVTAG) --build-arg VERSION=$(DEVTAG) .
 	docker buildx build --platform linux/amd64 --load -t berth-tools:$(DEVTAG) -t ghcr.io/marble-rnd/berth-tools:$(DEVTAG) overlay
+	docker buildx build --platform linux/amd64 --load -t berth-toolbox:$(DEVTAG) -t ghcr.io/marble-rnd/berth-toolbox:$(DEVTAG) toolbox
+
+# every tool of the toolbox on stock Debian, Alpine and Ubuntu containers, without Kubernetes (needs docker and network): the dev image, or TOOLBOX=...
+toolbox-test:
+	toolbox/test/smoke.sh $(or $(TOOLBOX),berth-toolbox:$(DEVTAG))
 
 # pushes them to the public packages as dev-* tags (needs: gh auth token | docker login ghcr.io -u <user> --password-stdin).
 # Old dev-* versions are cleaned up by hand later, from the package settings or the packages API.
 dev-push: dev-images
 	docker push ghcr.io/marble-rnd/berth:$(DEVTAG)
 	docker push ghcr.io/marble-rnd/berth-tools:$(DEVTAG)
+	docker push ghcr.io/marble-rnd/berth-toolbox:$(DEVTAG)
 
 # the chart into a kubeman worktree: make dev-vendor KUBEMAN=../kubeman-workers
 dev-vendor:

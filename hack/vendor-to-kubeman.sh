@@ -27,7 +27,7 @@ berth-commit: $(git rev-parse HEAD)
 berth-tree: $([ -z "$(git status --porcelain --untracked-files=normal -- . ':!.idea' | head -1)" ] && echo clean || echo "dirty (uncommitted changes)")
 dev-tag: $TAG
 vendored: $(date -u +%Y-%m-%dT%H:%MZ)
-images: ghcr.io/marble-rnd/berth:$TAG and ghcr.io/marble-rnd/berth-tools:$TAG (x86 only, from make dev-push)
+images: ghcr.io/marble-rnd/berth:$TAG and ghcr.io/marble-rnd/berth-tools:$TAG and ghcr.io/marble-rnd/berth-toolbox:$TAG (x86 only, from make dev-push)
 M
 echo "vendored $TAG into $K/vendor/charts/berth"
 if [ -s "$T/stale.list" ]; then
@@ -43,7 +43,7 @@ if [ -f "$K/system-apps/berth/application.yaml" ]; then
   echo "kustomize build ok; chart renders: $(grep -c '^kind:' "$T/render.yaml") objects"
 fi
 # the chart's default image tags are the dev tag: a merge before the images exist would leave the cluster pulling nothing
-for img in berth berth-tools; do
+for img in berth berth-tools berth-toolbox; do
   if ! docker buildx imagetools inspect "ghcr.io/marble-rnd/$img:$TAG" >/dev/null 2>&1; then
     echo "WARNING: ghcr.io/marble-rnd/$img:$TAG is not pushed yet. Run make dev-push before this PR is merged." >&2
   fi

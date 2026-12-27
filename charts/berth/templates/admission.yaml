@@ -5,6 +5,7 @@
 {{- $ovMode := .Values.overlay.mode | default "volume" }}
 {{- if and $ov (not (has $ovMode (list "volume" "copy"))) }}{{- fail (printf "overlay.mode %q must be volume or copy" $ovMode) }}{{- end }}
 {{- if and $ov (not (semverCompare ">=1.31.0-0" .Capabilities.KubeVersion.Version)) }}{{- fail "overlay.enabled needs Kubernetes 1.31 or newer (the admission policy reads the image volume field)" }}{{- end }}
+{{- $tb := include "berth.toolboxImage" . }}
 {{- $tierDefs := include "berth.tiers" . | fromYaml }}
 {{- $tiers := keys $tierDefs | sortAlpha }}
 {{- $p := .Values.policy | default dict }}
@@ -25,6 +26,8 @@
 {{- end }}
 {{- $allowedImg := list }}
 {{- range $c := $keys }}{{- $allowedImg = append $allowedImg (printf "'%s': %s" $c (include "berth.allowedImages" (dict "root" $ "class" $c))) }}{{- end }}
+{{- $toolsAllowed := list }}
+{{- if and $ov $tb }}{{- range $c := $keys }}{{- $toolsAllowed = append $toolsAllowed (printf "'%s': %s" $c (include "berth.toolsAllowed" (dict "root" $ "class" $c) | fromJsonArray | toJson | replace "\"" "'")) }}{{- end }}{{- end }}
 {{- $ttl := list }}
 {{- range $c := $keys }}{{- range $t := $tiers }}{{- $ttl = append $ttl (printf "'%s/%s': '%s'" $c $t (include "berth.maxttl" (dict "root" $ "class" $c "tier" $t))) }}{{- end }}{{- end }}
 apiVersion: admissionregistration.k8s.io/v1
@@ -76,6 +79,20 @@ spec:
       expression: {{ "variables.allowedByClass[variables.class in variables.allowedByClass ? variables.class : '*']" | toJson }}
     - name: maxTTL
       expression: {{ printf "{%s}" (join ", " $ttl) | toJson }}
+{{- if and $ov $tb }}
+    # the tools (docs/toolbox.md): per class the names it may ask for; the toolbox mounts of the main container, their names (from subPath tools/NAME), and the
+    # ones the class may not have
+    - name: toolsByClass
+      expression: {{ printf "{%s}" (join ", " $toolsAllowed) | toJson }}
+    - name: allowedTools
+      expression: {{ "variables.toolsByClass[variables.class in variables.toolsByClass ? variables.class : '*']" | toJson }}
+    - name: toolMounts
+      expression: {{ "size(object.spec.containers) > 0 && has(object.spec.containers[0].volumeMounts) ? object.spec.containers[0].volumeMounts.filter(m, m.name == 'toolbox') : []" | toJson }}
+    - name: toolNames
+      expression: {{ "variables.toolMounts.filter(m, has(m.subPath) && m.subPath.startsWith('tools/')).map(m, m.subPath.substring(6))" | toJson }}
+    - name: badTools
+      expression: {{ "variables.toolNames.filter(n, !(n in variables.allowedTools))" | toJson }}
+{{- end }}
   validations:
     - expression: {{ "size(variables.matched) <= 1" | toJson }}
       messageExpression: {{ "'your groups match several classes (' + variables.matched.join(', ') + '): an admin must list each group under one class only'" | toJson }}
@@ -153,8 +170,13 @@ spec:
       message: "the main container runs the overlay's berth-init, and nothing else"
     - expression: {{ printf "has(object.spec.initContainers) && size(object.spec.initContainers) == 2 && object.spec.initContainers[0].name == 'berth-overlay' && object.spec.initContainers[0].image == %s && object.spec.initContainers[0].command == %s && object.spec.initContainers[1].name == 'berth-prepare' && object.spec.initContainers[1].command == %s" (include "berth.q" $ov) $oc $pc | toJson }}
       message: {{ printf "a lease starts with exactly two init containers: berth-overlay (image %s) and berth-prepare, with berth's own commands" $ov | quote }}
+{{- if $tb }}
+    - expression: {{ printf "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.image) || (v.name == 'tools' && v.image.reference == %s) || (v.name == 'toolbox' && v.image.reference == %s))" (include "berth.q" $ov) (include "berth.q" $tb) | toJson }}
+      message: {{ printf "the only image volumes a lease may mount are the overlay image %s (tools) and the toolbox image %s (toolbox)" $ov $tb | quote }}
+{{- else }}
     - expression: {{ printf "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.image) || v.image.reference == %s)" (include "berth.q" $ov) | toJson }}
       message: {{ printf "the only image volume a lease may mount is the overlay image %s" $ov | quote }}
+{{- end }}
     - expression: {{ "!variables.sudoAsked || variables.sudoAllowed" | toJson }}
       messageExpression: {{ "'sudo is not allowed for class ' + variables.class + ' (policy sudo: allow, per class)'" | toJson }}
 
@@ -184,14 +206,32 @@ spec:
       message: "berth-prepare mounts only what the client gives it: berth (read-only), etc-overlay, home, docker-data and work, with no subPath"
     - expression: {{ printf "variables.containers.all(c, !has(c.volumeMounts) || c.volumeMounts.all(m, !(m.mountPath in ['/', '/opt'] || m.mountPath == '/opt/berth' || m.mountPath.startsWith('/opt/berth/') || m.mountPath.startsWith('/opt/berth-ro')) || (m.name == 'berth' && m.mountPath == '/opt/berth' && %s) || (m.name == 'tools' && m.mountPath == '/opt/berth-ro' && has(m.readOnly) && m.readOnly && (!has(m.subPath) || m.subPath == ''))))" (printf "(c.name == 'berth-overlay' ? (!has(m.readOnly) || !m.readOnly) : (has(m.readOnly) && m.readOnly))") | toJson }}
       message: "nothing may be mounted over /opt/berth, /opt or / except berth's own mounts (read-only where berth makes them read-only)"
-    - expression: {{ printf "object.spec.containers[0].volumeMounts.all(m, (%s) || (%s) || %s)" $nosub $etc $sa | toJson }}
+    - expression: {{ printf "object.spec.containers[0].volumeMounts.all(m, (%s) || (%s) || %s%s)" $nosub $etc $sa (ternary " || m.name == 'toolbox'" "" (ne $tb "")) | toJson }}
       message: "only berth's own /etc files (passwd, group, subuid, subgid, and the read-only /etc/profile.d/zz-berth.sh) may use a subPath, and none may use subPathExpr"
     - expression: {{ printf "variables.containers.all(c, !has(c.volumeMounts) || c.volumeMounts.all(m, !(m.mountPath == '/etc' || m.mountPath == '/etc/profile.d' || m.mountPath.startsWith('/etc/profile.d/')) || (%s)))" (printf "m.name == 'etc-overlay' && has(m.subPath) && %s && (!has(m.subPathExpr) || m.subPathExpr == '')" $etcSnippet) | toJson }}
       message: "nothing may be mounted at /etc or at /etc/profile.d, or under it, except berth's own read-only /etc/profile.d/zz-berth.sh"
     - expression: {{ "!has(object.spec.volumes) || object.spec.volumes.all(v, (v.name != 'berth' && v.name != 'etc-overlay') || has(v.emptyDir))" | toJson }}
       message: "the berth and etc-overlay volumes are emptyDir volumes"
+{{- if $tb }}
+    - expression: {{ "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.image) || v.name in ['tools', 'toolbox'])" | toJson }}
+      message: "the only image volumes are the overlay's, named tools, and the toolbox's, named toolbox"
+    - expression: {{ "!has(object.spec.volumes) || object.spec.volumes.all(v, v.name != 'toolbox' || has(v.image))" | toJson }}
+      message: "the toolbox volume is an image volume"
+    # a tool is mounted read-only at /opt/berth-tools/NAME from subPath tools/NAME, by the main container only (the init containers have their own strict mount lists)
+    - expression: {{ "variables.containers.all(c, !has(c.volumeMounts) || c.volumeMounts.all(m, m.name != 'toolbox' || (c.name == 'main' && has(m.subPath) && m.subPath.startsWith('tools/') && size(m.subPath) > 6 && m.mountPath == '/opt/berth-tools/' + m.subPath.substring(6) && has(m.readOnly) && m.readOnly && (!has(m.subPathExpr) || m.subPathExpr == ''))))" | toJson }}
+      message: "a tool is mounted read-only at /opt/berth-tools/NAME from the toolbox's subPath tools/NAME, in the main container and nowhere else"
+    - expression: {{ "size(variables.badTools) == 0" | toJson }}
+      messageExpression: {{ "'tool ' + variables.badTools[0] + ' is not allowed for class \"' + variables.class + '\" (allowed: ' + variables.allowedTools.join(', ') + '; see berth tool ls)'" | toJson }}
+    - expression: {{ "size(variables.toolNames) == size(variables.toolMounts)" | toJson }}
+      message: "every mount of the toolbox is a tool mount (a tool appears once: the API server refuses two mounts at one path)"
+    - expression: {{ "(has(object.metadata.annotations) && 'berth/tools' in object.metadata.annotations ? object.metadata.annotations['berth/tools'].split(',') : []).all(n, n in variables.toolNames) && size(has(object.metadata.annotations) && 'berth/tools' in object.metadata.annotations ? object.metadata.annotations['berth/tools'].split(',') : []) == size(variables.toolNames)" | toJson }}
+      message: "the berth/tools annotation must name exactly the tools that are mounted"
+{{- else }}
     - expression: {{ "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.image) || v.name == 'tools')" | toJson }}
       message: "the only image volume is the overlay's, named tools"
+{{- end }}
+    - expression: {{ "variables.containers.all(c, !has(c.volumeMounts) || c.volumeMounts.all(m, !(m.mountPath == '/opt/berth-tools' || m.mountPath.startsWith('/opt/berth-tools/')) || m.name == 'toolbox'))" | toJson }}
+      message: "nothing may be mounted at /opt/berth-tools except the toolbox's tools (and a lease only has tools when the cluster's policy has a toolbox)"
 {{- if eq $ovMode "volume" }}
     - expression: {{ printf "has(object.spec.volumes) && object.spec.volumes.exists(v, v.name == 'tools' && has(v.image) && v.image.reference == %s)" (include "berth.q" $ov) | toJson }}
       message: {{ printf "in volume mode the overlay image %s is mounted as the image volume tools" $ov | quote }}
