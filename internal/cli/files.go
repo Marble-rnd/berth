@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -68,6 +70,7 @@ func (a *app) rsync() *cobra.Command {
 			}
 			ctx := context.Background()
 			rewritten := make([]string, 0, len(args))
+			probed := map[string]bool{}
 			for _, arg := range args {
 				if !strings.HasPrefix(arg, "-") && remote.MatchString(arg) {
 					name, path, _ := strings.Cut(arg, ":")
@@ -76,6 +79,17 @@ func (a *app) rsync() *cobra.Command {
 						return err
 					}
 					arg = l + ":" + path
+					if !probed[l] {
+						probed[l] = true
+						// rsync runs on both sides; a stock image often has none, and its own message ("rsync: not found", "connection unexpectedly closed") says little
+						code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: l, Container: lease.Container,
+							Command: []string{"/opt/berth/berth-session", "sh", "-c", "command -v rsync >/dev/null"}, Stdout: io.Discard, Stderr: io.Discard})
+						if err == nil && code != 0 {
+							return fmt.Errorf("rsync is not installed in lease %s (its image does not have it).\n"+
+								"  berth cp DIR %s:PATH   copies without it (always recursive)\n"+
+								"  or start the lease with --sudo and run: berth exec %s sudo apt-get install -y rsync   (debian and ubuntu images; apk add rsync on alpine)", l, l, l)
+						}
+					}
 				}
 				rewritten = append(rewritten, arg)
 			}
