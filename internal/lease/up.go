@@ -28,6 +28,7 @@ type UpOptions struct {
 	AWSProfile  string // --aws-profile
 	AllowStatic bool
 	Sudo        bool   // --sudo: the lease user may become root inside the lease (needs the overlay, and a class the policy allows it)
+	Tools       string // --tools: all, none, a,b,c or +x,-y (see config.ResolveTools); empty is the class's default tools
 	TTL         string // --ttl: how long the lease may live at the latest ("2h", "90m", "7200"); clamped to the policy's maximum
 	Quiet       bool   // no name on stdout and no "ready" hint: the caller (berth run) says what it needs to
 }
@@ -45,6 +46,22 @@ func checkSudoRequest(pr *Principal, o UpOptions) error {
 		return fmt.Errorf("sudo is not allowed for class '%s' (see berth info)", pr.Class)
 	}
 	return nil
+}
+
+// leaseTools turns --tools into the tools of the lease, against the policy and the caller's class. A cluster whose policy has no toolbox has no tools:
+// asking for some is an error, asking for none (or nothing) is fine.
+func leaseTools(pr *Principal, spec string) (tools, notes []string, err error) {
+	p := pr.Policy
+	if p.ToolboxImage() == "" {
+		if s := strings.TrimSpace(spec); s != "" && s != "none" {
+			return nil, nil, fmt.Errorf("--tools %s: this cluster has no tools (its policy has no toolbox: section); berth tool ls", s)
+		}
+		return nil, nil, nil
+	}
+	if p.OverlayImage() == "" || p.OverlayMode() != config.OverlayVolume {
+		return nil, nil, fmt.Errorf("tools need the overlay in volume mode: the policy's toolbox: section is set without it")
+	}
+	return config.ResolveTools(spec, p.ToolsDefault(pr.Class), p.ToolsAllowed(pr.Class))
 }
 
 const maxFile = 256 * 1024
@@ -105,6 +122,10 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 	if err := checkSudoRequest(pr, o); err != nil {
 		return "", err
 	}
+	tools, toolNotes, err := leaseTools(pr, o.Tools)
+	if err != nil {
+		return "", err
+	}
 	if err := m.applyQuota(ctx, BuildQuota(m.NS, pr.Policy.QuotaFor(pr.Class, m.quotaDefaults()))); err != nil {
 		return "", fmt.Errorf("quota: %w", err)
 	}
@@ -158,6 +179,16 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 	m.logf("class %s, image %s, tier %s; ends %s after your last session closes, %s after it starts if you never open one, %s at the latest%s", pr.Class, imageLabel(ch), o.Tier,
 		config.FormatSeconds(limits.Grace), config.FormatSeconds(limits.Idle), config.FormatSeconds(limits.TTL), note)
 
+	for _, n := range toolNotes {
+		m.logf("%s", n)
+	}
+	if pr.Policy.ToolboxImage() != "" {
+		if len(tools) == 0 {
+			m.logf("tools: none")
+		} else {
+			m.logf("tools: %s", strings.Join(tools, ", "))
+		}
+	}
 	mode := "ephemeral"
 	if o.Home {
 		mode = "home"
@@ -171,6 +202,7 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 		WorkSize: m.Getenv("BERTH_WORK_SIZE"), WorkDir: m.Getenv("BERTH_WORKDIR"), HostGateway: m.Getenv("BERTH_HOST_GATEWAY"),
 		HasDelegation: rawCfg != "", FileEnv: map[string]string{}, ImagePullSecrets: pr.Policy.PullSecrets(), TunPath: pr.Policy.TunHostPath(), TierDef: tierDef,
 		OverlayImage: pr.Policy.OverlayImage(), OverlayMode: pr.Policy.OverlayMode(), Sudo: o.Sudo,
+		ToolboxImage: pr.Policy.ToolboxImage(), Tools: tools,
 	}
 
 	// --- AWS credentials

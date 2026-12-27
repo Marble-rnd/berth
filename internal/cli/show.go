@@ -53,6 +53,19 @@ func (a *app) tier() *cobra.Command {
 	return c
 }
 
+func (a *app) tool() *cobra.Command {
+	c := group("tool", "list and inspect the tools a lease can have: git, curl, nvm, uv and more")
+	c.AddCommand(&cobra.Command{Use: "ls", Short: "list the tools and which of them you get", Args: cobra.NoArgs,
+		Long: "List the tools of the toolbox: what each is, its version, whether a lease gets it by default, and whether your class may ask for it.\n" +
+			"Choose them when you start a lease: berth up IMAGE --tools all | none | git,uv | +gh,-nvm.",
+		RunE: a.run(func(ctx context.Context, m *lease.Manager) error { return m.ToolList(ctx) })},
+		&cobra.Command{Use: "inspect TOOL", Short: "everything about one tool", Args: cobra.ExactArgs(1),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				return a.run(func(ctx context.Context, m *lease.Manager) error { return m.ToolInspect(ctx, args[0]) })(cmd, args)
+			}})
+	return c
+}
+
 func (a *app) info() *cobra.Command {
 	var profile string
 	var static bool

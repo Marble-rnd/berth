@@ -17,7 +17,15 @@ const (
 	InitOverlay = "berth-overlay" // runs in the berth-tools image: lays the bundle down, gives file capabilities
 	InitPrepare = "berth-prepare" // runs in the person's image, as root: the user, the home and work directories, links to delivered files
 
-	AnnoSudo = "berth/sudo" // "true" when the lease asked for sudo; admission checks the class allows it
+	AnnoSudo  = "berth/sudo"  // "true" when the lease asked for sudo; admission checks the class allows it
+	AnnoTools = "berth/tools" // the lease's tools, sorted and comma-separated; admission checks it names exactly the tools mounted, and the class may have them
+
+	// Each tool is mounted from the toolbox image volume's tools/NAME at ToolsRoot/NAME. The path is part of the tool: its programs find their libraries
+	// through an interpreter path baked in at build time (toolbox/scripts/bundle.sh). ToolsRoot sits beside /opt/berth, not under it: /opt/berth is a
+	// read-only mount, and a mount point cannot be made inside one.
+	ToolsRoot    = "/opt/berth-tools"
+	ToolboxVol   = "toolbox"
+	toolboxInDir = "tools" // the directory of the image that holds one directory per tool
 
 	overlayBusybox = "/opt/berth/libexec/busybox"
 	OverlayInit    = "/opt/berth/libexec/berth-init" // the main container's start script (run by the bundled busybox)
@@ -131,12 +139,32 @@ func buildOverlayPod(p Params) (*corev1.Pod, error) {
 			Image: &corev1.ImageVolumeSource{Reference: p.OverlayImage, PullPolicy: corev1.PullIfNotPresent}}})
 		mounts = append(mounts, corev1.VolumeMount{Name: "tools", MountPath: "/opt/berth-ro", ReadOnly: true})
 	}
+	if len(p.Tools) > 0 {
+		if mode != config.OverlayVolume {
+			return nil, fmt.Errorf("tools need the overlay in volume mode (the toolbox is an image volume), not %s", mode)
+		}
+		if p.ToolboxImage == "" {
+			return nil, fmt.Errorf("tools %s asked for, but the policy has no toolbox image", strings.Join(p.Tools, ","))
+		}
+		volumes = append(volumes, corev1.Volume{Name: ToolboxVol, VolumeSource: corev1.VolumeSource{
+			Image: &corev1.ImageVolumeSource{Reference: p.ToolboxImage, PullPolicy: corev1.PullIfNotPresent}}})
+		for _, t := range p.Tools {
+			if !config.ToolName.MatchString(t) {
+				return nil, fmt.Errorf("tool name %q is not valid", t)
+			}
+			// one mount per tool, so a lease sees only the tools it asked for
+			mounts = append(mounts, corev1.VolumeMount{Name: ToolboxVol, MountPath: ToolsRoot + "/" + t, SubPath: toolboxInDir + "/" + t, ReadOnly: true})
+		}
+	}
 	sv, sm := leaseSecretVolumes(p)
 	volumes, mounts = append(volumes, sv...), append(mounts, sm...)
 
 	annotations := map[string]string{AnnoAWS: p.AWSProfile}
 	if p.Sudo {
 		annotations[AnnoSudo] = "true"
+	}
+	if len(p.Tools) > 0 {
+		annotations[AnnoTools] = strings.Join(p.Tools, ",")
 	}
 	rootInit := &corev1.SecurityContext{RunAsUser: ptr.To(int64(0))}
 	pod := &corev1.Pod{

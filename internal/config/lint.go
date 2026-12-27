@@ -166,7 +166,7 @@ func LintPolicy(raw []byte) []string {
 		return []string{"not valid YAML: " + err.Error()}
 	}
 	var w []string
-	w = append(w, unknownKeys(top, "", "defaults", "classes", "image_pull_secrets", "tun_path", "tiers", "images", "overlay")...)
+	w = append(w, unknownKeys(top, "", "defaults", "classes", "image_pull_secrets", "tun_path", "tiers", "images", "overlay", "toolbox")...)
 	if ov, ok := top["overlay"]; ok {
 		om := asMap(ov)
 		w = append(w, unknownKeys(om, "overlay", "image", "mode")...)
@@ -175,6 +175,20 @@ func LintPolicy(raw []byte) []string {
 		}
 		if m, ok := om["mode"].(string); ok && m != OverlayVolume && m != OverlayCopy {
 			w = append(w, fmt.Sprintf("overlay.mode %q must be volume or copy", m))
+		}
+	}
+	if tb, ok := top["toolbox"]; ok {
+		tm := asMap(tb)
+		w = append(w, unknownKeys(tm, "toolbox", "image")...)
+		if s, _ := tm["image"].(string); s == "" {
+			w = append(w, "toolbox.image must be the berth-toolbox image reference when toolbox is set")
+		}
+		om := asMap(top["overlay"])
+		switch {
+		case top["overlay"] == nil:
+			w = append(w, "toolbox: tools are mounted into an overlay lease: the policy needs an overlay: section")
+		case om["mode"] == OverlayCopy:
+			w = append(w, "toolbox: tools are image volumes: overlay.mode must be volume, not copy")
 		}
 	}
 	known := BuiltinTierNames()
@@ -223,6 +237,15 @@ func LintPolicy(raw []byte) []string {
 				}
 			case "image":
 				w = append(w, fmt.Sprintf("%s.image was removed: define the image under images: (images.NAME.image) and name it with `berth up NAME`", path))
+			case "tools":
+				if strings.Contains(path, ".tiers.") {
+					w = append(w, fmt.Sprintf("%s.tools: tools are allowed per class (and defaults), not per tier", path))
+				} else {
+					w = append(w, lintToolSet(asMap(m[k]), path+".tools")...)
+					if top["toolbox"] == nil {
+						w = append(w, fmt.Sprintf("%s.tools has no effect without a toolbox: section", path))
+					}
+				}
 			case "allowed_images":
 				if strings.Contains(path, ".tiers.") {
 					w = append(w, fmt.Sprintf("%s.allowed_images: images are allowed per class (and defaults), not per tier", path))

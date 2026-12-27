@@ -75,6 +75,9 @@ type Params struct {
 	// OverlayMode is "volume" (default) or "copy". Sudo is whether this lease asked for sudo (the client has already checked the class allows it).
 	OverlayImage, OverlayMode string
 	Sudo                      bool
+	// ToolboxImage and Tools: the tools this lease mounts from the berth-toolbox image (docs/toolbox.md), sorted. Only with the overlay in volume mode.
+	ToolboxImage string
+	Tools        []string
 }
 
 const initScript = `rm -rf /home/runner/.run; mkdir -p /home/runner/.local/share/docker "$BERTH_WORKDIR"

@@ -221,3 +221,119 @@ func TestSudoRequestIsCheckedBeforeAnythingIsCreated(t *testing.T) {
 		t.Errorf("--sudo without the overlay: %v", err)
 	}
 }
+
+const toolboxImage = "ghcr.io/marble-rnd/berth-toolbox:1.2.3"
+
+func TestToolsAreMountedOneByOneFromTheToolbox(t *testing.T) {
+	p := overlayParams("volume", false)
+	p.ToolboxImage, p.Tools = toolboxImage, []string{"git", "nvm", "uv"}
+	pod, err := BuildPod(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := volumeByName(pod, "toolbox")
+	if v == nil || v.Image == nil || v.Image.Reference != toolboxImage {
+		t.Fatalf("the toolbox is an image volume of the toolbox image: %+v", v)
+	}
+	main := pod.Spec.Containers[0]
+	var got []string
+	for _, m := range main.VolumeMounts {
+		if m.Name != "toolbox" {
+			continue
+		}
+		name := strings.TrimPrefix(m.MountPath, "/opt/berth-tools/")
+		if m.SubPath != "tools/"+name || !m.ReadOnly || name == m.MountPath {
+			t.Errorf("tool mount %+v: want /opt/berth-tools/NAME from subPath tools/NAME, read-only", m)
+		}
+		got = append(got, name)
+	}
+	if strings.Join(got, ",") != "git,nvm,uv" {
+		t.Errorf("mounted tools = %v", got)
+	}
+	if pod.Annotations[AnnoTools] != "git,nvm,uv" {
+		t.Errorf("annotation %q", pod.Annotations[AnnoTools])
+	}
+	// only the main container sees the tools: the init containers run before them and need none
+	for _, ic := range pod.Spec.InitContainers {
+		if mountOf(ic, "toolbox") != nil {
+			t.Errorf("init container %s must not mount the toolbox", ic.Name)
+		}
+	}
+}
+
+func TestNoToolsNoToolbox(t *testing.T) {
+	p := overlayParams("volume", false)
+	p.ToolboxImage = toolboxImage // configured, but this lease asked for none
+	pod, err := BuildPod(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if volumeByName(pod, "toolbox") != nil || mountOf(pod.Spec.Containers[0], "toolbox") != nil {
+		t.Error("a lease with no tools has no toolbox volume and no tool mounts")
+	}
+	if _, ok := pod.Annotations[AnnoTools]; ok {
+		t.Error("no tools: no annotation")
+	}
+}
+
+func TestToolsNeedTheOverlayInVolumeModeAndAToolbox(t *testing.T) {
+	p := overlayParams("copy", false)
+	p.ToolboxImage, p.Tools = toolboxImage, []string{"git"}
+	if _, err := BuildPod(p); err == nil || !strings.Contains(err.Error(), "volume mode") {
+		t.Errorf("copy mode: %v", err)
+	}
+	p = overlayParams("volume", false)
+	p.Tools = []string{"git"}
+	if _, err := BuildPod(p); err == nil || !strings.Contains(err.Error(), "no toolbox image") {
+		t.Errorf("no toolbox image: %v", err)
+	}
+	p.ToolboxImage, p.Tools = toolboxImage, []string{"../etc"}
+	if _, err := BuildPod(p); err == nil {
+		t.Error("a tool name is checked before it becomes a path")
+	}
+}
+
+func TestLeaseToolsFollowTheClassAndThePolicy(t *testing.T) {
+	pol, err := config.ParsePolicy([]byte(`
+overlay: {image: o:1}
+toolbox: {image: t:1}
+classes:
+  agent: {tools: {allowed: [git, curl], default: [git]}}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	human, agent := &Principal{Class: "human", Policy: pol}, &Principal{Class: "agent", Policy: pol}
+	if got, _, err := leaseTools(human, ""); err != nil || strings.Join(got, ",") != "curl,git,jq,nvm,rsync,ssh,uv,yq" {
+		t.Errorf("human default: %v %v", got, err)
+	}
+	if got, _, err := leaseTools(agent, ""); err != nil || strings.Join(got, ",") != "git" {
+		t.Errorf("agent default: %v %v", got, err)
+	}
+	if _, _, err := leaseTools(agent, "git,uv"); err == nil || !strings.Contains(err.Error(), "not allowed for your class") {
+		t.Errorf("agent asks uv: %v", err)
+	}
+	if got, _, err := leaseTools(human, "none"); err != nil || len(got) != 0 {
+		t.Errorf("none: %v %v", got, err)
+	}
+	// a cluster with no toolbox: nothing to ask for, and a clear message when you do
+	plain := &Principal{Class: "human", Policy: mustPolicy(t, "overlay: {image: o:1}\n")}
+	if got, _, err := leaseTools(plain, ""); err != nil || got != nil {
+		t.Errorf("no toolbox, no ask: %v %v", got, err)
+	}
+	if _, _, err := leaseTools(plain, "git"); err == nil || !strings.Contains(err.Error(), "no tools") {
+		t.Errorf("no toolbox, tools asked: %v", err)
+	}
+	if got, _, err := leaseTools(&Principal{Class: "human"}, "none"); err != nil || got != nil {
+		t.Errorf("no policy at all, none: %v %v", got, err)
+	}
+}
+
+func mustPolicy(t *testing.T, raw string) *config.Policy {
+	t.Helper()
+	p, err := config.ParsePolicy([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}

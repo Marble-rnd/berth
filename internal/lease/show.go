@@ -155,6 +155,68 @@ func (m *Manager) ImageInspect(ctx context.Context, name string) error {
 	return tw.Flush()
 }
 
+// ToolList prints the tools of the toolbox (berth tool ls): what is in it, whether a lease gets it by default, and whether your class may ask for it.
+func (m *Manager) ToolList(ctx context.Context) error {
+	pr, err := m.Setup(ctx)
+	if err != nil {
+		return err
+	}
+	p := pr.Policy
+	if p.ToolboxImage() == "" {
+		fmt.Fprintln(m.Out, "This cluster has no tools: its policy has no toolbox: section. A lease has what its image has.")
+		return nil
+	}
+	allowed, def := p.ToolsAllowed(pr.Class), p.ToolsDefault(pr.Class)
+	tw := m.table(m.Out)
+	fmt.Fprintln(tw, "NAME\tVERSION\tRUNS ON\tDEFAULT\tYOU MAY ASK\tWHAT")
+	for _, t := range config.Tools {
+		d, a := "no", "no"
+		if contains(def, t.Name) {
+			d = "on"
+		}
+		if contains(allowed, t.Name) {
+			a = "yes"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", t.Name, t.Version, config.ToolsLibc, d, a, t.Description)
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	fmt.Fprintln(m.Out, "\nberth up IMAGE --tools SPEC:  all | none | a,b,c (exactly these) | +x,-y (the defaults, changed).   Toolbox: "+ShortImage(p.ToolboxImage()))
+	return nil
+}
+
+// ToolInspect prints everything about one tool.
+func (m *Manager) ToolInspect(ctx context.Context, name string) error {
+	pr, err := m.Setup(ctx)
+	if err != nil {
+		return err
+	}
+	p := pr.Policy
+	t, ok := config.Tool(name)
+	if !ok {
+		return fmt.Errorf("unknown tool %s (tools: %s)", name, strings.Join(config.ToolNames(), ", "))
+	}
+	fmt.Fprintf(m.Out, "Name:          %s\nVersion:       %s\nWhat:          %s\nRuns on:       %s images (any distribution)\nMounted at:    %s/%s (read-only)\n",
+		t.Name, t.Version, t.Description, config.ToolsLibc, ToolsRoot, t.Name)
+	if len(t.Requires) > 0 {
+		fmt.Fprintf(m.Out, "Needs:         %s (added with it)\n", strings.Join(t.Requires, ", "))
+	}
+	if p.ToolboxImage() == "" {
+		fmt.Fprintln(m.Out, "On this cluster: no (the policy has no toolbox: section)")
+		return nil
+	}
+	state := "off unless you ask (--tools +" + name + ")"
+	if contains(p.ToolsDefault(pr.Class), name) {
+		state = "on (--tools -" + name + " leaves it out)"
+	}
+	if !contains(p.ToolsAllowed(pr.Class), name) {
+		state = "not for class " + pr.Class
+	}
+	fmt.Fprintf(m.Out, "In your lease: %s\n", state)
+	return nil
+}
+
 // placement describes where a tier's pods may run, for berth tier ls --wide and inspect.
 func placement(def config.TierDef) string {
 	var parts []string
@@ -297,6 +359,13 @@ func (m *Manager) Info(ctx context.Context, profile string, allowStatic bool) er
 		fmt.Fprintf(m.Out, "Overlay:     %s (%s)\n", ShortImage(p.OverlayImage()), p.OverlayMode())
 	} else {
 		fmt.Fprintln(m.Out, "Sudo:        not available (the policy has no overlay)")
+	}
+	if p.ToolboxImage() != "" {
+		allowed := "all of them"
+		if a := p.ToolsAllowed(pr.Class); len(a) < len(config.Tools) {
+			allowed = strings.Join(a, ", ")
+		}
+		fmt.Fprintf(m.Out, "Tools:       %s by default (berth up --tools to change); you may ask for %s: berth tool ls\n", strings.Join(p.ToolsDefault(pr.Class), ", "), allowed)
 	}
 	fmt.Fprintf(m.Out, "Policy:      %s\n", src)
 	a, err := m.ask(d)

@@ -22,6 +22,9 @@ type Policy struct {
 	// Overlay, when present, makes a lease run the person's own image with berth's tools added at start (see docs/overlay.md). Without it a lease
 	// needs an image with berth baked in (the older shape).
 	Overlay *Overlay `json:"overlay,omitempty"`
+	// Toolbox, when present, lets a lease mount tools (git, curl, nvm, uv, ...) from the berth-toolbox image (docs/toolbox.md). It needs the overlay,
+	// in volume mode. Which tools a class may ask for, and which it gets by default, is Scope.Tools.
+	Toolbox *Toolbox `json:"toolbox,omitempty"`
 	// TunPath is where on the node the /dev/net/tun device is mounted from. The default is /dev/net/tun. On a real node /dev is devtmpfs, which cannot
 	// be idmapped, so a user-namespace pod cannot mount from it. The device has to sit on a filesystem that supports idmapped mounts and is not mounted
 	// nodev (so not /run, and not /dev): the node's root disk, for example /var/lib/berth-dev/net/tun, made by the chart's tunDevice DaemonSet.
@@ -100,6 +103,9 @@ type Scope struct {
 	AllowedImages []string         `json:"allowed_images,omitempty"`
 	Quota         *Quota           `json:"quota,omitempty"`
 	Tiers         map[string]Scope `json:"tiers,omitempty"`
+	// Tools (defaults and classes, not tiers): which tools a lease may ask for (allowed) and gets with no --tools (default). classes.C wins over defaults,
+	// each of the two separately; absent means every tool allowed and the default set (DefaultTools).
+	Tools *ToolSet `json:"tools,omitempty"`
 	// Sudo (defaults and classes, not tiers): "allow" lets a lease of this class ask for sudo (`berth up --sudo`); anything else, and the default, is "deny".
 	Sudo string `json:"sudo,omitempty"`
 	// Groups (classes only): the identity-provider groups whose members are of this class.

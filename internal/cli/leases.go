@@ -18,6 +18,7 @@ func upFlags(c *cobra.Command, o *lease.UpOptions) {
 	c.Flags().StringVar(&o.Tier, "tier", "", "the tier, a size and platform (default: the image's own; it must be one the image is vetted for: berth image inspect IMAGE)")
 	c.Flags().BoolVar(&o.Home, "home", false, "keep your home on a persistent volume (one --home lease at a time); default is an ephemeral home")
 	c.Flags().BoolVar(&o.Sudo, "sudo", false, "let the lease user become root inside the lease (only if your class may: berth info)")
+	c.Flags().StringVar(&o.Tools, "tools", "", "the tools the lease gets (berth tool ls): all, none, a,b,c (exactly these) or +x,-y (the defaults, changed); default: your class's defaults")
 	c.Flags().StringVar(&o.TTL, "ttl", "", "the longest the lease may live, like 2h or 90m (clamped to the policy's maximum: berth info)")
 	c.Flags().BoolVar(&o.NoAWS, "no-aws", false, "deliver no AWS credentials")
 	c.Flags().StringVar(&o.AWSProfile, "aws-profile", "", "use this AWS profile (else $AWS_PROFILE)")

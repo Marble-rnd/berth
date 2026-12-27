@@ -85,9 +85,10 @@ func (a *app) rsync() *cobra.Command {
 						code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: l, Container: lease.Container,
 							Command: []string{"/opt/berth/berth-session", "sh", "-c", "command -v rsync >/dev/null"}, Stdout: io.Discard, Stderr: io.Discard})
 						if err == nil && code != 0 {
-							return fmt.Errorf("rsync is not installed in lease %s (its image does not have it).\n"+
+							return fmt.Errorf("rsync is not installed in lease %s (its image does not have it, and it was started without the rsync tool).\n"+
 								"  berth cp DIR %s:PATH   copies without it (always recursive)\n"+
-								"  or start the lease with --sudo and run: berth exec %s sudo apt-get install -y rsync   (debian and ubuntu images; apk add rsync on alpine)", l, l, l)
+								"  berth up IMAGE --tools +rsync   starts a lease that has it (berth tool ls shows what your cluster offers)\n"+
+								"  or, in this lease: start it with --sudo and run: berth exec %s sudo apt-get install -y rsync   (apk add rsync on alpine)", l, l, l)
 						}
 					}
 				}
