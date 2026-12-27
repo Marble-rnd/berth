@@ -46,7 +46,7 @@ $ berth down work
 - **Credentials delegation** that never touches the home: your AWS session (SSO, assume-role; long-lived keys are refused unless you insist),
   environment variables you name, and files you name (an `.npmrc`) are delivered to a memory-backed volume.
 - **One-off commands and jobs** for scripts and agents: `berth run IMAGE COMMAND` (a new lease, one command, then the lease is gone, exit code kept) and `berth exec -d` with `top`, `logs`, `wait` and `kill`. No terminal needed.
-- **Tools, not fat images.** A lease can run a bare `debian:13` or `alpine:3.22`; the toolbox mounts `git`, `curl`, `ssh`, `rsync`, `jq`, `yq`, `nvm` and `uv` (and `gh`, `kubectl` on request) into it, on glibc and musl alike: `berth up debian13 --tools +gh,-nvm`, `berth tool ls`. See [docs/toolbox.md](docs/toolbox.md).
+- **Tools, not fat images.** A lease can run a bare `debian:13` or `alpine:3.22`; the toolbox mounts `git`, `curl`, `ssh`, `rsync`, `jq`, `yq`, `nvm`, `uv`, the shells `bash` and `zsh` and the editors `micro`, `nano` and `vim` (and `gh`, `kubectl` on request) into it, on glibc and musl alike; `~/.local/bin` is always on PATH for what you install yourself: `berth up debian13 --tools +gh,-nvm`, `berth tool ls`. See [docs/toolbox.md](docs/toolbox.md).
 - **Copy and sync**: `berth cp` (scp-style, always recursive) and `berth rsync` (real rsync).
 - **Ephemeral by default.** `--home` gives you a persistent home (one at a time); the work directory and Docker's storage are always local and
   ephemeral. `berth exec LEASE` (a shell) prints what survives and what does not.

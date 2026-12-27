@@ -34,7 +34,7 @@ Everything is static. Sizes are for amd64; the arm64 image has the same files.
 licence and source of every component, and the licence texts.
 
 What it does **not** have: `git`, `curl`, `ssh`, `rsync`, `jq`, `yq`, `gh`, `kubectl`, `aws`, compilers, or any language runtime. Those come from your image,
-or from the **toolbox** (`--tools`, see [toolbox.md](toolbox.md)): git, curl, ssh, rsync, jq, yq, nvm, uv, gh and kubectl, mounted into the lease on request.
+or from the **toolbox** (`--tools`, see [toolbox.md](toolbox.md)): git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim, gh and kubectl, mounted into the lease on request.
 
 ## The pod
 
@@ -76,7 +76,7 @@ in volume mode). The two modes pass the same tests.
 | `HOME`, `USER`, `LOGNAME` | main | `/home/runner`, `runner`, `runner` |
 | `DOCKERD_ROOTLESS_ROOTLESSKIT_NET` | main | defaults to `slirp4netns` |
 
-The image's own `PATH` is kept. `berth-session` builds a person's PATH as `bin`, then the image's PATH, then the busybox applets; `berth-init` gives the daemon
+The image's own `PATH` is kept. `berth-session` builds a person's PATH as the toolbox tools the lease asked for, `bin`, **`$HOME/.local/bin`** (where `uv tool install`, `pipx` and `pip install --user` put commands; always there, whether or not the directory exists yet, never twice), then the image's PATH, then the busybox applets; `berth-init` gives the daemon
 `libexec` as well.
 
 ### Login shells

@@ -18,7 +18,7 @@ test:
 
 # needs a kind cluster running the berth contract: BERTH_CONTEXT=kind-... make e2e
 e2e: build
-	$(GO) test -tags e2e ./e2e/ -v -timeout 25m
+	$(GO) test -tags e2e ./e2e/ -v -timeout 45m
 
 vet:
 	$(GO) vet ./... && $(GO) vet -tags e2e ./e2e/
@@ -61,7 +61,7 @@ check-kind:
 	kind load docker-image berth-tools:$(DEVTAG) berth-toolbox:$(DEVTAG) --name $(patsubst kind-%,%,$(BERTH_CONTEXT))
 	$(MAKE) toolbox-test
 	TOOLS=berth-tools:$(DEVTAG) TOOLBOX=berth-toolbox:$(DEVTAG) overlay/test/run.sh $(BERTH_CONTEXT)
-	BERTH_TOOLS=berth-tools:$(DEVTAG) BERTH_TOOLBOX=berth-toolbox:$(DEVTAG) BERTH_CONTEXT=$(BERTH_CONTEXT) $(GO) test -tags e2e ./e2e/ -run 'TestImagesAndTiersInOverlayMode|TestToolsInOverlayMode' -v -timeout 25m
+	BERTH_TOOLS=berth-tools:$(DEVTAG) BERTH_TOOLBOX=berth-toolbox:$(DEVTAG) BERTH_CONTEXT=$(BERTH_CONTEXT) $(GO) test -tags e2e ./e2e/ -run 'TestImagesAndTiersInOverlayMode|TestToolsInOverlayMode|TestALeaseWithoutBash|TestTheLocalBinIsOnThePath|TestEditorsOnAPty' -v -timeout 45m
 
 dev-tag:
 	@hack/devtag.sh

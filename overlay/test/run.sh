@@ -44,7 +44,7 @@ run_one() { # name image sudo mode
 }
 
 for mode in $MODES; do for e in $IMAGES; do run_one "${e%%=*}-$mode" "${e#*=}" 0 "$mode"; done; done
-for n in $TOOL_CASES; do TOOLSET=${TOOLSET:-git,curl,ssh,rsync,jq,yq,nvm,uv} run_one "$n-volume-tools" "$(image_of "$n")" 0 volume; done
+for n in $TOOL_CASES; do TOOLSET=${TOOLSET:-git,curl,ssh,rsync,jq,yq,nvm,uv,bash,zsh,micro,nano,vim} run_one "$n-volume-tools" "$(image_of "$n")" 0 volume; done
 for c in $SUDO_CASES; do run_one "${c%%:*}-${c##*:}-sudo" "$(image_of "${c%%:*}")" 1 "${c##*:}"; done
 echo
 echo "$((total-failed)) passed, $failed failed (of $total checks)"

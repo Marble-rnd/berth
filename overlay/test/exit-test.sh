@@ -49,6 +49,16 @@ if command -v script >/dev/null 2>&1; then
 else
   printf 'SKIP  interactive login shell on a pty (no `script` here)\n'
 fi
+# $HOME/.local/bin: where `uv tool install`, pipx, `pip install --user` and many installers put commands. It is on PATH from the start (the directory does not exist yet)
+# and exactly once in a login shell.
+t "PATH: \$HOME/.local/bin is on PATH before it exists, and a command dropped there later is found" sh -c '
+  case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "PATH=$PATH"; exit 1;; esac
+  ! command -v hello-lb >/dev/null || { echo "already there"; exit 1; }
+  mkdir -p "$HOME/.local/bin" && printf "#!/bin/sh\necho hi-lb\n" > "$HOME/.local/bin/hello-lb" && chmod +x "$HOME/.local/bin/hello-lb" && hello-lb | grep -q hi-lb'
+t "PATH: \$HOME/.local/bin comes after berth's bin and before the image's PATH, and once" sh -c '
+  n=$(echo "$PATH" | tr : "\n" | grep -c "^$HOME/.local/bin$"); [ "$n" = 1 ] || { echo "$n entries: $PATH"; exit 1; }
+  case ":$PATH:" in *":/opt/berth/bin:"*":$HOME/.local/bin:"*) ;; *) echo "order: $PATH"; exit 1;; esac'
+lt "login shell: a command in \$HOME/.local/bin is found, and the directory is on PATH once" 'hello-lb | grep -q hi-lb && [ "$(echo "$PATH" | tr : "\n" | grep -c "^$HOME/.local/bin$")" = 1 ]'
 # The toolbox (docs/toolbox.md): TOOLSET is what the pod asked for (volume mode). Run through berth-session (what berth exec does), in a login shell, and on a pty.
 if [ -n "${TOOLSET:-}" ]; then
   has() { case ",$TOOLSET," in *",$1,"*) return 0;; esac; return 1; }
@@ -74,6 +84,22 @@ if [ -n "${TOOLSET:-}" ]; then
     t "tools: node and npm are found by a later command (not the shell that ran nvm)" sh -c 'node -v | grep -q "^v" && npm -v | grep -q . && node -e "console.log(6*7)" | grep -q 42'
     lt "tools: a login shell finds node after nvm install" 'node -v | grep -q "^v"'
   }
+  has bash && t "tools: bash runs a script and starts as a login shell" sh -c 'test "$(bash -c "echo \$((6*7))")" = 42 && bash -lc "echo login-ok" | grep -q login-ok && bash -c "echo \$BASH_VERSION" | grep -q "^5"'
+  has zsh && t "tools: zsh loads its modules and functions; no new-user wizard without ~/.zshrc" sh -c '
+    h=$(mktemp -d); out=$(HOME=$h zsh -l -i -c "zmodload zsh/datetime && autoload -Uz compinit && echo ZOK" </dev/null 2>&1)
+    case $out in *ZOK*) ;; *) echo "$out"; exit 1;; esac
+    case $out in *newuser*|*new-user*|*"Z Shell configuration function"*) echo "wizard: $out"; exit 1;; esac'
+  # a login zsh gets berth's PATH from /etc/profile.d/zz-berth.sh, straight in the container with an empty environment (berth-session would set PATH itself)
+  has zsh && has git && {
+    $KX sh -c 'mkdir -p /tmp/zh'
+    out=$(timeout 60 $KX env -i HOME=/tmp/zh PATH=/usr/bin:/bin /opt/berth-tools/zsh/bin/zsh -lc 'command -v git' </dev/null 2>&1)
+    if printf '%s' "$out" | grep -q /opt/berth-tools/git/bin/git; then printf 'PASS  %s\n' "tools: a login zsh finds the tools (it runs berth's profile snippet)"
+    else printf 'FAIL  %s\n        %s\n' "tools: a login zsh finds the tools (it runs berth's profile snippet)" "$(printf '%s' "$out" | tail -3 | tr '\n' '|' | cut -c1-300)"; fails=$((fails+1)); fi
+  }
+  has micro && t "tools: micro runs" sh -c 'micro -version | grep -q "Version: 2"'
+  has nano && t "tools: nano runs and has its syntax files" sh -c 'nano --version | grep -q "GNU nano" && ls /opt/berth-tools/nano/share/nano/*.nanorc | grep -q sh.nanorc'
+  has vim && t "tools: vim, vi and view run and find their runtime files" sh -c 'vim --version | grep -q IMproved && vi --version | grep -q IMproved && view --version | grep -q IMproved && vim -es -c "redir! > /tmp/vrt.txt" -c "echo findfile(\"syntax/python.vim\", &rtp)" -c "redir END" -c q && grep -q "/opt/berth-tools/vim/share/vim/.*/syntax/python.vim" /tmp/vrt.txt'
+  has nano && has vim && lt "tools: EDITOR is the first of nano, micro, vim that the lease has (login shells, when the person set none)" 'test "$EDITOR" = nano'
   has uv && t "tools: uv python install, venv and pip install" sh -c 'cd /tmp && rm -rf uvt && mkdir uvt && cd uvt && uv python install 3.12 -q && uv venv -q --python 3.12 v && uv pip install -q --python v/bin/python six && v/bin/python -c "import six"'
   if command -v script >/dev/null 2>&1 && has nvm; then
     out=$(printf 'type nvm | head -1\nnode -v\nexit\n' | timeout 120 script -qec "kubectl --context $CTX -n $NS exec -it $p -c main -- $lsh -l" /dev/null 2>&1 | tr -d '\r')

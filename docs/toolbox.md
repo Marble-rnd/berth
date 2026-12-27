@@ -1,12 +1,12 @@
 # The toolbox: berth-toolbox
 
 A lease runs **your image**, and the image can be bare: `debian:13`, `alpine:3.22`, `ubuntu:24.04`. The programs people reach for first (`git`, `curl`, `ssh`,
-`rsync`, `jq`, `yq`, Node through `nvm`, Python through `uv`) come from the **toolbox**, an image called `berth-toolbox`
+`rsync`, `jq`, `yq`, Node through `nvm`, Python through `uv`, the shells `bash` and `zsh`, the editors `micro`, `nano` and `vim`) come from the **toolbox**, an image called `berth-toolbox`
 (`ghcr.io/marble-rnd/berth-toolbox`, public, versioned with berth), and are mounted into the lease when it starts. Nothing is installed into your image,
 and a lease sees only the tools it asked for.
 
 ```console
-$ berth up debian13                      # the default tools: git curl ssh rsync jq yq nvm uv
+$ berth up debian13                      # the default tools: git curl ssh rsync jq yq nvm uv bash zsh micro nano vim
 $ berth up alpine322 --tools git,uv      # exactly these
 $ berth up debian13 --tools +gh,-nvm     # the defaults, with gh added and nvm taken away
 $ berth up debian13 --tools none         # the image alone
@@ -26,26 +26,33 @@ $ berth exec work uv python install 3.12
 | `jq`, `yq` | jq 1.8, yq 4.55 | |
 | `nvm` | nvm 0.42 | needs `curl` (added with it). Versions live in your home: `$HOME/.nvm` |
 | `uv` | uv 0.14 (`uv`, `uvx`) | Python versions, venvs and packages, in your home |
+| `bash` | bash 5.2 | the shell; `berth exec LEASE` opens it (`bash -l`) when the lease has it. See [Shells and editors](#shells-and-editors) |
+| `zsh` | zsh 5.9 | with its modules and functions (completion, prompts). A home with no `~/.zshrc` gets a minimal one, without the new-user questions |
+| `micro` | micro 2.0 | a small editor with familiar keys: Ctrl-S saves, Ctrl-Q quits |
+| `nano` | nano 8.4 | with its syntax files |
+| `vim` | vim 9.1 | with its runtime files (syntax, indent, file types); `vi`, `view` and `ex` are the same program |
 | `gh`, `kubectl` | gh 2.108, kubectl 1.38 | static Go programs, off by default |
 
 Not in the toolbox yet: the `aws` CLI (AWS CLI v2 ships only a glibc build: a lease on a musl image could not run it).
 
-**On by default:** git, curl, ssh, rsync, jq, yq, nvm, uv. The policy changes that per class (below).
+**On by default:** git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim. The policy changes that per class (below).
 
 ## One build for every image: the libc strategy
 
 A lease image can be glibc (Debian, Ubuntu) or musl (Alpine), and a tool must run on both without using the image's own libraries. Three kinds of tool:
 
-- **static programs**: `jq`, `yq`, `uv`, `gh`, `kubectl` (Go and Rust releases linked statically) and the shell scripts (`nvm`). They run anywhere.
-- **programs that need libraries** (`git`, `curl`, `ssh`, `rsync`): the **Alpine (musl) build, copied out with every library it links and the musl loader, and made
+- **static programs**: `jq`, `yq`, `uv`, `gh`, `kubectl`, `micro` (Go and Rust releases linked statically) and the shell scripts (`nvm`). They run anywhere.
+- **programs that need libraries** (`git`, `curl`, `ssh`, `rsync`, `bash`, `zsh`, `nano`, `vim`): the **Alpine (musl) build, copied out with every library it links and the musl loader, and made
   relocatable** (`toolbox/scripts/bundle.sh`). Each ELF file gets `patchelf --set-interpreter /opt/berth-tools/<tool>/lib/ld-musl-<arch>.so.1` and an `$ORIGIN`
   rpath, so it runs under *its own* loader and libraries, on a glibc kernel userland as well as a musl one. The loader's path is fixed because the pod mounts
   each tool at exactly `/opt/berth-tools/<tool>`. musl also does DNS and `/etc/passwd` lookups itself, so none of glibc's NSS plug-ins is needed.
-- **a small wrapper** where a program needs to be told where it lives: `git` (exec path, templates, CA bundle), `curl` (CA bundle), `scp` and `sftp` (where `ssh` is).
+- **a small wrapper** where a program needs to be told where it lives: `git` (exec path, templates, CA bundle), `curl` (CA bundle), `scp` and `sftp` (where `ssh` is),
+  and `bash`, `zsh`, `nano` and `vim` (where the terminal descriptions and their runtime files are).
   The wrappers are plain `sh` scripts that `exec` the real binary.
 
 The alternative, separate glibc and musl builds of each tool, would have doubled the image and the test matrix. The cost of the chosen one is that every
-tool carries its own copy of the libraries it needs (the image is about 205 MB, most of it `kubectl`, `uv` and `gh`, which are single large static files).
+tool carries its own copy of the libraries it needs (the image is about 250 MB: most of it `kubectl`, `uv` and `gh`, which are single large static files, then `micro`, `vim` with its
+runtime files and `git`).
 
 Node itself is not in the toolbox: `nvm` downloads it. On **glibc** images the official build runs, once a glibc `libatomic` is there (a bare Debian lacks it, and the
 `nvm` tool brings one, used only when the image has none). On **Alpine** nvm asks for the unofficial **musl** builds of Node
@@ -67,6 +74,11 @@ so a lease with `--tools git,uv` has `/opt/berth-tools/git` and `/opt/berth-tool
 annotation `berth/tools: "git,uv"` (sorted), which `berth ps` and admission read. Tools need the overlay in **volume** mode and a kubelet that supports `subPath` on image volumes
 (checked on Kubernetes 1.37 with containerd 2.x, kind and EKS-like; older versions are untested).
 
+**`$HOME/.local/bin`** is always on PATH too, with or without the toolbox: it is where `uv tool install`, `pipx`, `pip install --user` and many installers put commands.
+It is added in `berth-session` and in the login-shell snippet, after berth's own bin and the tools and before the image's PATH, whether or not the directory exists yet (it
+appears when the first command is installed), and only once when both run. A command installed there is found by `berth exec LEASE CMD`, by login shells, by detached jobs and by
+`berth run`.
+
 **PATH and environment.** `berth-session` (what `berth exec`, `berth run` and detached jobs start through) and the login-shell snippet
 (`/etc/profile.d/zz-berth.sh`) add `/opt/berth-tools/<tool>/bin` of every mounted tool to PATH, in front of the image's own PATH: a lease gets the tool it asked for,
 whatever the image has. A tool may also ship an `env.sh`, which both source:
@@ -81,19 +93,40 @@ whatever the image has. A tool may also ship an `env.sh`, which both source:
 Because versions and caches live in the home, `--home` keeps them between leases; an ephemeral home downloads them again each time (Node is about 30 MB, a Python
 about 40 MB).
 
+## Shells and editors
+
+- **Terminal descriptions.** A bare Alpine has no terminfo database, so a shell or editor on it would fall back to a dumb terminal. `bash`, `zsh`, `nano` and `vim` each
+  carry a small terminfo directory (`xterm`, `xterm-256color`, `screen`, `tmux`, `tmux-256color`, `linux`, `vt100`, `rxvt`, `alacritty`, `kitty`, `foot`, `wezterm` and a few more)
+  and their wrappers add it to `TERMINFO_DIRS` after the image's own directories. A terminal that is in none of those still needs the image's database
+  (`ncurses-term` on Debian). `micro` needs none.
+- **bash.** `berth exec LEASE` with no command opens a login shell: `bash -l` when there is a bash (the toolbox's or the image's), else `sh -l`. Login shells read `/etc/profile`
+  and so berth's profile snippet. Berth itself never needs bash in a lease: its scripts (jobs, `cp`, the banner) are POSIX `sh`, which every image has.
+- **zsh.** The binary finds its modules and functions through `module_path` and `fpath`, which zsh cannot take from the environment, so its wrapper starts it with `ZDOTDIR`
+  pointing at a small startup shim in the tool. The shim sets the two paths, runs berth's profile snippet in a login shell, puts `ZDOTDIR` back to *your* directory
+  (your own `ZDOTDIR`, else your home) and runs your `.zshenv`; after that zsh reads your startup files as usual. **If you have none** (no `.zshenv`, `.zprofile`, `.zshrc` or `.zlogin`), zsh would
+  ask its new-user questions; it gets a minimal `.zshrc` from the tool instead (history in `~/.zsh_history`, emacs keys, completion, a short prompt), until you create your own.
+  A zsh run with `-f` (no startup files at all) cannot load its modules. `zsh -l` is the usual way to start it: `berth exec LEASE zsh -l`.
+- **Making bash or zsh your shell.** A lease user's login shell comes from the image's `/etc/passwd`, which a lease user cannot change. Run `berth exec LEASE bash -l` or
+  `berth exec LEASE zsh -l`, or put `exec zsh -l` at the end of `~/.profile` (a login `sh` then hands over to zsh).
+- **EDITOR.** Login shells set `EDITOR` to the first of `nano`, `micro`, `vim` that the lease has, if it is not set already, so `git commit` and `crontab -e` have an editor.
+  Set your own in `~/.profile` (it wins), or leave out the ones you do not want with `--tools`.
+- **nano** reads `/etc/nanorc` and `~/.nanorc`; a lease image has no `/etc/nanorc`, so the tool's wrapper passes its own rc file (nano's defaults plus the syntax files) unless you have a
+  `~/.nanorc` or `~/.config/nano/nanorc` (add `include "/opt/berth-tools/nano/share/nano/*.nanorc"` to yours). **vim** gets `VIM` and `VIMRUNTIME` from its wrapper; with no `~/.vimrc` it
+  loads vim's `defaults.vim` (syntax on, file-type detection). **micro** keeps its settings in `~/.config/micro`; truecolor is off unless you set `MICRO_TRUECOLOR=1`.
+
 ## Policy
 
 ```yaml
 overlay: {image: ghcr.io/marble-rnd/berth-tools:0.2.0, mode: volume}
 toolbox: {image: ghcr.io/marble-rnd/berth-toolbox:0.2.0}     # the chart writes both from values
 defaults:
-  tools: {allowed: [git, curl, ssh, rsync, jq, yq, nvm, uv, gh, kubectl], default: [git, curl, ssh, rsync, jq, yq, nvm, uv]}
+  tools: {allowed: [git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim, gh, kubectl], default: [git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim]}
 classes:
   agent:
     tools: {allowed: [git, curl, jq], default: [git]}        # a class's list replaces the one in defaults, each of the two separately
 ```
 
-- `allowed` is what a class may ask for; absent means every tool. `default` is what a lease gets with no `--tools`; absent means git, curl, ssh, rsync, jq, yq, nvm, uv.
+- `allowed` is what a class may ask for; absent means every tool. `default` is what a lease gets with no `--tools`; absent means git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim.
   A default the class may not ask for is left out. `berth admin policy check` warns about unknown names, a default outside `allowed`, and a `tools:` block with no
   `toolbox:` section.
 - `--tools SPEC`: `all` (everything the class may ask for), `none`, `a,b,c` (exactly these), or `+x,-y` (the defaults, changed). A bare `--tools` and a mix of
@@ -111,7 +144,7 @@ The chart: `toolbox.enabled` (default **false**: leases then have what their ima
 
 ```console
 $ docker build -t berth-toolbox:dev toolbox/                        # amd64 or arm64, whatever this machine is; --build-arg STRICT_PINS=0 to try a new version
-$ toolbox/test/smoke.sh berth-toolbox:dev                           # every tool on stock debian:13, alpine:3.22 and ubuntu:24.04 containers; QUICK=1 skips the downloads
+$ toolbox/test/smoke.sh berth-toolbox:dev                           # every tool (the editors and shells on a pseudo-terminal: needs python3) on stock debian:13, alpine:3.22 and ubuntu:24.04 containers; QUICK=1 skips the downloads
 $ kind load docker-image berth-toolbox:dev --name <cluster>
 $ TOOLBOX=berth-toolbox:dev TOOLS=berth-tools:dev overlay/test/run.sh kind-<cluster>   # the same, in lease pods (debian and alpine get the tools)
 ```
@@ -119,7 +152,7 @@ $ TOOLBOX=berth-toolbox:dev TOOLS=berth-tools:dev overlay/test/run.sh kind-<clus
 `make toolbox-test` runs the smoke test on the dev image; `make check-kind` runs all of it, and the end-to-end test through the client (`TestToolsInOverlayMode`).
 
 Versions and checksums are in `toolbox/versions.env` (a Go test keeps the catalogue the client shows equal to it). Downloads without a pinned checksum are
-refused. The four programs from Alpine are pinned by the base image digest and the exact package versions (`apk add git=2.49.1-r0`); when Alpine moves on, the
+refused. The eight programs from Alpine are pinned by the base image digest and the exact package versions (`apk add git=2.49.1-r0`); when Alpine moves on, the
 build fails, which is the signal to bump them and re-run the tests. Their libraries come from the same snapshot and are listed in
 `share/licenses/alpine-packages.txt` inside the image. Components, licences and sources: `toolbox/NOTICE`.
 

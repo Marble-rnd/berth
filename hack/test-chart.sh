@@ -398,6 +398,9 @@ echo "== the toolbox: tools are mounted one by one, only the ones the class may 
 X_TOOLS=git,jq,uv opod tiny berth-ann 0 | admit "${ANN[@]}"; check "tools: a human's lease with git, jq and uv mounted is admitted" ok ${PIPESTATUS[1]}
 X_TOOLS=git,curl opod 4cores berth-carol 0 | admit --kubeconfig="$CAROL"; check "tools: an agent's lease with git and curl is admitted" ok ${PIPESTATUS[1]}
 opod tiny berth-ann 0 | admit "${ANN[@]}"; check "tools: a lease with no tools at all is admitted" ok ${PIPESTATUS[1]}
+X_TOOLS=bash,zsh,micro,nano,vim opod tiny berth-ann 0 | admit "${ANN[@]}"; check "tools: a lease with the shells and editors mounted (bash, zsh, micro, nano, vim) is admitted" ok ${PIPESTATUS[1]}
+X_TOOLS=vim opod 4cores berth-carol 0 | denies_with "tool vim is not allowed for class" --kubeconfig="$CAROL"; check "refused by admission (tool not allowed for the class): vim for an agent" ok ${PIPESTATUS[1]}
+X_TOOLS=emacs opod tiny berth-ann 0 | denies_with "tool emacs is not allowed for class" "${ANN[@]}"; check "refused by admission (unknown tool): emacs is not in the toolbox" ok ${PIPESTATUS[1]}
 X_TOOLS=git,uv opod 4cores berth-carol 0 | denies_with "tool uv is not allowed for class \"agent\" (allowed: curl, git" --kubeconfig="$CAROL"; check "refused by admission (tool not allowed for the class): uv for an agent" ok ${PIPESTATUS[1]}
 X_TOOLS=kubectl opod 4cores berth-carol 0 | denies_with "tool kubectl is not allowed for class" --kubeconfig="$CAROL"; check "refused by admission (tool not allowed for the class): kubectl for an agent" ok ${PIPESTATUS[1]}
 X_TOOLS=git X_TOOLSANNO=git,uv opod tiny berth-ann 0 | denies_with "berth/tools annotation must name exactly the tools" "${ANN[@]}"; check "refused by admission (annotation): the annotation names a tool that is not mounted" ok ${PIPESTATUS[1]}

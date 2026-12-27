@@ -3,6 +3,7 @@
 # there. Needs docker and network (git clone, curl, nvm, uv download things). The image content is read from a directory (default: exported from the image).
 #   toolbox/test/smoke.sh [IMAGE]          IMAGE: the toolbox image (default berth-toolbox:dev)
 #   env: BASES="debian:13 alpine:3.22 ubuntu:24.04"   QUICK=1 skips the downloads (nvm install, uv python install)
+#   needs python3 for the editors: toolbox/test/pty-run.py types into them on a pseudo-terminal
 set -u
 IMG=${1:-${TOOLBOX:-berth-toolbox:dev}}
 E=public.ecr.aws/docker/library
@@ -24,6 +25,20 @@ check() { # label expected-substring command...   (runs in $BASE as uid 1001 wit
     "${mounts[@]}" "$BASE" /bin/sh -c "$*" 2>&1); local rc=$?
   total=$((total+1))
   if [ $rc -eq 0 ] && printf '%s' "$out" | grep -q -- "$want"; then echo "PASS  [$BASEN] $label"; else failed=$((failed+1)); echo "FAIL  [$BASEN] $label (rc=$rc): $(printf '%s' "$out" | tail -3 | tr '\n' ' ' | cut -c1-300)"; fi
+}
+
+# ptyedit LABEL TERM EXPECT KEYS CMD...: run CMD (an editor, on /edit/FILE) on a pseudo-terminal in the container, type KEYS, and see that the file holds EXPECT afterwards.
+# The directory /edit is shared with this machine, so the file is read from here; no terminfo or "unknown terminal" complaint may appear on the screen either.
+ptyedit() {
+  local label=$1 term=$2 want=$3 keys=$4; shift 4
+  local file=${*: -1}; file=${file#/edit/}
+  file=${PTY_RESULT:-$file}   # the file to read afterwards, when the keys write their answer to another one
+  rm -f "$W/edit/$file" "$W/edit/$(basename "${*: -1}")"; mkdir -p "$W/edit"; chmod 777 "$W/edit"
+  local out; out=$(python3 "$(dirname "$0")/pty-run.py" "$keys" docker run --rm -it --platform "$PLAT" --user 1001:1001 -e HOME=/tmp/h -e TERM="$term" -e SSL_CERT_FILE=/ca/ca-certificates.crt -v "$W/ca:/ca:ro" -v "$W/passwd.$BASEN:/etc/passwd:ro" \
+    -v "$W/edit:/edit" "${mounts[@]}" "$BASE" /bin/sh -c "$ENVSETUP exec $*" 2>&1); local rc=$?
+  total=$((total+1))
+  if [ $rc -eq 0 ] && grep -q -- "$want" "$W/edit/$file" 2>/dev/null && ! printf '%s' "$out" | grep -q -i -E 'error opening terminal|unknown terminal|cannot find terminfo|unknown syntax'; then echo "PASS  [$BASEN] $label"
+  else failed=$((failed+1)); echo "FAIL  [$BASEN] $label (rc=$rc, file: $(head -c 80 "$W/edit/$file" 2>&1 | tr '\n' '|'))"; fi
 }
 
 # the environment a lease gives: every enabled tool's bin on PATH and its env.sh sourced (what berth-session does)
@@ -49,6 +64,31 @@ b: 2' | yq '{\"b\": .b}'"
   check "gh"                 "gh version"    "$ENVSETUP gh --version"
   check "kubectl"            "Client Version" "$ENVSETUP kubectl version --client"
   check "nvm launcher"       "0.42"          "$ENVSETUP nvm --version"
+  check "bash version"       "5.2"           "$ENVSETUP bash --version | head -1"
+  check "bash script"        "42"            "$ENVSETUP bash -c 'echo \$((6*7))'"
+  check "bash login shell"   "login-ok"      "$ENVSETUP bash -lc 'echo login-ok'"
+  check "zsh version"        "zsh 5.9"       "$ENVSETUP zsh --version"
+  check "zsh modules and functions" "mod-ok fn-ok" "$ENVSETUP zsh -c 'zmodload zsh/datetime && echo mod-ok && autoload -Uz compinit && compinit -u -d /tmp/h/zcd && echo fn-ok' | tr '\n' ' '"
+  check "zsh no setup wizard" "zsh-ok"       "$ENVSETUP out=\$(zsh -l -i -c 'echo zsh-ok' </dev/null 2>&1); case \$out in *newuser*|*new-user*|*'Z Shell configuration function'*) echo WIZARD; exit 1;; esac; echo \$out"
+  check "zsh uses the person's own .zshrc" "mine-ok" "$ENVSETUP echo 'echo mine-ok' > /tmp/h/.zshrc; zsh -i -c true </dev/null 2>&1"
+  check "micro version"      "Version: 2"    "$ENVSETUP micro -version | head -1"
+  check "nano version"       "GNU nano"      "$ENVSETUP nano --version | head -1"
+  check "vim version"        "IMproved 9"    "$ENVSETUP vim --version | head -1"
+  check "vi, view, ex"       "IMproved"      "$ENVSETUP vi --version | head -1; view --version | head -1; ex --version | head -1"
+  check "vim runtime files"  "/opt/berth-tools/vim/share/vim/" "$ENVSETUP vim -es -c 'redir! > /tmp/vrt' -c 'echo findfile(\"syntax/python.vim\", &rtp)' -c 'redir END' -c q; cat /tmp/vrt"
+  check "nano syntax files"  "sh.nanorc"     "$ENVSETUP ls /opt/berth-tools/nano/share/nano/"
+  check "terminfo for xterm-256color and tmux-256color" "ok" "$ENVSETUP ls /opt/berth-tools/nano/share/terminfo/x/xterm-256color /opt/berth-tools/nano/share/terminfo/t/tmux-256color >/dev/null && echo ok"
+  # the editors on a pseudo-terminal: type text, save, quit; the file has to hold it (python3 and docker -t on this machine)
+  if command -v python3 >/dev/null 2>&1; then
+    ptyedit "nano edits and saves (xterm-256color)"  xterm-256color 'hello' '["hello", "\u000f", "\r", "\u0018"]' nano /edit/f.txt
+    ptyedit "nano edits and saves (tmux-256color)"   tmux-256color  'hello' '["hello", "\u000f", "\r", "\u0018"]' nano /edit/f.txt
+    ptyedit "vim edits and saves"                    xterm-256color  'hello' '["ihello", "\u001b", ":wq\r"]' vim /edit/f.txt
+    ptyedit "vi edits and saves"                     xterm-256color  'hello' '["ihello", "\u001b", ":wq\r"]' vi /edit/f.txt
+    ptyedit "micro edits and saves"                  xterm-256color  'hello' '["hello", "\u0013", "\u0011"]' micro /edit/f.txt
+    PTY_RESULT=f.txt ptyedit "vim has syntax colouring for a .py file" xterm-256color '1/python' '["ihello", "\u001b", ":w\r", ":redir! > /edit/f.txt | echo exists(\"g:syntax_on\") . \"/\" . &filetype | redir END\r", ":q\r"]' vim /edit/s.py
+  else
+    echo "SKIP  [$BASEN] the editors on a pty (no python3)"
+  fi
   if [ -z "${QUICK:-}" ]; then
     check "nvm install + node/npm in a later command" "v2" "$ENVSETUP nvm install --lts >/dev/null 2>&1; . /opt/berth-tools/nvm/env.sh; node -v && npm -v && node -e 'console.log(1+1)'"
     check "uv python + venv + pip"  "ok-uv" "$ENVSETUP cd /tmp && uv python install 3.12 -q && uv venv -q --python 3.12 v && uv pip install -q --python v/bin/python six && v/bin/python -c 'import six; print(\"ok-uv\")'"
