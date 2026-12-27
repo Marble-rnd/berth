@@ -67,7 +67,12 @@ SNIPPET
 $BB chmod 644 "$E/zz-berth.sh"
 # the home volume: owned by the lease user, with the image's skeleton files if it has them
 $BB mkdir -p /home/runner/.local/share/docker
-[ -e /home/runner/.profile ] || { [ -d /etc/skel ] && $BB cp -a /etc/skel/. /home/runner/ 2>/dev/null || :; }
+if [ ! -e /home/runner/.profile ] && [ -d /etc/skel ]; then
+  $BB cp -a /etc/skel/. /home/runner/ 2>/dev/null || :
+  # Debian's and Ubuntu's skeleton .profile prepends ~/.local/bin once that directory exists. The profile snippet already puts it on PATH (whether or not it
+  # exists yet), so the copy loses that block: PATH would hold it twice in every login shell after the first install. Only this fresh copy is edited.
+  [ -f /home/runner/.profile ] && $BB sed -i '/^if \[ -d "\$HOME\/\.local\/bin" \] ; then$/{N;N;/\n *PATH="\$HOME\/\.local\/bin:\$PATH"\nfi$/d;}' /home/runner/.profile 2>/dev/null || :
+fi
 $BB chown -R "$ID:$ID" /home/runner
 # the work directory is a volume mounted under the home: the directories on the way to it (made by the kubelet, as root) belong to the lease user
 W=${BERTH_WORKDIR:-}
