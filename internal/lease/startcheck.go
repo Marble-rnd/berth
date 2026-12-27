@@ -91,6 +91,11 @@ func (m *Manager) findStartProblem(ctx context.Context, p *corev1.Pod, now time.
 			sp.Grace = scheduleGrace
 			sp.Note = "getting the new node ready (a few more seconds)"
 		}
+		// The same on a new node for a persistent home: the volume cannot attach until the node's storage driver (EBS CSI) has registered itself.
+		if last.Reason == "FailedAttachVolume" && strings.Contains(last.Message, "does not contain driver") {
+			sp.Grace = scheduleGrace
+			sp.Note = "getting the new node ready: its storage driver is starting (a few more seconds)"
+		}
 		return sp
 	}
 	return nil

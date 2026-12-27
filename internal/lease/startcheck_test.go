@@ -146,13 +146,15 @@ func TestAMissingTunDeviceOnAFreshNodeIsWaitedOutAndOtherMountErrorsAreNot(t *te
 	oldG, oldS := startGrace, scheduleGrace
 	startGrace, scheduleGrace = time.Millisecond, time.Hour
 	defer func() { startGrace, scheduleGrace = oldG, oldS }()
-	problem := func(msg string) *startProblem {
+	var problemAs func(reason, msg string) *startProblem
+	problem := func(msg string) *startProblem { return problemAs("FailedMount", msg) }
+	problemAs = func(reason, msg string) *startProblem {
 		m := newMgr(t, nil)
 		p := pending("l1")
 		p.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Minute))
 		ev := &corev1.Event{
 			ObjectMeta:     metav1.ObjectMeta{Name: "e1", Namespace: testNS},
-			InvolvedObject: corev1.ObjectReference{Name: "l1"}, Type: corev1.EventTypeWarning, Reason: "FailedMount", Message: msg,
+			InvolvedObject: corev1.ObjectReference{Name: "l1"}, Type: corev1.EventTypeWarning, Reason: reason, Message: msg,
 		}
 		if _, err := m.KC.CS.CoreV1().Events(testNS).Create(context.Background(), ev, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
@@ -162,6 +164,14 @@ func TestAMissingTunDeviceOnAFreshNodeIsWaitedOutAndOtherMountErrorsAreNot(t *te
 	pr := problem(`MountVolume.SetUp failed for volume "tun" : hostPath type check failed, /var/lib/berth-dev/net/tun is not a character device`)
 	if pr == nil || pr.Grace != scheduleGrace {
 		t.Fatalf("the missing tun device should get the long grace: %+v", pr)
+	}
+	pr3 := problemAs("FailedAttachVolume", `AttachVolume.Attach failed for volume "pvc-1" : CSINode ip-10-0-0-1.ec2.internal does not contain driver ebs.csi.aws.com`)
+	if pr3 == nil || pr3.Grace != scheduleGrace || pr3.Note == "" || strings.Contains(pr3.Note, "CSINode") {
+		t.Fatalf("a storage driver that has not registered yet is a normal wait with a plain note: %+v", pr3)
+	}
+	pr4 := problemAs("FailedAttachVolume", `AttachVolume.Attach failed for volume "pvc-1" : rpc error: volume not found`)
+	if pr4 == nil || pr4.Grace != 0 || pr4.Note != "" {
+		t.Fatalf("another attach error must keep the short grace and the raw text: %+v", pr4)
 	}
 	pr2 := problem(`MountVolume.SetUp failed for volume "creds" : secret "creds-l1" not found`)
 	if pr2 == nil || pr2.Grace != 0 {
