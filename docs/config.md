@@ -20,6 +20,13 @@ lease:                          # ask for less than the policy maximum, never mo
   ttl: 4h
 ```
 
+## Sending it again: `berth refresh`
+
+A running lease keeps what it started with. `berth refresh [LEASE]` sends again what your config delegates: your AWS session (it is also kept fresh while a
+shell is open) and your delegated files (the lease sees the new content within about a minute). `--only aws` or `--only files` sends one of them.
+Environment variables cannot be sent again: a process's environment is fixed when it starts, so `--only env` says so, and the answer is a new lease.
+A lease that started without delegated files cannot get them later.
+
 ## `aws`
 
 The credentials themselves are **not** chosen here: pass `berth up --aws-profile NAME` or set `AWS_PROFILE`. Profile names belong to a laptop.

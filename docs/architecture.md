@@ -51,7 +51,7 @@ AppArmor unconfined, and `/dev/net/tun`, which is what rootless Docker needs.
   bypassed.
 
 A *session* is a shell, an exec, a copy, or a running job. Each registers itself in `/tmp/berth-sessions` in the pod, and `berth-init` ends the
-pod when none is alive for `grace` seconds. A detached job keeps the lease alive while it runs; `--keep` holds it afterwards so results can be fetched.
+pod when none is alive for `grace` seconds. A job (`berth exec -d`, `berth run -d`) keeps the lease alive while it runs; `--keep` holds it afterwards so results can be fetched.
 
 ### Storage
 

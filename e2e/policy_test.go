@@ -16,8 +16,17 @@ import (
 	"github.com/Marble-rnd/berth/internal/lease"
 )
 
+// legacyOverlay turns the older tests into overlay-mode tests when BERTH_TOOLS names a berth-tools image: the lease image (BERTH_IMAGE) can then be any
+// stock image, such as debian:13, with berth added at the start.
+func legacyOverlay() string {
+	if t := os.Getenv("BERTH_TOOLS"); t != "" {
+		return "overlay: {image: " + t + "}\n"
+	}
+	return ""
+}
+
 // legacyPolicy is the policy the older tests run under: no images, the built-in tiers, and an agent class that may not use tiny.
-const legacyPolicy = `
+var legacyPolicy = legacyOverlay() + `
 defaults:
   grace: 30s
   idle: 5m

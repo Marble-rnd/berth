@@ -187,8 +187,8 @@ nsyaml berth-jane 'berth/owner: jane, pod-security.kubernetes.io/enforce: privil
 nsyaml berth-jane 'berth/owner: jane' 'berth/subject: jane@example.com, scheduler.alpha.kubernetes.io/node-selector: "x=y"' | policy_denies --kubeconfig="$JANE"; check "refused by admission: set another annotation on her namespace" ok ${PIPESTATUS[1]}
 env KUBECONFIG=$JANE BERTH_USER=bob BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth up base --name x --no-aws >/dev/null 2>&1; check "BERTH_USER=bob does not let jane into berth-bob" deny $?
 jb() { env KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth "$@" 2>&1; }
-out=$(jb up alp x --tier pinned --no-aws); grep -q "image alp is not vetted for tier pinned (its tiers: tiny, 4cores)" <<<"$out"; check "berth up --tier: a tier the image is not vetted for is refused, the vetted ones listed" ok $?
-out=$(jb up ghost x --no-aws); grep -q "unknown image ghost (images: alp, base, busy)" <<<"$out"; check "berth up: an unknown image is refused, the images listed" ok $?
+out=$(jb up alp --name x --tier pinned --no-aws); grep -q "image alp is not vetted for tier pinned (its tiers: tiny, 4cores)" <<<"$out"; check "berth up --tier: a tier the image is not vetted for is refused, the vetted ones listed" ok $?
+out=$(jb up ghost --name x --no-aws); grep -q "unknown image ghost (images: alp, base, busy)" <<<"$out"; check "berth up: an unknown image is refused, the images listed" ok $?
 out=$(jb up x --no-aws --tier tiny); grep -q "unknown image x" <<<"$out"; check "berth up: the first argument is an image, not a tier" ok $?
 out=$(jb image ls); grep -q '^base  *tiny  *tiny,4cores,16cores,pinned' <<<"$out"; check "berth image ls shows images (default tier, tiers)" ok $?
 out=$(jb tier ls); grep -q '^pinned  *any  *1  *1Gi' <<<"$out" && grep -q 'a lease cannot use more' <<<"$out"; check "berth tier ls shows tiers (platform, size)" ok $?
@@ -243,14 +243,14 @@ secyaml berth-pull berth-ann Opaque | policy_denies "${PROV[@]}"; check "refused
 secyaml berth-pull kube-system kubernetes.io/dockerconfigjson | kubectl "${PROV[@]}" create --dry-run=server -f - >/dev/null 2>&1; check "write the pull secret outside berth namespaces (RBAC or admission)" deny ${PIPESTATUS[1]}
 
 echo "== class from groups"
-env KUBECONFIG=$CAROL BERTH_CONTEXT=$(yq '.current-context' "$CAROL") bin/berth info 2>&1 | grep -q 'class agent'; check "carol (group ci-bots) is class agent" ok $?
+out=$(env KUBECONFIG=$CAROL BERTH_CONTEXT=$(yq '.current-context' "$CAROL") bin/berth info 2>&1); grep -q 'class agent' <<<"$out"; check "carol (group ci-bots) is class agent" ok $?
 out=$(env KUBECONFIG=$CAROL BERTH_IMAGE="$IMAGE" BERTH_CONTEXT=$(yq '.current-context' "$CAROL") bin/berth up base --name c1 --no-aws 2>&1); grep -q 'not allowed for class' <<<"$out"; check "berth up: agents are refused tiny (class allowed_tiers)" ok $?
 pod tiny berth-carol | admit --kubeconfig="$CAROL"; check "admission: carol's tiny pod is refused (class agent)" deny ${PIPESTATUS[1]}
 pod 4cores berth-carol "" "$IMAGE" 3 6Gi 600 | admit --kubeconfig="$CAROL"; check "admission: carol's 4cores pod is allowed" ok ${PIPESTATUS[1]}
 IMGN=alp pod 4cores berth-carol "" "$ALP" 3 6Gi 600 | denied_by 'image "alp" is not allowed for class "agent"' --kubeconfig="$CAROL"; check "admission: an image outside the agent class's allowed_images is refused (its own rule)" ok ${PIPESTATUS[1]}
 out=$(env KUBECONFIG=$CAROL BERTH_CONTEXT=$(yq '.current-context' "$CAROL") bin/berth up alp --name c2 --no-aws 2>&1); grep -q "image alp is not allowed for class 'agent'" <<<"$out"; check "berth up: the client refuses an image the class may not use, naming the ones it may" ok $?
-env KUBECONFIG=$CAROL BERTH_CONTEXT=$(yq '.current-context' "$CAROL") bin/berth image ls 2>&1 | grep -q '^alp'; check "berth image ls: an agent does not see images it may not use" deny $?
-env KUBECONFIG=$CAROL BERTH_CONTEXT=$(yq '.current-context' "$CAROL") bin/berth image ls --all 2>&1 | grep -q '^alp .*no (not for class agent)'; check "berth image ls --all lists them, with the reason" ok $?
+out=$(env KUBECONFIG=$CAROL BERTH_CONTEXT=$(yq '.current-context' "$CAROL") bin/berth image ls 2>&1); grep -q '^alp' <<<"$out"; check "berth image ls: an agent does not see images it may not use" deny $?
+out=$(env KUBECONFIG=$CAROL BERTH_CONTEXT=$(yq '.current-context' "$CAROL") bin/berth image ls --all 2>&1); grep -q '^alp .*no (not for class agent)' <<<"$out"; check "berth image ls --all lists them, with the reason" ok $?
 kubectl --kubeconfig="$CAROL" -n berth-carol patch resourcequota berth-limits --type merge -p '{"spec":{"hard":{"pods":"11"}}}' >/dev/null 2>&1; check "agent quota above its class (pods 10)" deny $?
 kubectl --kubeconfig="$CAROL" -n berth-carol patch resourcequota berth-limits --type merge -p '{"spec":{"hard":{"pods":"10"}}}' --dry-run=server >/dev/null 2>&1; check "agent quota at its class limit" ok $?
 out=$(env KUBECONFIG=$DAVE BERTH_CONTEXT=$(yq '.current-context' "$DAVE") bin/berth info 2>&1); grep -q 'match several classes' <<<"$out"; check "dave (two classes) gets an error, not a guess" ok $?

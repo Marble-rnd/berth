@@ -155,7 +155,7 @@ func (m *Manager) Down(ctx context.Context, names []string, volumes bool, confir
 		}
 	}
 	bg := metav1.DeletePropagationBackground
-	var failed []string
+	var failed, ended []string
 	for _, name := range names {
 		if err := m.KC.CS.CoreV1().Pods(m.NS).Delete(ctx, name, metav1.DeleteOptions{PropagationPolicy: &bg}); err != nil {
 			if apierrors.IsNotFound(err) {
@@ -167,14 +167,16 @@ func (m *Manager) Down(ctx context.Context, names []string, volumes bool, confir
 			continue
 		}
 		fmt.Fprintln(m.Out, name)
+		ended = append(ended, name)
+	}
+	// like docker, down returns when the leases are gone: their name and their share of the quota are free again
+	for _, n := range ended {
+		_ = m.waitGone(ctx, n)
 	}
 	if volumes {
 		if !hasHome {
 			m.logf("you have no persistent home to delete")
 		} else {
-			for _, n := range names {
-				_ = m.waitGone(ctx, n) // the volume is deleted once no pod uses it
-			}
 			if err := pvcs.Delete(ctx, "home", metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 				return fmt.Errorf("delete home: %w", err)
 			}

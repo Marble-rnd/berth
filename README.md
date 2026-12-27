@@ -7,24 +7,26 @@ laptop. The pod runs **Docker without privileges** (rootless, in a user namespac
 It is one static binary and a few ConfigMaps. There is no server to run.
 
 > **Status: alpha.** It works end to end (see [Tested](#tested)) and the Helm chart enforces the policy on the cluster, but it has only been run
-> on [kind](https://kind.sigs.k8s.io/). On any other cluster berth acts only on a context you name (`BERTH_CONTEXT=...` or `--context`), not on
+> on [kind](https://kind.sigs.k8s.io/). On any other cluster berth acts only on a context you name (`--context NAME`, `-c NAME` or `BERTH_CONTEXT`), not on
 > whatever your current kubectl context happens to be. See [Roadmap](#roadmap).
 
 ```console
-$ berth up node26 work
-limits: class=human image=node26 tier=x86-4 grace=30s idle=5m ttl=8h
+$ berth up node26 --name work
+class human, image node26, tier x86-4; ends 30s after your last session closes, 5m after it starts if you never open one, 8h at the latest
 aws: delivering profile dev (--aws-profile), expires 2026-12-17T21:05:00Z
 lease work (x86-4, home: ephemeral) in berth-alice; waiting for dockerd...
-ready: berth shell work
+ready: berth exec work
+work
 
-$ berth shell work
-── berth lease work · 4cores (3500m CPU / 6Gi) · home: ephemeral
+$ berth exec work
+── berth lease work · x86-4 (4 CPU / 8Gi) · home: ephemeral
   PATH                               KEEPS      WHAT                       BACKING
   /home/runner                       ephemeral  your home                  emptyDir on node disk
   /home/runner/work                  ephemeral  work dir (repos)           emptyDir on node disk, limit 50Gi
 runner@work:~$ docker compose up -d --wait && ./run-e2e.sh
 runner@work:~$ exit
-lease work has no sessions left: it ends in 30s unless you reattach (berth shell work)
+lease work has no sessions left: it ends in 30s unless you reattach (berth exec work); end it now with: berth down work
+$ berth down work
 ```
 
 ## Why
@@ -42,10 +44,10 @@ lease work has no sessions left: it ends in 30s unless you reattach (berth shell
   them in one ConfigMap; a person may ask for less, never more.
 - **Credentials delegation** that never touches the home: your AWS session (SSO, assume-role; long-lived keys are refused unless you insist),
   environment variables you name, and files you name (an `.npmrc`) are delivered to a memory-backed volume.
-- **Detached jobs** (`berth run`, `logs`, `wait`, `kill`) for scripts and agents: no terminal needed, exit codes preserved.
+- **One-off commands and jobs** for scripts and agents: `berth run IMAGE COMMAND` (a new lease, one command, then the lease is gone, exit code kept) and `berth exec -d` with `top`, `logs`, `wait` and `kill`. No terminal needed.
 - **Copy and sync**: `berth cp` (scp-style, always recursive) and `berth rsync` (real rsync).
 - **Ephemeral by default.** `--home` gives you a persistent home (one at a time); the work directory and Docker's storage are always local and
-  ephemeral. `berth shell` prints what survives and what does not.
+  ephemeral. `berth exec LEASE` (a shell) prints what survives and what does not.
 - **One binary, no dependencies.** Linux and macOS, Intel and Apple Silicon. It talks to the Kubernetes API itself and reads AWS credentials with
   the AWS SDK: no `kubectl`, `aws`, `jq`, `yq` or `tar` needed (`rsync` only for `berth rsync`).
 
@@ -77,9 +79,11 @@ $ kind create cluster --name berth --image berth/kind-node
 $ kind load docker-image <your image> --name berth
 $ make build
 $ export BERTH_CONTEXT=kind-berth BERTH_IMAGE=<your image>
-$ bin/berth policy apply examples/policy.yaml      # optional: limits per class and tier
-$ bin/berth up IMAGE              # BERTH_IMAGE replaces the reference on kind; with no images in the policy, just `bin/berth up`
-$ bin/berth shell
+$ bin/berth admin policy apply examples/policy.yaml   # optional: images, tiers and limits per class
+$ bin/berth image ls                                  # what you may start
+$ bin/berth up IMAGE                                  # prints the lease's name; with no images in the policy, just `bin/berth up`
+$ bin/berth exec LEASE                                # a shell in it
+$ bin/berth down LEASE
 ```
 
 On a real cluster you need Kubernetes with user-namespace support for pods, `/dev/net/tun` on the nodes, and a container runtime and kernel that
@@ -88,20 +92,28 @@ support idmapped mounts. For a shared cluster, install the Helm chart: namespace
 
 ## Commands
 
-```
-berth up IMAGE [name] [--tier T] [--home] [--aws-profile P]  create a lease from a policy image, in its tier or another it is vetted for
-berth shell [name]                                   a shell; more shells attach to the same pod
-berth exec [name] -- cmd                             run a command as a session; its exit code is yours
-berth cp [-x PATTERN] SRC DST                        copy; the remote side is LEASE:PATH or :PATH
-berth rsync ARGS                                     real rsync with a lease as the remote side
-berth run [name] -- cmd                              a detached job; berth jobs | logs [-f] | wait | kill
-berth ls | down [name]                               list / end leases
-berth config show|edit|check|FILE                    what your leases receive: AWS, env, files
-berth secret set|delete|ls NAME                      stored secrets, delivered as env vars named in the config
-berth limits [--all]                                 your class, the images you may start, the tiers, when a lease ends
-berth aws                                            which AWS credentials a lease would get (no values)
-berth policy show|check|apply FILE                   the admin policy
-```
+berth speaks Docker's and Compose's words. A *lease* is the pod you work in; an *image* is what runs in it; a *tier* is a size on a platform.
+
+| Command | What it does |
+|---|---|
+| `berth up IMAGE [--name N] [--tier T] [--home] [--sudo] [--ttl D]` | start a lease and print its name. Always detached. With no `--name` it is called `<you>-<image>-<4 characters>` |
+| `berth run [-d] [--keep S] IMAGE COMMAND...` | a new lease, one command, output streamed, exit code kept, then the lease is removed. `-d` runs it as a job and returns |
+| `berth exec [-d] [-e K=V] [-w DIR] LEASE [COMMAND...]` | run a command in a lease; with no command, open a shell. `-d` starts a job and prints its number |
+| `berth ps [-a] [-q]` | list your leases: image, tier, platform, status, age, when it ends at the latest |
+| `berth down [-v] LEASE...` | end leases. `-v` also deletes your persistent home, after asking |
+| `berth top LEASE` · `logs [-f] [--tail N] LEASE [JOB]` · `wait LEASE [JOB]` · `kill LEASE [JOB]` | jobs of a lease. With no JOB: the latest |
+| `berth cp [-x PATTERN] SRC DST` · `berth rsync ARGS` | copy and sync; the remote side is `LEASE:PATH` or `:PATH` |
+| `berth image ls [--all] [--wide]` (`berth images`) · `image inspect NAME` | the images you may start: default tier, vetted tiers, platforms |
+| `berth tier ls [--all] [--wide]` · `tier inspect NAME` | the tiers: platform, CPU and memory per lease, where they run |
+| `berth info` | your class, whether sudo is allowed, when a lease ends, which AWS credentials a lease would get (no values) |
+| `berth refresh [LEASE] [--only aws\|env\|files]` | send a running lease your AWS session and delegated files again (environment variables are fixed when a lease starts) |
+| `berth config show\|edit\|check\|FILE` | what your leases receive: AWS, env, files |
+| `berth secret create\|ls\|rm NAME` | stored secrets, delivered as env variables named in the config |
+| `berth admin policy show\|check\|apply FILE` | the admin policy |
+| `berth version` | the version (also `berth -v`) |
+
+`--context NAME` (`-c`) or `BERTH_CONTEXT` names the cluster. A kind cluster that is your current context is used without it; any other must be named.
+Coming from an older berth? See the [CHANGELOG](CHANGELOG.md) for the old names.
 
 A lease ends `grace` seconds after its last shell closes, `idle` seconds after it starts if nobody ever attaches, and `ttl` seconds after it
 starts whatever happens (also enforced by Kubernetes as `activeDeadlineSeconds`). Configuration and policy are YAML:
@@ -121,7 +133,7 @@ Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 ## Tested
 
 A suite of end-to-end tests drives the binary against a real cluster, on Linux and natively on macOS (Intel): lifecycle and exit codes, credentials
-delegation, copy and rsync, detached jobs, class and tier policy, TTL, the home rule, config and an interactive shell on a pseudo-terminal.
+delegation, copy and rsync, jobs and `berth run`, class and tier policy, TTL, the home rule, config and an interactive shell on a pseudo-terminal.
 Not yet tested: Apple Silicon (same code), in-cluster use by an agent, a real SSO login. Windows is not supported.
 
 ## Roadmap

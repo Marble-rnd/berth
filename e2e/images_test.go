@@ -104,6 +104,8 @@ classes:
 		t.Errorf("the default name: %q", un)
 	}
 
+	must(t, berth(nil, "", "down", un, "img1", "img2"), "down three leases at once (the quota is three)")
+
 	// berth run: a new lease, one command, then the lease is gone; the exit code is the command's
 	rr := berth(nil, "", "run", "--name", "once", "--no-aws", "debian13", "sh", "-c", "echo out-from-run; exit 5")
 	if rr.code != 5 || !strings.Contains(rr.out, "out-from-run") {

@@ -7,11 +7,36 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed (breaking)
 - **Images and tiers are separate objects in the policy.** A tier is size and placement only (`cpu`, `memory`, `node_selector`, `tolerations`; its platform is the `kubernetes.io/arch` it selects). An image, under the new top-level `images:`, has a name, a pinned `image:` reference, a default `tier:` and the `tiers:` it is vetted for. **Removed, with no shim:** the tier's `image:` and the scope-level `image:` in `defaults`, `classes.C`, `defaults.tiers.T` and `classes.C.tiers.T`; `berth policy check` and the chart refuse them and say what to write. The built-in tiny/4cores/16cores stay for a cluster with no policy at all; a policy with `images:` defines its own `tiers:`.
-- **`berth up IMAGE [name] [--tier T]`**: the first argument is now an image name, not a tier. No `--tier` takes the image's default tier; a tier the image is not vetted for is refused, with the vetted ones listed; an unknown image is refused, with the images listed. There is no `--platform`, `--cpus` or `--memory`: the tier decides platform and size.
+- **`berth up IMAGE [--tier T]`**: the first argument is an image name, not a tier. No `--tier` takes the image's default tier; a tier the image is not vetted for is refused, with the vetted ones listed. (The lease name is `--name`: see the command line below.)
 - **`allowed_images`** (in `defaults` and in a class, like `allowed_tiers`): the images a class may start; no list means all.
 - Pods carry the labels `berth/image` and `berth/tier`. Admission checks that the image is one the class may start, that every container runs exactly that image's reference, that the tier is one of the image's tiers and allowed for the class, that the limits are at most the tier's, and that the node selector and tolerations are the tier's and no more. `admission.allowedImagePrefixes` stays as an escape hatch (an image under a prefix is accepted in place of the reference), for local builds and team registries.
 - `BERTH_IMAGE` (kind clusters only) now replaces the reference only: the image and tier names are still chosen and checked.
-- `berth limits` lists the images your class may start (name, default tier, vetted tiers, platforms, reference; `--all` adds the others), the tiers (platform, size) and when a lease ends. It no longer takes a tier argument.
+- `berth image ls` and `berth tier ls` replace the table of `berth limits` (see the command line below).
+- **The command line speaks Docker and Compose.** Old names are removed, with no aliases (a removed command says what replaced it):
+
+  | Before | Now |
+  |---|---|
+  | `berth up IMAGE NAME` | `berth up IMAGE --name NAME` (always detached: `-d` is refused; prints the lease's name; with no `--name` the name is `<you>-<image>-<4 characters>`) |
+  | `berth shell [NAME]` | `berth exec LEASE` (no command opens a shell) |
+  | `berth exec [NAME] -- CMD` | `berth exec [-e K=V] [-w DIR] LEASE CMD...` (flags go before LEASE; a leading `--` is still accepted) |
+  | `berth run [NAME] [-C DIR] [--keep S] -- CMD` (a detached job) | `berth exec -d [-w DIR] LEASE CMD...` |
+  | (new) | `berth run [-d] [--keep S] IMAGE CMD...`: a new lease, one command, output streamed, exit code kept, then the lease is removed |
+  | `berth ls` | `berth ps [-a] [-q]` (columns NAME, IMAGE, TIER, PLATFORM, STATUS, AGE, ENDS; leases that have ended show with `-a`) |
+  | `berth down [NAME]` | `berth down [-v] LEASE...` (several leases; `-v` also deletes your persistent home, after asking, `-y` skips the question) |
+  | `berth jobs [LEASE]` | `berth top LEASE` |
+  | `berth logs [-f] [LEASE] JOB` | `berth logs [-f] [--tail N] LEASE [JOB]` (no JOB: the latest job) |
+  | `berth wait [LEASE] JOB`, `berth kill [LEASE] JOB` | `berth wait LEASE [JOB]`, `berth kill LEASE [JOB]` |
+  | `berth limits [--all]` | `berth image ls [--all] [--wide]` (also `berth images`), `berth tier ls [--all] [--wide]`, `berth info`; plus `berth image inspect NAME`, `berth tier inspect NAME` |
+  | `berth aws` | `berth info` (it prints the credentials a lease would get, never the values) |
+  | `berth refresh [NAME]` (AWS only) | `berth refresh [LEASE] [--only aws\|env\|files]`: also re-sends delegated files (the lease sees them within about a minute). Environment variables cannot change in a running lease; `--only env` says so |
+  | `berth secret set NAME`, `secret delete NAME` | `berth secret create NAME`, `berth secret rm NAME` |
+  | `berth policy show\|check\|apply` | `berth admin policy show\|check\|apply` |
+  | `BERTH_ALLOW_REMOTE=1` | removed: name the cluster with `--context NAME` (`-c`) or `BERTH_CONTEXT`. With neither, the current kubectl context is used only when it is a kind cluster |
+
+  The lease name is now a required argument of `exec`, `down`, `top`, `logs`, `wait` and `kill`; there is no "the only running lease" guess (`refresh`, `cp` and `rsync` still accept it).
+- `berth up` prints `class …, image …, tier …; ends … after your last session closes, … after it starts if you never open one, … at the latest` instead of `limits: class=… grace=… idle=… ttl=…`.
+- `berth exec -e NAME=VALUE` and `berth run -e` pass values to the command through a private file in the lease that is sourced and removed, never in an argument list: they do not show in `ps`, in a job's command file or in `berth top`. `-e NAME` takes the value from your environment.
+- New: `berth version`, `--ttl` on `berth up`, `berth tier inspect`, `berth image inspect`, `-c` for `--context`. `berth provisioner` is hidden from the help.
 
 ### Removed
 - The shell variant of the client (`contrib/bash`): it only knew the baked-in image shape and the old command surface. The Go client is the only client.
