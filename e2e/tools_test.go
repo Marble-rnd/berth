@@ -57,8 +57,8 @@ classes:
 	}
 	r := must(t, berth(nil, "", "exec", "tl1", "git", "--version"), "berth exec git")
 	contains(t, r.out, "git version 2.", "git from the toolbox, in a Debian that has none")
-	contains(t, must(t, berth(nil, "", "exec", "tl1", "sh", "-c", "command -v git curl ssh rsync jq yq nvm uv | wc -l"), "all default tools resolve").out, "8", "eight default tools on PATH")
-	if r := berth(nil, "", "exec", "tl1", "sh", "-c", "command -v kubectl gh"); r.code == 0 {
+	contains(t, must(t, berth(nil, "", "exec", "tl1", "sh", "-c", "for c in git curl ssh rsync jq yq nvm uv; do command -v $c; done | wc -l"), "all default tools resolve").out, "8", "eight default tools on PATH")
+	if r := berth(nil, "", "exec", "tl1", "sh", "-c", "command -v kubectl && command -v gh"); r.code == 0 {
 		t.Errorf("tools that were not asked for must not be there: %+v", r)
 	}
 	// git over https needs a CA bundle, which a bare Debian lacks

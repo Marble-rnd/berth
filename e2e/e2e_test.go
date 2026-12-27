@@ -49,6 +49,7 @@ func TestMain(m *testing.M) {
 	restore()
 	cleanup(principal)
 	cleanup(principal + "agent")
+	cleanup(principal + "tagent")
 	os.Exit(code)
 }
 
