@@ -27,7 +27,9 @@ type UpOptions struct {
 	NoAWS       bool
 	AWSProfile  string // --aws-profile
 	AllowStatic bool
-	Sudo        bool // --sudo: the lease user may become root inside the lease (needs the overlay, and a class the policy allows it)
+	Sudo        bool   // --sudo: the lease user may become root inside the lease (needs the overlay, and a class the policy allows it)
+	TTL         string // --ttl: how long the lease may live at the latest ("2h", "90m", "7200"); clamped to the policy's maximum
+	Quiet       bool   // no name on stdout and no "ready" hint: the caller (berth run) says what it needs to
 }
 
 // checkSudoRequest refuses --sudo before anything is created: it needs the overlay, and a class the policy allows it for. Admission checks the same
@@ -40,7 +42,7 @@ func checkSudoRequest(pr *Principal, o UpOptions) error {
 		return fmt.Errorf("--sudo needs the overlay: this cluster's policy has no overlay:, so its leases run images with berth baked in")
 	}
 	if !pr.Policy.SudoAllowed(pr.Class) {
-		return fmt.Errorf("sudo is not allowed for class '%s' (see berth limits)", pr.Class)
+		return fmt.Errorf("sudo is not allowed for class '%s' (see berth info)", pr.Class)
 	}
 	return nil
 }
@@ -65,16 +67,25 @@ func inLeaseHome(p string) string {
 
 type shellValue struct{ name, value string }
 
-// Up creates a lease and waits until its Docker daemon is ready.
-func (m *Manager) Up(ctx context.Context, o UpOptions) error {
+// Up creates a lease and waits until its Docker daemon is ready. It returns the lease's name. When the lease was created but did not become ready, the
+// name comes back with the error, so a caller that owns the lease (berth run) can remove it.
+func (m *Manager) Up(ctx context.Context, o UpOptions) (string, error) {
+	name, err := m.up(ctx, o)
+	if err == nil && !o.Quiet {
+		fmt.Fprintln(m.Out, name)
+	}
+	return name, err
+}
+
+func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 	pr, err := m.Setup(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	// the image and tier are the policy's: the names are checked once the policy is read
 	ch, err := m.Choose(pr, o.Image, o.Tier)
 	if err != nil {
-		return err
+		return "", err
 	}
 	o.Tier = ch.Tier
 	tierDef := ch.TierDef
@@ -83,23 +94,23 @@ func (m *Manager) Up(ctx context.Context, o UpOptions) error {
 		if base == "" {
 			base = o.Tier
 		}
-		o.Name = fmt.Sprintf("%s-%s", base, time.Now().Format("150405"))
+		o.Name = DefaultName(m.Who, base)
 	}
 	if !ValidName(o.Name) {
-		return fmt.Errorf("lease name '%s' must be lowercase letters, digits and '-' (max 63)", o.Name)
+		return "", fmt.Errorf("lease name '%s' must be lowercase letters, digits and '-' (max 63)", o.Name)
 	}
 	if !pr.Policy.AllowedTier(pr.Class, o.Tier) {
-		return fmt.Errorf("tier %s is not allowed for class '%s' (see berth limits)", o.Tier, pr.Class)
+		return "", fmt.Errorf("tier %s is not allowed for class '%s' (see berth tier ls)", o.Tier, pr.Class)
 	}
 	if err := checkSudoRequest(pr, o); err != nil {
-		return err
+		return "", err
 	}
 	if err := m.applyQuota(ctx, BuildQuota(m.NS, pr.Policy.QuotaFor(pr.Class, m.quotaDefaults()))); err != nil {
-		return fmt.Errorf("quota: %w", err)
+		return "", fmt.Errorf("quota: %w", err)
 	}
 	d, rawCfg, err := m.Delegation(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	for _, w := range config.LintDelegation([]byte(rawCfg)) {
 		if strings.HasPrefix(w, "aws.profile is ignored") {
@@ -111,11 +122,11 @@ func (m *Manager) Up(ctx context.Context, o UpOptions) error {
 	// an existing lease of this name
 	if p, err := m.KC.CS.CoreV1().Pods(m.NS).Get(ctx, o.Name, metav1.GetOptions{}); err == nil {
 		if !kube.Finished(p) && !kube.Terminating(p) {
-			return fmt.Errorf("lease %s already exists (%s): berth shell %s", o.Name, p.Status.Phase, o.Name)
+			return "", fmt.Errorf("lease %s already exists (%s): berth exec %s", o.Name, p.Status.Phase, o.Name)
 		}
 		// an ended lease, or one that is still being deleted, is replaced: wait until the name is free
 		if err := m.deletePod(ctx, o.Name); err != nil {
-			return err
+			return "", err
 		}
 	}
 
@@ -127,24 +138,24 @@ func (m *Manager) Up(ctx context.Context, o UpOptions) error {
 	}()
 	if o.Home {
 		if err := m.AcquireHome(ctx, o.Name); err != nil {
-			return err
+			return "", err
 		}
 		homeLocked = true
 		pvc := BuildPVC(m.NS, m.Getenv("BERTH_HOME_SIZE"), m.Getenv("BERTH_HOME_SC"), m.Getenv("BERTH_HOME_ACCESS"))
 		if err := m.KC.ApplyPVC(ctx, pvc); err != nil {
-			return fmt.Errorf("home volume: %w", err)
+			return "", fmt.Errorf("home volume: %w", err)
 		}
 	}
 
-	limits, err := m.Limits(pr, d, o.Tier)
+	limits, err := m.Limits(pr, d, o.Tier, o.TTL)
 	if err != nil {
-		return err
+		return "", err
 	}
 	note := ""
 	if pr.Policy == nil {
 		note = " (no berth-policy found: built-in defaults)"
 	}
-	m.logf("limits: class=%s image=%s tier=%s grace=%s idle=%s ttl=%s%s", pr.Class, imageLabel(ch), o.Tier,
+	m.logf("class %s, image %s, tier %s; ends %s after your last session closes, %s after it starts if you never open one, %s at the latest%s", pr.Class, imageLabel(ch), o.Tier,
 		config.FormatSeconds(limits.Grace), config.FormatSeconds(limits.Idle), config.FormatSeconds(limits.TTL), note)
 
 	mode := "ephemeral"
@@ -174,7 +185,7 @@ func (m *Manager) Up(ctx context.Context, o UpOptions) error {
 		} else {
 			sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "creds-" + o.Name, Namespace: m.NS}, Data: map[string][]byte{"aws.json": res.JSON}}
 			if err := m.KC.ApplySecret(ctx, sec); err != nil {
-				return fmt.Errorf("credentials secret: %w", err)
+				return "", fmt.Errorf("credentials secret: %w", err)
 			}
 			params.HasCreds, params.AWSProfile = true, res.Profile
 			exp := "unknown"
@@ -208,7 +219,7 @@ func (m *Manager) Up(ctx context.Context, o UpOptions) error {
 			params.EnvRefs = append(params.EnvRefs, EnvRef{Name: e.Name, Secret: SecretsName, Key: e.Name})
 			delivering = append(delivering, e.Name+"(stored)")
 		default:
-			m.logf("env: %s is in your config but has no value (export it in your shell, or: berth secret set %s); this lease will not have it", e.Name, e.Name)
+			m.logf("env: %s is in your config but has no value (export it in your shell, or: berth secret create %s); this lease will not have it", e.Name, e.Name)
 		}
 	}
 	if len(delivering) > 0 {
@@ -217,92 +228,50 @@ func (m *Manager) Up(ctx context.Context, o UpOptions) error {
 	if len(shellData) > 0 {
 		sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "env-" + o.Name, Namespace: m.NS}, Data: shellData}
 		if err := m.KC.ApplySecret(ctx, sec); err != nil {
-			return fmt.Errorf("environment secret: %w", err)
+			return "", fmt.Errorf("environment secret: %w", err)
 		}
 	}
 
 	// --- files: delivered read-only to /run/berth/files, never into the home
-	fileData := map[string][]byte{}
-	var fnames []string
-	for _, f := range d.Files {
-		if f.Src == "" || !config.Applies(f.Modes, f.Tiers, mode, o.Tier) {
-			continue
-		}
-		src := expandHome(f.Src)
-		st, err := os.Stat(src)
-		if err != nil || !st.Mode().IsRegular() {
-			m.logf("files: %s does not exist; skipping", src)
-			continue
-		}
-		if st.Size() > maxFile {
-			m.logf("files: %s is larger than 256KiB; skipping", src)
-			continue
-		}
-		name := f.Name
-		if name == "" {
-			name = strings.TrimPrefix(filepath.Base(src), ".")
-		}
-		if _, dup := fileData[name]; dup {
-			m.logf("files: two entries map to the name '%s'; skipping %s", name, src)
-			continue
-		}
-		b, err := os.ReadFile(src)
-		if err != nil {
-			m.logf("files: %s: %v; skipping", src, err)
-			continue
-		}
-		fileData[name] = b
-		fnames = append(fnames, name)
-		if f.Env != "" {
-			params.FileEnv[f.Env] = name
-		}
-		if f.Link != "" {
-			link := inLeaseHome(f.Link)
-			if strings.HasPrefix(link, "/home/runner/") && len(link) > len("/home/runner/") {
-				params.Links = append(params.Links, Link{Path: link, Target: "/run/berth/files/" + name})
-			} else {
-				m.logf("files: link '%s' must be under ~/ (skipped)", f.Link)
-			}
-		}
-	}
-	if len(fileData) > 0 {
-		sort.Strings(fnames)
-		sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "files-" + o.Name, Namespace: m.NS}, Data: fileData}
+	fd := m.collectFiles(d, mode, o.Tier)
+	params.FileEnv, params.Links = fd.env, fd.links
+	if len(fd.data) > 0 {
+		sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "files-" + o.Name, Namespace: m.NS}, Data: fd.data}
 		if err := m.KC.ApplySecret(ctx, sec); err != nil {
-			return fmt.Errorf("files secret: %w", err)
+			return "", fmt.Errorf("files secret: %w", err)
 		}
 		params.HasFiles = true
-		m.logf("files: delivering %s to /run/berth/files", strings.Join(fnames, " "))
+		m.logf("files: delivering %s to /run/berth/files", strings.Join(fd.names, " "))
 	}
 
 	// --- the lease itself
 	if params.OverlayImage == "" { // the overlay carries the daemon's configuration itself
 		if err := m.KC.ApplyConfigMap(ctx, DockerConfigMap(params)); err != nil {
-			return fmt.Errorf("docker config: %w", err)
+			return "", fmt.Errorf("docker config: %w", err)
 		}
 	}
 	pod, err := BuildPod(params)
 	if err != nil {
-		return err
+		return "", err
 	}
 	pod, err = m.KC.CS.CoreV1().Pods(m.NS).Create(ctx, pod, metav1.CreateOptions{})
 	if err != nil {
-		return fmt.Errorf("create lease: %w", err)
+		return "", fmt.Errorf("create lease: %w", err)
 	}
 	created = true
 	if homeLocked {
 		if err := m.OwnHomeLock(ctx, pod); err != nil {
-			return fmt.Errorf("home lock: %w", err)
+			return o.Name, fmt.Errorf("home lock: %w", err)
 		}
 	}
 	// what the lease needs dies with it
 	for _, s := range []string{"creds-" + o.Name, "env-" + o.Name, "files-" + o.Name} {
 		if err := m.KC.OwnSecret(ctx, m.NS, s, pod); err != nil {
-			return err
+			return o.Name, err
 		}
 	}
 	if err := m.KC.OwnConfigMap(ctx, m.NS, "docker-"+o.Name, pod); err != nil {
-		return err
+		return o.Name, err
 	}
 
 	m.logf("lease %s (%s, home: %s) in %s; waiting for dockerd...", o.Name, o.Tier, mode, m.NS)
@@ -313,11 +282,13 @@ func (m *Manager) Up(ctx context.Context, o UpOptions) error {
 				m.logf("removed lease %s", o.Name)
 			}
 		}
-		return err
+		return o.Name, err
 	}
 	m.initMessages(ctx, o.Name)
-	m.logf("ready: berth shell %s", o.Name)
-	return nil
+	if !o.Quiet {
+		m.logf("ready: berth exec %s", o.Name)
+	}
+	return o.Name, nil
 }
 
 // long enough for a cold start on an autoscaled cluster: a node is launched, joins, and then pulls a multi-gigabyte image
@@ -425,4 +396,62 @@ func imageLabel(ch Choice) string {
 		return "-"
 	}
 	return ch.ImageName
+}
+
+// fileDelivery is what the config's files: section turns into on this machine: the contents by name, the names in order, the variables that point
+// at them and the links into the lease's home.
+type fileDelivery struct {
+	data  map[string][]byte
+	names []string
+	env   map[string]string
+	links []Link
+}
+
+// collectFiles reads the laptop files your config delegates to a lease of this mode and tier. A file that is missing, too large or unreadable is
+// skipped with a message.
+func (m *Manager) collectFiles(d *config.Delegation, mode, tier string) fileDelivery {
+	fd := fileDelivery{data: map[string][]byte{}, env: map[string]string{}}
+	for _, f := range d.Files {
+		if f.Src == "" || !config.Applies(f.Modes, f.Tiers, mode, tier) {
+			continue
+		}
+		src := expandHome(f.Src)
+		st, err := os.Stat(src)
+		if err != nil || !st.Mode().IsRegular() {
+			m.logf("files: %s does not exist; skipping", src)
+			continue
+		}
+		if st.Size() > maxFile {
+			m.logf("files: %s is larger than 256KiB; skipping", src)
+			continue
+		}
+		name := f.Name
+		if name == "" {
+			name = strings.TrimPrefix(filepath.Base(src), ".")
+		}
+		if _, dup := fd.data[name]; dup {
+			m.logf("files: two entries map to the name '%s'; skipping %s", name, src)
+			continue
+		}
+		b, err := os.ReadFile(src)
+		if err != nil {
+			m.logf("files: %s: %v; skipping", src, err)
+			continue
+		}
+		fd.data[name] = b
+		fd.names = append(fd.names, name)
+		if f.Env != "" {
+			fd.env[f.Env] = name
+		}
+		if f.Link != "" {
+			link := inLeaseHome(f.Link)
+			if strings.HasPrefix(link, "/home/runner/") && len(link) > len("/home/runner/") {
+				fd.links = append(fd.links, Link{Path: link, Target: "/run/berth/files/" + name})
+			} else {
+				m.logf("files: link '%s' must be under ~/ (skipped)", f.Link)
+			}
+		}
+	}
+	sort.Strings(fd.names)
+	return fd
 }

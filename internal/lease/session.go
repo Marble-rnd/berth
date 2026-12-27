@@ -162,7 +162,7 @@ func (m *Manager) afterShell(ctx context.Context, lease string, pod *corev1.Pod)
 			grace = e.Value
 		}
 	}
-	m.logf("lease %s has no sessions left: it ends in %ss unless you reattach (berth shell %s); end it now with: berth down %s", lease, grace, lease, lease)
+	m.logf("lease %s has no sessions left: it ends in %ss unless you reattach (berth exec %s); end it now with: berth down %s", lease, grace, lease, lease)
 }
 
 func (m *Manager) keepFresh(ctx context.Context, lease, profile string) {
@@ -184,28 +184,6 @@ func (m *Manager) refresh(ctx context.Context, lease, profile string) error {
 		return err
 	}
 	return m.KC.ApplySecret(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "creds-" + lease, Namespace: m.NS}, Data: map[string][]byte{"aws.json": b}})
-}
-
-// Refresh re-sends your current AWS session to a running lease: the profile it was started with is read again.
-func (m *Manager) Refresh(ctx context.Context, lease string) (*time.Time, error) {
-	pod, err := m.KC.CS.CoreV1().Pods(m.NS).Get(ctx, lease, metav1.GetOptions{})
-	if err != nil {
-		return nil, err
-	}
-	b, exp, err := awscred.Refresh(ctx, pod.Annotations[AnnoAWS])
-	if err != nil {
-		return nil, err
-	}
-	// keep the owner reference: update only the data
-	s, err := m.KC.CS.CoreV1().Secrets(m.NS).Get(ctx, "creds-"+lease, metav1.GetOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("this lease has no delegated AWS session")
-	}
-	s.Data = map[string][]byte{"aws.json": b}
-	if _, err := m.KC.CS.CoreV1().Secrets(m.NS).Update(ctx, s, metav1.UpdateOptions{}); err != nil {
-		return nil, err
-	}
-	return exp, nil
 }
 
 const upScript = `d=${1/#\~/$HOME}; base=$2; [ -n "$1" ] && [ "$1" != "~" ] || d=$HOME/

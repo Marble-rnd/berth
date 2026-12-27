@@ -1,0 +1,324 @@
+package lease
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/Marble-rnd/berth/internal/awscred"
+	"github.com/Marble-rnd/berth/internal/config"
+)
+
+// ShortImage trims an image reference for a table: the public mirrors of Docker's official images lose their registry prefix, and a digest is cut to
+// its first seven hex digits.
+func ShortImage(ref string) string {
+	for _, prefix := range []string{"public.ecr.aws/docker/library/", "docker.io/library/", "index.docker.io/library/"} {
+		ref = strings.TrimPrefix(ref, prefix)
+	}
+	if i := strings.Index(ref, "@sha256:"); i >= 0 && len(ref) > i+8+7 {
+		ref = ref[:i+8+7] + "…"
+	}
+	return ref
+}
+
+// platformOf is a tier's platform for a person: the architecture it runs on, or "any".
+func platformOf(def config.TierDef) string {
+	if p := def.Platform(); p != "" {
+		return p
+	}
+	return "any"
+}
+
+// platformsOf lists the platforms of the given tiers, each once, in order.
+func platformsOf(p *config.Policy, tiers []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, t := range tiers {
+		def, _ := p.Tier(t)
+		if pl := platformOf(def); !seen[pl] {
+			seen[pl] = true
+			out = append(out, pl)
+		}
+	}
+	return out
+}
+
+func (m *Manager) table(w io.Writer) *tabwriter.Writer {
+	return tabwriter.NewWriter(w, 0, 4, 3, ' ', 0)
+}
+
+// tiersFor are the tiers of an image that a class may use.
+func tiersFor(p *config.Policy, class string, tiers []string) []string {
+	var out []string
+	for _, t := range tiers {
+		if p.AllowedTier(class, t) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// imageBlock says why a class cannot start an image, or "" when it can.
+func imageBlock(p *config.Policy, class, name string) string {
+	def, _ := p.Image(name)
+	switch {
+	case !p.AllowedImage(class, name):
+		return fmt.Sprintf("not for class %s", class)
+	case len(tiersFor(p, class, def.Tiers)) == 0:
+		return fmt.Sprintf("no tier of it is allowed for class %s", class)
+	}
+	return ""
+}
+
+// ImageList prints the images you may start (berth image ls). all adds the others, with the reason. wide shows the whole image reference.
+func (m *Manager) ImageList(ctx context.Context, all, wide bool) error {
+	pr, err := m.Setup(ctx)
+	if err != nil {
+		return err
+	}
+	p := pr.Policy
+	if !p.HasImages() {
+		fmt.Fprintln(m.Out, "The policy names no images: a lease takes its image from BERTH_IMAGE (local clusters only).")
+		return nil
+	}
+	tw := m.table(m.Out)
+	head := "NAME\tDEFAULT TIER\tTIERS\tPLATFORMS\t"
+	if all {
+		head += "ALLOWED\t"
+	}
+	fmt.Fprintln(tw, head+"IMAGE")
+	shown := 0
+	for _, n := range p.ImageNames() {
+		block := imageBlock(p, pr.Class, n)
+		if block != "" && !all {
+			continue
+		}
+		def, _ := p.Image(n)
+		tiers := def.Tiers
+		if !all {
+			tiers = tiersFor(p, pr.Class, tiers)
+		}
+		ref := def.Image
+		if !wide {
+			ref = ShortImage(ref)
+		}
+		row := fmt.Sprintf("%s\t%s\t%s\t%s\t", n, def.Tier, strings.Join(tiers, ","), strings.Join(platformsOf(p, tiers), ","))
+		if all {
+			if block == "" {
+				row += "yes\t"
+			} else {
+				row += "no (" + block + ")\t"
+			}
+		}
+		fmt.Fprintln(tw, row+ref)
+		shown++
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	if shown == 0 {
+		m.logf("no image is allowed for your class (%s); berth image ls --all lists them all", pr.Class)
+	}
+	return nil
+}
+
+// ImageInspect prints everything about one image.
+func (m *Manager) ImageInspect(ctx context.Context, name string) error {
+	pr, err := m.Setup(ctx)
+	if err != nil {
+		return err
+	}
+	p := pr.Policy
+	def, ok := p.Image(name)
+	if !ok {
+		return fmt.Errorf("unknown image %s (images: %s)", name, strings.Join(p.ImageNames(), ", "))
+	}
+	fmt.Fprintf(m.Out, "Name:          %s\nImage:         %s\nDefault tier:  %s\n", name, def.Image, def.Tier)
+	if block := imageBlock(p, pr.Class, name); block == "" {
+		fmt.Fprintf(m.Out, "You may start: yes (class %s)\n", pr.Class)
+	} else {
+		fmt.Fprintf(m.Out, "You may start: no (%s)\n", block)
+	}
+	fmt.Fprintln(m.Out, "Tiers it is vetted for:")
+	tw := m.table(m.Out)
+	fmt.Fprintln(tw, "  NAME\tPLATFORM\tCPU\tMEMORY\tYOU MAY USE")
+	for _, t := range def.Tiers {
+		td, _ := p.Tier(t)
+		use := "yes"
+		if !p.AllowedTier(pr.Class, t) {
+			use = "no"
+		}
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", t, platformOf(td), td.CPU, td.Memory, use)
+	}
+	return tw.Flush()
+}
+
+// placement describes where a tier's pods may run, for berth tier ls --wide and inspect.
+func placement(def config.TierDef) string {
+	var parts []string
+	for _, k := range sortedKeys(def.NodeSelector) {
+		parts = append(parts, k+"="+def.NodeSelector[k])
+	}
+	for _, t := range def.Tolerations {
+		s := "tolerates " + t.Key
+		if t.Value != "" {
+			s += "=" + t.Value
+		}
+		if t.Effect != "" {
+			s += ":" + t.Effect
+		}
+		parts = append(parts, s)
+	}
+	if len(parts) == 0 {
+		return "any node"
+	}
+	return strings.Join(parts, ", ")
+}
+
+func sortedKeys(m map[string]string) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0 && out[j] < out[j-1]; j-- {
+			out[j], out[j-1] = out[j-1], out[j]
+		}
+	}
+	return out
+}
+
+// TierList prints the tiers you may use (berth tier ls). all adds the others.
+func (m *Manager) TierList(ctx context.Context, all, wide bool) error {
+	pr, err := m.Setup(ctx)
+	if err != nil {
+		return err
+	}
+	p := pr.Policy
+	tw := m.table(m.Out)
+	head := "NAME\tPLATFORM\tCPU\tMEMORY"
+	if all {
+		head += "\tALLOWED"
+	}
+	if wide {
+		head += "\tPLACEMENT"
+	}
+	fmt.Fprintln(tw, head)
+	for _, t := range p.TierNames() {
+		ok := p.AllowedTier(pr.Class, t)
+		if !ok && !all {
+			continue
+		}
+		def, _ := p.Tier(t)
+		row := fmt.Sprintf("%s\t%s\t%s\t%s", t, platformOf(def), def.CPU, def.Memory)
+		if all {
+			if ok {
+				row += "\tyes"
+			} else {
+				row += "\tno (not for class " + pr.Class + ")"
+			}
+		}
+		if wide {
+			row += "\t" + placement(def)
+		}
+		fmt.Fprintln(tw, row)
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	fmt.Fprintln(m.Out, "\nCPU and MEMORY are per lease: a lease cannot use more.")
+	return nil
+}
+
+// TierInspect prints everything about one tier.
+func (m *Manager) TierInspect(ctx context.Context, name string) error {
+	pr, err := m.Setup(ctx)
+	if err != nil {
+		return err
+	}
+	p := pr.Policy
+	def, ok := p.Tier(name)
+	if !ok {
+		return fmt.Errorf("unknown tier %s (tiers: %s)", name, strings.Join(p.TierNames(), ", "))
+	}
+	fmt.Fprintf(m.Out, "Name:          %s\nPlatform:      %s\nCPU:           %s per lease\nMemory:        %s per lease\nPlacement:     %s\n",
+		name, platformOf(def), def.CPU, def.Memory, placement(def))
+	if p.AllowedTier(pr.Class, name) {
+		fmt.Fprintf(m.Out, "You may use:   yes (class %s)\n", pr.Class)
+	} else {
+		fmt.Fprintf(m.Out, "You may use:   no (not for class %s)\n", pr.Class)
+	}
+	var images []string
+	for _, n := range p.ImageNames() {
+		if d, _ := p.Image(n); contains(d.Tiers, name) {
+			images = append(images, n)
+		}
+	}
+	if len(images) > 0 {
+		fmt.Fprintf(m.Out, "Images vetted on it: %s\n", strings.Join(images, ", "))
+	}
+	return nil
+}
+
+func contains(list []string, v string) bool {
+	for _, s := range list {
+		if s == v {
+			return true
+		}
+	}
+	return false
+}
+
+// Info prints what applies to you: who and what class you are, whether sudo is allowed, how a lease ends, which credentials a lease would get (no
+// values), and where the policy comes from.
+func (m *Manager) Info(ctx context.Context, profile string, allowStatic bool) error {
+	pr, err := m.Setup(ctx)
+	if err != nil {
+		return err
+	}
+	d, _, err := m.Delegation(ctx)
+	if err != nil {
+		return err
+	}
+	p := pr.Policy
+	src := "none: built-in defaults"
+	if p != nil {
+		src = PolicyNamespace + "/" + PolicyName
+	}
+	fmt.Fprintf(m.Out, "You:         %s, class %s (namespace %s)\n", m.Who, pr.Class, m.NS)
+	if p.OverlayImage() != "" {
+		sudo := "not allowed"
+		if p.SudoAllowed(pr.Class) {
+			sudo = "allowed (berth up --sudo)"
+		}
+		fmt.Fprintf(m.Out, "Sudo:        %s\n", sudo)
+		fmt.Fprintf(m.Out, "Overlay:     %s (%s)\n", ShortImage(p.OverlayImage()), p.OverlayMode())
+	} else {
+		fmt.Fprintln(m.Out, "Sudo:        not available (the policy has no overlay)")
+	}
+	fmt.Fprintf(m.Out, "Policy:      %s\n", src)
+	a, err := m.ask(d)
+	if err != nil {
+		return err
+	}
+	l, _, err := p.Resolve(pr.Class, p.DefaultTier(), a)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(m.Out, "A lease ends %s after your last shell closes, %s after it starts if you never open one, and %s at the latest (you can ask for up to %s).\n",
+		config.FormatSeconds(l.Grace), config.FormatSeconds(l.Idle), config.FormatSeconds(l.TTL), config.FormatSeconds(l.MaxTTL))
+	res, err := awscred.Resolve(ctx, awscred.Options{FlagProfile: profile, AllowStatic: allowStatic, Getenv: m.Getenv, Say: func(s string) { m.logf("aws: %s", s) }})
+	if err != nil {
+		m.logf("aws: %s", err)
+		fmt.Fprintln(m.Out, "Credentials: a lease would get no AWS credentials")
+		return nil
+	}
+	exp := "unknown"
+	if res.Expires != nil {
+		exp = res.Expires.Format("2006-01-02T15:04:05Z07:00")
+	}
+	fmt.Fprintf(m.Out, "Credentials: a lease would get %s; expires %s\n", res.From, exp)
+	return nil
+}

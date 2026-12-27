@@ -6,14 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"sort"
-	"strings"
-	"text/tabwriter"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/Marble-rnd/berth/internal/awscred"
 	"github.com/Marble-rnd/berth/internal/config"
 )
 
@@ -30,7 +27,7 @@ func (m *Manager) secretsObject(ctx context.Context, create bool) (*corev1.Secre
 	return s, err
 }
 
-func (m *Manager) SecretSet(ctx context.Context, name, value string) error {
+func (m *Manager) SecretCreate(ctx context.Context, name, value string) error {
 	s, err := m.secretsObject(ctx, true)
 	if err != nil {
 		return err
@@ -43,7 +40,7 @@ func (m *Manager) SecretSet(ctx context.Context, name, value string) error {
 	return err
 }
 
-func (m *Manager) SecretDelete(ctx context.Context, name string) error {
+func (m *Manager) SecretRemove(ctx context.Context, name string) error {
 	s, err := m.secretsObject(ctx, false)
 	if err != nil {
 		return fmt.Errorf("no stored secret %s", name)
@@ -114,7 +111,7 @@ func (m *Manager) ConfigCheck(ctx context.Context) error {
 }
 
 const configTemplate = `# berth delegation config: what your leases receive. Applies to leases started after you save.
-# The AWS credentials themselves are chosen per lease, not here: berth up --aws-profile NAME, or AWS_PROFILE (see: berth aws).
+# The AWS credentials themselves are chosen per lease, not here: berth up --aws-profile NAME, or AWS_PROFILE (see: berth info).
 aws:
   # source: none         # your AWS session is delivered by default; "none" turns AWS delivery off
   # region: us-east-2
@@ -123,7 +120,7 @@ aws:
 #   eks:                 # kubeconfig for these clusters is prepared in the lease (needs AWS credentials)
 #     - { name: staging, region: us-east-2 }
 # env:                   # variables to pass into leases: the NAME is an allow-list; the value comes from your shell
-#                        # (export NAME=...) or, if unset there, from ` + "`berth secret set NAME`" + `. from: auto (default) | shell | secret
+#                        # (export NAME=...) or, if unset there, from ` + "`berth secret create NAME`" + `. from: auto (default) | shell | secret
 #   - { name: NPM_TOKEN, modes: [ephemeral, home], tiers: [4cores, 16cores] }
 # files:                 # laptop files delivered read-only to /run/berth/files (memory, never the home); env points at the copy
 #   - { src: ~/.npmrc, env: NPM_CONFIG_USERCONFIG, link: ~/.npmrc }   # link: also symlink it into the lease's home (for tools that ignore env)
@@ -217,131 +214,3 @@ func (m *Manager) PolicyApply(ctx context.Context, raw []byte) error {
 	m.logf("policy stored")
 	return nil
 }
-
-// ShowLimits prints what applies to this principal: the images its class may start, the tiers, and when a lease ends. all adds the images the class
-// may not use.
-func (m *Manager) ShowLimits(ctx context.Context, all bool) error {
-	pr, err := m.Setup(ctx)
-	if err != nil {
-		return err
-	}
-	d, _, err := m.Delegation(ctx)
-	if err != nil {
-		return err
-	}
-	p := pr.Policy
-	src := "none (built-in defaults)"
-	if p != nil {
-		src = PolicyNamespace + "/" + PolicyName
-	}
-	fmt.Fprintf(m.Out, "principal %s · class %s · policy: %s\n", m.Who, pr.Class, src)
-	if img := p.OverlayImage(); img != "" {
-		sudo := "not allowed"
-		if p.SudoAllowed(pr.Class) {
-			sudo = "allowed (berth up --sudo)"
-		}
-		fmt.Fprintf(m.Out, "  overlay: %s (%s) · sudo: %s\n", img, p.OverlayMode(), sudo)
-	}
-	tw := tabwriter.NewWriter(m.Out, 0, 4, 3, ' ', 0)
-	if p.HasImages() {
-		fmt.Fprintln(m.Out, "\nIMAGES (berth up IMAGE [--tier TIER])")
-		head := "  NAME\tTIER\tTIERS\tPLATFORMS\t"
-		if all {
-			head += "ALLOWED\t"
-		}
-		fmt.Fprintln(tw, head+"IMAGE")
-		for _, n := range p.ImageNames() {
-			if !all && !p.AllowedImage(pr.Class, n) {
-				continue
-			}
-			def, _ := p.Image(n)
-			row := fmt.Sprintf("  %s\t%s\t%s\t%s\t", n, def.Tier, strings.Join(def.Tiers, ","), strings.Join(platformsOf(p, def.Tiers), ","))
-			if all {
-				if p.AllowedImage(pr.Class, n) {
-					row += "yes\t"
-				} else {
-					row += "NO\t"
-				}
-			}
-			fmt.Fprintln(tw, row+ShortImage(def.Image))
-		}
-		if err := tw.Flush(); err != nil {
-			return err
-		}
-	}
-	fmt.Fprintln(m.Out, "\nTIERS (size and platform)")
-	fmt.Fprintln(tw, "  NAME\tPLATFORM\tCPU\tMEMORY\tALLOWED")
-	for _, t := range p.TierNames() {
-		def, _ := p.Tier(t)
-		allowed := "yes"
-		if !p.AllowedTier(pr.Class, t) {
-			allowed = "NO"
-		}
-		plat := def.Platform()
-		if plat == "" {
-			plat = "any"
-		}
-		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", t, plat, def.CPU, def.Memory, allowed)
-	}
-	if err := tw.Flush(); err != nil {
-		return err
-	}
-	a, err := m.ask(d)
-	if err != nil {
-		return err
-	}
-	l, _, err := p.Resolve(pr.Class, p.DefaultTier(), a)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(m.Out, "\nA lease ends %s after your last shell closes, %s after it starts if you never open one, and %s after it starts at the latest (up to %s).\n",
-		config.FormatSeconds(l.Grace), config.FormatSeconds(l.Idle), config.FormatSeconds(l.TTL), config.FormatSeconds(l.MaxTTL))
-	if !p.HasImages() {
-		fmt.Fprintln(m.Out, "The policy names no images: leases take the image from BERTH_IMAGE (local clusters only).")
-	}
-	return nil
-}
-
-// platformsOf lists the platforms of the given tiers, each once, in order; a tier with no arch in its node selector counts as "any".
-func platformsOf(p *config.Policy, tiers []string) []string {
-	var out []string
-	seen := map[string]bool{}
-	for _, t := range tiers {
-		def, _ := p.Tier(t)
-		pl := def.Platform()
-		if pl == "" {
-			pl = "any"
-		}
-		if !seen[pl] {
-			seen[pl] = true
-			out = append(out, pl)
-		}
-	}
-	return out
-}
-
-// ShortImage trims an image reference for a table: the registry host stays, a digest is cut to its first 12 hex digits.
-func ShortImage(ref string) string {
-	if i := strings.Index(ref, "@sha256:"); i >= 0 && len(ref) > i+8+12 {
-		return ref[:i+8+12] + "…"
-	}
-	return ref
-}
-
-// AWSPreview says which credentials a lease would get, without printing them.
-func (m *Manager) AWSPreview(ctx context.Context, profile string, allowStatic bool) error {
-	res, err := awscred.Resolve(ctx, awscred.Options{FlagProfile: profile, AllowStatic: allowStatic, Getenv: m.Getenv, Say: func(s string) { m.logf("aws: %s", s) }})
-	if err != nil {
-		m.logf("aws: %s", err)
-		fmt.Fprintln(m.Out, "would deliver: nothing")
-		return fmt.Errorf("nothing to deliver")
-	}
-	exp := "unknown"
-	if res.Expires != nil {
-		exp = res.Expires.Format("2006-01-02T15:04:05Z07:00")
-	}
-	fmt.Fprintf(m.Out, "would deliver: %s; expires %s\n", res.From, exp)
-	return nil
-}
-
-var _ = strings.TrimSpace

@@ -18,6 +18,9 @@ func main() {
 			os.Exit(ee.Code)
 		}
 		fmt.Fprintln(os.Stderr, "berth:", err)
+		if h := cli.Hint(err); h != "" {
+			fmt.Fprintln(os.Stderr, "berth:", h)
+		}
 		os.Exit(1)
 	}
 }

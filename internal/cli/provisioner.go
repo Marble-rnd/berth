@@ -21,9 +21,10 @@ func (a *app) provisioner() *cobra.Command {
 	var role string
 	var resync time.Duration
 	c := &cobra.Command{
-		Use:   "provisioner",
-		Short: "run in the cluster: set up the namespaces people create for themselves (used by the Helm chart)",
-		Args:  cobra.NoArgs,
+		Use:    "provisioner",
+		Hidden: true,
+		Short:  "run in the cluster: set up the namespaces people create for themselves (used by the Helm chart)",
+		Args:   cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			kc, err := kube.New(a.contextName)
 			if err != nil {

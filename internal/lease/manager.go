@@ -8,7 +8,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -141,11 +140,18 @@ func (m *Manager) ask(d *config.Delegation) (config.Ask, error) {
 	return a, nil
 }
 
-// Limits resolves the timers for a tier, clamping a request to the policy maximum.
-func (m *Manager) Limits(p *Principal, d *config.Delegation, tier string) (config.Limits, error) {
+// Limits resolves the timers for a tier, clamping a request to the policy maximum. ttl is --ttl; it wins over BERTH_TTL and the config.
+func (m *Manager) Limits(p *Principal, d *config.Delegation, tier, ttl string) (config.Limits, error) {
 	a, err := m.ask(d)
 	if err != nil {
 		return config.Limits{}, err
+	}
+	if ttl != "" {
+		n, err := config.ParseSeconds(ttl)
+		if err != nil {
+			return config.Limits{}, fmt.Errorf("--ttl: %w", err)
+		}
+		a.TTL = &n
 	}
 	l, notes, err := p.Policy.Resolve(p.Class, tier, a)
 	for _, n := range notes {
@@ -182,9 +188,9 @@ func (m *Manager) Pick(ctx context.Context, name string) (string, error) {
 	case 1:
 		return live[0], nil
 	case 0:
-		return "", fmt.Errorf("no running lease (berth ls)")
+		return "", fmt.Errorf("no running lease (see berth ps)")
 	}
-	return "", fmt.Errorf("several running leases: name one (berth ls)")
+	return "", fmt.Errorf("several running leases: name one (see berth ps)")
 }
 
 func age(t time.Time) string {
@@ -198,43 +204,6 @@ func age(t time.Time) string {
 		return fmt.Sprintf("%dm", int(d.Minutes()))
 	}
 	return fmt.Sprintf("%ds", int(d.Seconds()))
-}
-
-func (m *Manager) List(ctx context.Context) error {
-	pods, err := m.pods(ctx)
-	if err != nil {
-		return err
-	}
-	if len(pods) == 0 {
-		fmt.Fprintln(m.Out, "no leases")
-		return nil
-	}
-	tw := tabwriter.NewWriter(m.Out, 0, 4, 3, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tSTATUS\tAGE\tTIER\tHOME")
-	for _, p := range pods {
-		status := string(p.Status.Phase)
-		if p.Status.Phase == corev1.PodSucceeded {
-			status = "Completed"
-		}
-		if kube.Terminating(&p) {
-			status = "Terminating"
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", p.Name, status, age(p.CreationTimestamp.Time), p.Labels[LabelTier], p.Labels[LabelHome])
-	}
-	return tw.Flush()
-}
-
-func (m *Manager) Down(ctx context.Context, name string) error {
-	name, err := m.Pick(ctx, name)
-	if err != nil {
-		return err
-	}
-	bg := metav1.DeletePropagationBackground
-	if err := m.KC.CS.CoreV1().Pods(m.NS).Delete(ctx, name, metav1.DeleteOptions{PropagationPolicy: &bg}); err != nil {
-		return err
-	}
-	fmt.Fprintf(m.Out, "pod %q deleted\n", name)
-	return nil
 }
 
 const countSessions = `n=0; for f in /tmp/berth-sessions/*; do [ -e "$f" ] && kill -0 "$(basename "$f")" 2>/dev/null && n=$((n+1)); done; echo $n`
