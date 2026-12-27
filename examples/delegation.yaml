@@ -7,7 +7,7 @@ kube:
   eks:
     - { name: staging, region: us-east-2 }
 env:
-  - { name: GITHUB_TOKEN }        # taken from your shell at `berth up`, else from `berth secret set GITHUB_TOKEN`
+  - { name: GITHUB_TOKEN }        # taken from your shell at `berth up`, else from `berth secret create GITHUB_TOKEN`
 files:
   - { src: ~/.npmrc, env: NPM_CONFIG_USERCONFIG, link: ~/.npmrc }
 lease:

@@ -1,4 +1,4 @@
-# Admin-owned policy: images, tiers and limits. ConfigMap berth-policy in namespace berth-system (apply with: berth policy apply FILE).
+# Admin-owned policy: images, tiers and limits. ConfigMap berth-policy in namespace berth-system (apply with: berth admin policy apply FILE).
 # Precedence, most specific first: classes.C.tiers.T > classes.C > defaults.tiers.T > defaults.
 # A principal's own request (BERTH_GRACE/BERTH_IDLE/BERTH_TTL, or `lease:` in their config) is clamped to max_*.
 # Durations: seconds, or 30s / 5m / 8h. The class of a principal is the namespace label berth/class (default: human).

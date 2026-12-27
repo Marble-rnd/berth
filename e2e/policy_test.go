@@ -33,7 +33,7 @@ classes:
     quota: { pods: 10, cpu: 64, memory: 128Gi, storage: 50Gi }
 `
 
-// setPolicy stores a policy with `berth policy apply` (the cluster's admin credentials, as the tests use) and returns a function that puts back what
+// setPolicy stores a policy with `berth admin policy apply` (the cluster's admin credentials, as the tests use) and returns a function that puts back what
 // was there before: the old policy, or none.
 func setPolicy(t testing.TB, raw string) (restore func()) {
 	t.Helper()
@@ -50,7 +50,7 @@ func setPolicy(t testing.TB, raw string) (restore func()) {
 	if err := os.WriteFile(f, []byte(raw), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if r := berth(nil, "", "policy", "apply", f); r.code != 0 {
+	if r := berth(nil, "", "admin", "policy", "apply", f); r.code != 0 {
 		t.Fatalf("policy apply failed: %s %s", r.out, r.err)
 	}
 	return func() {

@@ -74,10 +74,10 @@ echo
 echo "== a restricted user (RBAC, class, limits; a lease too unless SKIP_LEASES)"
 export KUBECONFIG="$TMP/kc-ann.yaml" BERTH_USER=ann BERTH_IMAGE="$IMAGE" BERTH_CONTEXT=$(yq '.current-context' "$TMP/kc-ann.yaml")
 if [ $LEASES = 1 ]; then
-  timeout 180 bin/berth up base t1 --no-aws >/dev/null 2>&1; check "berth up as ann (RBAC, quota left alone, admission)" ok $?
+  timeout 180 bin/berth up base --name t1 --no-aws >/dev/null 2>&1; check "berth up as ann (RBAC, quota left alone, admission)" ok $?
   bin/berth exec t1 -- true >/dev/null 2>&1; check "berth exec as ann" ok $?
 fi
-out=$(bin/berth limits 2>&1); grep -q 'class human' <<<"$out"; check "berth limits reads class and policy" ok $?
+out=$(bin/berth info 2>&1); grep -q 'class human' <<<"$out"; check "berth info reads class and policy" ok $?
 if [ $LEASES = 1 ]; then bin/berth down t1 >/dev/null 2>&1; check "berth down" ok $?; fi
 unset BERTH_USER BERTH_CONTEXT; if [ -n "$KC0" ]; then export KUBECONFIG=$KC0; else unset KUBECONFIG; fi
 
@@ -156,21 +156,21 @@ metadata: {name: $1, labels: {$2}, annotations: {$3}}
 Y
 }
 
-# the first command creates her namespace and waits for the provisioner; `limits` needs no lease image, `up` also starts one
+# the first command creates her namespace and waits for the provisioner; `tier ls` needs no lease image, `up` also starts one
 if [ $LEASES = 1 ]; then
   # no BERTH_IMAGE: the lease runs the image the policy names
-  timeout 180 env -u BERTH_IMAGE KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth up base j1 --no-aws >/dev/null 2>&1; check "first berth up creates the namespace, gets bound, runs a lease from the policy's image" ok $?
+  timeout 180 env -u BERTH_IMAGE KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth up base --name j1 --no-aws >/dev/null 2>&1; check "first berth up creates the namespace, gets bound, runs a lease from the policy's image" ok $?
 [ "$(kubectl "${ADM[@]}" -n berth-jane get pod -l berth/lease=j1 -o jsonpath='{.items[0].spec.imagePullSecrets[0].name}')" = berth-pull ]; check "the lease pod pulls with the policy's pull secret" ok $?
 [ "$(kubectl "${ADM[@]}" -n berth-jane get pod -l berth/lease=j1 -o jsonpath='{.items[0].spec.containers[0].image}')" = "$IMAGE" ]; check "the lease pod runs the policy's image" ok $?
 [ "$(kubectl "${ADM[@]}" -n berth-jane get pod -l berth/lease=j1 -o jsonpath='{.items[0].metadata.labels.berth/image}/{.items[0].metadata.labels.berth/tier}')" = base/tiny ]; check "the lease pod carries berth/image=base and berth/tier=tiny (the image's default tier)" ok $?
-timeout 180 env -u BERTH_IMAGE KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth up base j2 --tier 4cores --no-aws >/dev/null 2>&1; check "berth up base --tier 4cores: a vetted tier is admitted and runs" ok $?
+timeout 180 env -u BERTH_IMAGE KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth up base --name j2 --tier 4cores --no-aws >/dev/null 2>&1; check "berth up base --tier 4cores: a vetted tier is admitted and runs" ok $?
 [ "$(kubectl "${ADM[@]}" -n berth-jane get pod -l berth/lease=j2 -o jsonpath='{.items[0].metadata.labels.berth/tier}')" = 4cores ]; check "the --tier lease runs in 4cores" ok $?
 env KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth down j2 >/dev/null 2>&1
 else
-  timeout 120 env KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth limits >/dev/null 2>&1; check "first berth command creates the namespace and gets bound" ok $?
+  timeout 120 env KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth tier ls >/dev/null 2>&1; check "first berth command creates the namespace and gets bound" ok $?
 fi
 [ "$(kubectl "${ADM[@]}" get ns berth-jane -o jsonpath='{.metadata.annotations.berth/subject}')" = "jane@example.com" ]; check "namespace berth-jane carries her subject" ok $?
-env -u BERTH_IMAGE KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth limits 2>&1 | grep -q "$IMAGE"; check "berth limits shows the image from the policy" ok $?
+env -u BERTH_IMAGE KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth image ls --wide 2>&1 | grep -q "$IMAGE"; check "berth image ls --wide shows the image from the policy" ok $?
 kubectl "${ADM[@]}" -n berth-jane get rolebinding berth-user -o jsonpath='{.subjects[*].name}' | grep -qx 'jane@example.com'; check "the provisioner bound only jane" ok $?
 if [ $LEASES = 1 ]; then
   env KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth exec j1 -- true >/dev/null 2>&1; check "jane can exec in her lease" ok $?
@@ -185,12 +185,14 @@ nsyaml berth-mallory 'berth/owner: mallory' 'berth/subject: mallory@example.com'
 nsyaml berth-jane 'berth/owner: jane, berth/class: agent' 'berth/subject: jane@example.com' | policy_denies --kubeconfig="$JANE"; check "refused by admission: claim a class on her namespace" ok ${PIPESTATUS[1]}
 nsyaml berth-jane 'berth/owner: jane, pod-security.kubernetes.io/enforce: privileged' 'berth/subject: jane@example.com' | policy_denies --kubeconfig="$JANE"; check "refused by admission: set a Pod Security label on her namespace" ok ${PIPESTATUS[1]}
 nsyaml berth-jane 'berth/owner: jane' 'berth/subject: jane@example.com, scheduler.alpha.kubernetes.io/node-selector: "x=y"' | policy_denies --kubeconfig="$JANE"; check "refused by admission: set another annotation on her namespace" ok ${PIPESTATUS[1]}
-env KUBECONFIG=$JANE BERTH_USER=bob BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth up base x --no-aws >/dev/null 2>&1; check "BERTH_USER=bob does not let jane into berth-bob" deny $?
+env KUBECONFIG=$JANE BERTH_USER=bob BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth up base --name x --no-aws >/dev/null 2>&1; check "BERTH_USER=bob does not let jane into berth-bob" deny $?
 jb() { env KUBECONFIG=$JANE BERTH_CONTEXT=$(yq '.current-context' "$JANE") bin/berth "$@" 2>&1; }
 out=$(jb up alp x --tier pinned --no-aws); grep -q "image alp is not vetted for tier pinned (its tiers: tiny, 4cores)" <<<"$out"; check "berth up --tier: a tier the image is not vetted for is refused, the vetted ones listed" ok $?
 out=$(jb up ghost x --no-aws); grep -q "unknown image ghost (images: alp, base, busy)" <<<"$out"; check "berth up: an unknown image is refused, the images listed" ok $?
 out=$(jb up x --no-aws --tier tiny); grep -q "unknown image x" <<<"$out"; check "berth up: the first argument is an image, not a tier" ok $?
-out=$(jb limits); grep -q '^  base  *tiny  *tiny,4cores,16cores,pinned' <<<"$out" && grep -q '^  pinned  *any  *1  *1Gi' <<<"$out" && grep -q 'ends 30s after your last shell closes' <<<"$out"; check "berth limits shows images (default tier, tiers), tiers (platform, size) and when a lease ends" ok $?
+out=$(jb image ls); grep -q '^base  *tiny  *tiny,4cores,16cores,pinned' <<<"$out"; check "berth image ls shows images (default tier, tiers)" ok $?
+out=$(jb tier ls); grep -q '^pinned  *any  *1  *1Gi' <<<"$out" && grep -q 'a lease cannot use more' <<<"$out"; check "berth tier ls shows tiers (platform, size)" ok $?
+out=$(jb info); grep -q 'A lease ends 30s after your last shell closes' <<<"$out"; check "berth info says when a lease ends" ok $?
 kubectl --kubeconfig="$JANE" -n berth-jane patch resourcequota berth-limits --type merge -p '{"spec":{"hard":{"pods":"99"}}}' >/dev/null 2>&1; check "raise her quota above her class" deny $?
 kubectl --kubeconfig="$JANE" -n berth-jane patch resourcequota berth-limits --type merge -p '{"spec":{"hard":{"pods":"2"}}}' --dry-run=server >/dev/null 2>&1; check "lower her quota" ok $?
 kubectl --kubeconfig="$JANE" -n berth-jane patch resourcequota berth-limits --type merge -p '{"spec":{"scopes":["BestEffort"]}}' --dry-run=server >/dev/null 2>&1; check "scope her quota so it limits less" deny $?
@@ -241,17 +243,17 @@ secyaml berth-pull berth-ann Opaque | policy_denies "${PROV[@]}"; check "refused
 secyaml berth-pull kube-system kubernetes.io/dockerconfigjson | kubectl "${PROV[@]}" create --dry-run=server -f - >/dev/null 2>&1; check "write the pull secret outside berth namespaces (RBAC or admission)" deny ${PIPESTATUS[1]}
 
 echo "== class from groups"
-env KUBECONFIG=$CAROL BERTH_CONTEXT=$(yq '.current-context' "$CAROL") bin/berth limits 2>&1 | grep -q 'class agent'; check "carol (group ci-bots) is class agent" ok $?
-out=$(env KUBECONFIG=$CAROL BERTH_IMAGE="$IMAGE" BERTH_CONTEXT=$(yq '.current-context' "$CAROL") bin/berth up base c1 --no-aws 2>&1); grep -q 'not allowed for class' <<<"$out"; check "berth up: agents are refused tiny (class allowed_tiers)" ok $?
+env KUBECONFIG=$CAROL BERTH_CONTEXT=$(yq '.current-context' "$CAROL") bin/berth info 2>&1 | grep -q 'class agent'; check "carol (group ci-bots) is class agent" ok $?
+out=$(env KUBECONFIG=$CAROL BERTH_IMAGE="$IMAGE" BERTH_CONTEXT=$(yq '.current-context' "$CAROL") bin/berth up base --name c1 --no-aws 2>&1); grep -q 'not allowed for class' <<<"$out"; check "berth up: agents are refused tiny (class allowed_tiers)" ok $?
 pod tiny berth-carol | admit --kubeconfig="$CAROL"; check "admission: carol's tiny pod is refused (class agent)" deny ${PIPESTATUS[1]}
 pod 4cores berth-carol "" "$IMAGE" 3 6Gi 600 | admit --kubeconfig="$CAROL"; check "admission: carol's 4cores pod is allowed" ok ${PIPESTATUS[1]}
 IMGN=alp pod 4cores berth-carol "" "$ALP" 3 6Gi 600 | denied_by 'image "alp" is not allowed for class "agent"' --kubeconfig="$CAROL"; check "admission: an image outside the agent class's allowed_images is refused (its own rule)" ok ${PIPESTATUS[1]}
-out=$(env KUBECONFIG=$CAROL BERTH_CONTEXT=$(yq '.current-context' "$CAROL") bin/berth up alp c2 --no-aws 2>&1); grep -q "image alp is not allowed for class 'agent'" <<<"$out"; check "berth up: the client refuses an image the class may not use, naming the ones it may" ok $?
-env KUBECONFIG=$CAROL BERTH_CONTEXT=$(yq '.current-context' "$CAROL") bin/berth limits 2>&1 | grep -q '^  alp'; check "berth limits: an agent does not see images it may not use" deny $?
-env KUBECONFIG=$CAROL BERTH_CONTEXT=$(yq '.current-context' "$CAROL") bin/berth limits --all 2>&1 | grep -q '^  alp .*NO'; check "berth limits --all lists them, marked NO" ok $?
+out=$(env KUBECONFIG=$CAROL BERTH_CONTEXT=$(yq '.current-context' "$CAROL") bin/berth up alp --name c2 --no-aws 2>&1); grep -q "image alp is not allowed for class 'agent'" <<<"$out"; check "berth up: the client refuses an image the class may not use, naming the ones it may" ok $?
+env KUBECONFIG=$CAROL BERTH_CONTEXT=$(yq '.current-context' "$CAROL") bin/berth image ls 2>&1 | grep -q '^alp'; check "berth image ls: an agent does not see images it may not use" deny $?
+env KUBECONFIG=$CAROL BERTH_CONTEXT=$(yq '.current-context' "$CAROL") bin/berth image ls --all 2>&1 | grep -q '^alp .*no (not for class agent)'; check "berth image ls --all lists them, with the reason" ok $?
 kubectl --kubeconfig="$CAROL" -n berth-carol patch resourcequota berth-limits --type merge -p '{"spec":{"hard":{"pods":"11"}}}' >/dev/null 2>&1; check "agent quota above its class (pods 10)" deny $?
 kubectl --kubeconfig="$CAROL" -n berth-carol patch resourcequota berth-limits --type merge -p '{"spec":{"hard":{"pods":"10"}}}' --dry-run=server >/dev/null 2>&1; check "agent quota at its class limit" ok $?
-out=$(env KUBECONFIG=$DAVE BERTH_CONTEXT=$(yq '.current-context' "$DAVE") bin/berth limits 2>&1); grep -q 'match several classes' <<<"$out"; check "dave (two classes) gets an error, not a guess" ok $?
+out=$(env KUBECONFIG=$DAVE BERTH_CONTEXT=$(yq '.current-context' "$DAVE") bin/berth info 2>&1); grep -q 'match several classes' <<<"$out"; check "dave (two classes) gets an error, not a guess" ok $?
 sleep 1; kubectl "${ADM[@]}" delete ns berth-jane --wait=false >/dev/null 2>&1
 for i in $(seq 30); do kubectl "${ADM[@]}" get clusterrole berth-namespace-jane >/dev/null 2>&1 || break; sleep 1; done
 kubectl "${ADM[@]}" get clusterrole berth-namespace-jane >/dev/null 2>&1; check "deleting the namespace collects its cluster-scoped role" deny $?

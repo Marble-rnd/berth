@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run by `berth shell` and `berth exec`: registers this session with berth-init, then runs the command (default: a login shell).
+# Run by `berth exec`: registers this session with berth-init, then runs the command (default: a login shell).
 # This is what a person's PATH is built here: bin (docker, sudo) first, then the image's own PATH, then the busybox applets. libexec is not on it.
 R=${BERTH_RO:-/opt/berth}
 PATH="/opt/berth/bin:$R/bin:$PATH:/opt/berth/sbin"; export PATH

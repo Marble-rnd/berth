@@ -92,7 +92,7 @@ spec:
     - expression: {{ printf "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath) || v.hostPath.path in %s)" ($tun | toJson | replace "\"" "'") | toJson }}
       message: {{ printf "the only hostPath a lease may mount is the tun device (%s)" (join ", " $tun) | quote }}
     - expression: {{ "variables.tier in variables.allowedTiers" | toJson }}
-      messageExpression: {{ "'tier \"' + variables.tier + '\" is not allowed for class \"' + variables.class + '\" (label berth/tier, see berth limits)'" | toJson }}
+      messageExpression: {{ "'tier \"' + variables.tier + '\" is not allowed for class \"' + variables.class + '\" (label berth/tier, see berth tier ls)'" | toJson }}
     - expression: {{ "has(object.spec.activeDeadlineSeconds) && object.spec.activeDeadlineSeconds <= duration(variables.maxTTL[(variables.class + '/' + variables.tier) in variables.maxTTL ? variables.class + '/' + variables.tier : '*/' + variables.tier]).getSeconds() + 60" | toJson }}
       message: "a lease needs activeDeadlineSeconds, and not more than the class's max_ttl plus 60 seconds"
 {{- range $t := $tiers }}
@@ -131,7 +131,7 @@ spec:
     - expression: {{ "variables.image in variables.imageRef" | toJson }}
       messageExpression: {{ printf "'label berth/image must name an image of the policy (%s), not \"' + variables.image + '\"'" (join ", " $imgNames) | toJson }}
     - expression: {{ "!(variables.image in variables.imageRef) || variables.image in variables.allowedImages" | toJson }}
-      messageExpression: {{ "'image \"' + variables.image + '\" is not allowed for class \"' + variables.class + '\" (label berth/image, see berth limits)'" | toJson }}
+      messageExpression: {{ "'image \"' + variables.image + '\" is not allowed for class \"' + variables.class + '\" (label berth/image, see berth image ls)'" | toJson }}
     - expression: {{ printf "!(variables.image in variables.imageRef) || variables.userContainers.all(c, c.image == variables.imageRef[variables.image] || %s.exists(p, c.image.startsWith(p)))" ($prefixes | toJson | replace "\"" "'") | toJson }}
       messageExpression: {{ "'image \"' + variables.image + '\" runs ' + variables.imageRef[variables.image] + ': a container may not run another image'" | toJson }}
     - expression: {{ "!(variables.image in variables.imageRef) || variables.tier in variables.imageTiers[variables.image]" | toJson }}

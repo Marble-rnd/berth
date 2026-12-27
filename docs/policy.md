@@ -1,7 +1,7 @@
 # Policy: limits per principal class, images and tiers
 
-One admin-owned document, stored in the ConfigMap `berth-system/berth-policy`: `berth policy apply FILE` (needs rights on that namespace),
-`berth policy show`, `berth policy check`. Without a policy the built-in defaults apply (grace 30 s / idle 5 min / ttl 8 h, with maxima of 10 min /
+One admin-owned document, stored in the ConfigMap `berth-system/berth-policy`: `berth admin policy apply FILE` (needs rights on that namespace),
+`berth admin policy show`, `berth admin policy check`. Without a policy the built-in defaults apply (grace 30 s / idle 5 min / ttl 8 h, with maxima of 10 min /
 1 h / 24 h).
 
 A principal's **class** comes from, in this order:
@@ -9,7 +9,7 @@ A principal's **class** comes from, in this order:
 1. **Their groups.** A class may list identity-provider groups: `classes.agent.groups: [ci-bots]`. The client reads the groups the cluster reports
    for the caller (SelfSubjectReview), and the admission policy reads `userInfo.groups` of the requester, so moving someone between classes is a
    change in the identity provider and takes effect at the next `berth up`. A person whose groups match two classes gets an error, not a guess:
-   list each group under one class only (`berth policy check` warns).
+   list each group under one class only (`berth admin policy check` warns).
 2. **The label `berth/class` on their namespace.** Only someone with rights on the namespace can set it, so it is the admin's, not the person's.
 3. `human`.
 
@@ -52,12 +52,12 @@ tiers:
 
 - `cpu` and `memory` are the container limits. `node_selector` and `tolerations` say where the pod may run. The platform of a tier is the
   `kubernetes.io/arch` in its node selector; there is no `--platform` flag, because the tier decides it.
-- Names are lower case letters, digits and `-`. `berth limits` lists the tiers, smallest first.
+- Names are lower case letters, digits and `-`. `berth tier ls` lists the tiers, smallest first.
 - With no `tiers:` section the built-in `tiny` (1 CPU, 1Gi), `4cores` (3500m, 6Gi) and `16cores` (15, 26Gi) apply, with no placement, for a cluster that
   has no policy at all. A built-in tier named in `tiers:` keeps its size when the entry only adds a place. **A policy that has `images:` must define its
-  own `tiers:`**: `berth policy check` warns when it does not.
+  own `tiers:`**: `berth admin policy check` warns when it does not.
 - `allowed_tiers` (a class, or `defaults`) limits the tiers a class may use, and `tiers:` under `defaults` and a class (timers, quota) take any tier name;
-  `berth policy check` warns about a name that is not defined.
+  `berth admin policy check` warns about a name that is not defined.
 
 An **image** is what people start: a name, a pinned reference, the tier `berth up NAME` takes, and the tiers it is vetted for:
 
@@ -69,14 +69,14 @@ images:
 
 - `berth up node26` starts the image in its own `tier`. `berth up node26 --tier arm-4` picks another tier from its `tiers:` list; a tier that is not in the
   list is refused, and the message lists the ones that are. An unknown image name is refused too, with the list of images.
-- `tier` is required and must be in `tiers`. `tiers` lists only tiers that exist. `berth policy check` warns about every mistake of this kind.
+- `tier` is required and must be in `tiers`. `tiers` lists only tiers that exist. `berth admin policy check` warns about every mistake of this kind.
 - A class may be limited to some images with `allowed_images` (a class, or `defaults`; a class's list replaces the one in `defaults`; no list means every
-  image), the same way `allowed_tiers` works. `berth limits` shows a person only the images their class may use (`--all` shows the others, marked NO).
+  image), the same way `allowed_tiers` works. `berth image ls` shows a person only the images their class may use (`--all` shows the others, with the reason).
 - A person never names a reference: the image name stands for it. `BERTH_IMAGE` works on a kind cluster only, and replaces the **reference** only:
   the image name and the tier are still chosen and checked the way they are on a real cluster, so the tests are shaped like the real thing.
   A cluster whose policy names no images takes the reference from `BERTH_IMAGE` and has no image name (`berth up` with no argument).
 
-**Removed:** the tier's `image:` and the scope-level `image:` (`defaults.image`, `classes.C.image`, `tiers.T.image`) no longer exist. There is no shim: `berth policy check`
+**Removed:** the tier's `image:` and the scope-level `image:` (`defaults.image`, `classes.C.image`, `tiers.T.image`) no longer exist. There is no shim: `berth admin policy check`
 and the chart say what to write instead (an entry under `images:`).
 
 The chart enforces it: a pod's `berth/image` label names an image its class may start; every container runs exactly that image's reference; its
@@ -97,7 +97,7 @@ devtmpfs, which cannot be idmapped, so a user-namespace pod cannot mount from it
 
 **Precedence**, most specific first: `classes.<class>.tiers.<tier>`, `classes.<class>`, `defaults.tiers.<tier>`, `defaults`. Each field is looked up
 separately. `allowed_tiers`, `allowed_images` and `quota` are per class (falling back to `defaults`). A person may ask for less than the maximum (`BERTH_TTL`, or `lease:`
-in their config); a larger request is clamped to `max_*` with a note. `berth limits` shows what applies to you.
+in their config); a larger request is clamped to `max_*` with a note. `berth info` shows what applies to you.
 
 The quota is applied to the principal's namespace on every `berth up`.
 

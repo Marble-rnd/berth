@@ -66,7 +66,7 @@ These policies are the guard instead.
 ## Values
 
 See [values.yaml](values.yaml). `principals[].subjects` take Kubernetes `User`, `Group` or `ServiceAccount` subjects; on EKS, map IAM identities to
-users or groups with access entries. `policy:` is the document `berth policy apply` takes ([docs/policy.md](../../docs/policy.md)); durations are
+users or groups with access entries. `policy:` is the document `berth admin policy apply` takes ([docs/policy.md](../../docs/policy.md)); durations are
 seconds or `30s` / `5m` / `8h`.
 
 ## Tiers and images
@@ -149,7 +149,7 @@ default username is an ARN. berth does not accept a prefixed username yet, so on
 
 ## Notes
 
-- The chart owns `berth-system`. If the policy was applied by hand (`berth policy apply`), delete that namespace first: Helm will not adopt it.
+- The chart owns `berth-system`. If the policy was applied by hand (`berth admin policy apply`), delete that namespace first: Helm will not adopt it.
 - Self-service namespaces are not removed by Helm. Delete the namespace to offboard someone: the provisioner's cluster-scoped objects are owned by
   it and go with it. The person's home volume goes too.
 - Removing a principal from `principals:` deletes their namespace, and with it their home PVC. Keep the entry, or back up first.

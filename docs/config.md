@@ -23,12 +23,12 @@ lease:                          # ask for less than the policy maximum, never mo
 ## `aws`
 
 The credentials themselves are **not** chosen here: pass `berth up --aws-profile NAME` or set `AWS_PROFILE`. Profile names belong to a laptop.
-`berth aws` shows which credentials a lease would get, without printing them. See [architecture](architecture.md#credentials) for the order.
+`berth info` shows which credentials a lease would get, without printing them. See [architecture](architecture.md#credentials) for the order.
 
 ## `env`
 
 `name` is an allow-list entry. Its value comes from your shell when it is set at `berth up` (`from: auto` or `shell`), else from a secret stored with
-`berth secret set NAME` (`from: auto` or `secret`). `modes` (`ephemeral`, `home`) and `tiers` narrow where it is delivered. If neither has a
+`berth secret create NAME` (`from: auto` or `secret`). `modes` (`ephemeral`, `home`) and `tiers` narrow where it is delivered. If neither has a
 value you get a warning and the lease starts without it. Names that berth manages (`PATH`, `HOME`, `USER`, `AWS_*`, `BERTH_*`, ...) are refused.
 
 ## `files`
@@ -54,6 +54,6 @@ A value above the policy maximum is clamped, with a note.
 reference. `BERTH_IMAGE` is honored only on a kind cluster, where it replaces the reference only (the image and tier names are still checked); anywhere
 else it is ignored and `berth up` says so.
 
-**Which cluster berth acts on.** A kind cluster is always fine. Any other cluster is used when you name it (`BERTH_CONTEXT`, or `--context`).
+**Which cluster berth acts on.** A kind cluster is always fine. Any other cluster is used when you name it (`--context NAME`, short `-c NAME`, or `BERTH_CONTEXT`; the flag wins).
 If you name nothing and your current kubectl context is not kind, berth refuses and says which context it was: it is easy to be in staging or
-production without noticing, and `berth up` creates a namespace and a pod. `BERTH_ALLOW_REMOTE=1` confirms the current context instead.
+production without noticing, and `berth up` creates a namespace and a pod. (`BERTH_ALLOW_REMOTE` no longer exists: name the cluster.)

@@ -16,7 +16,7 @@ Everything is static. Sizes are for amd64; the arm64 image has the same files.
 
 - `docker`: the Docker CLI (29.9)
 - `sudo`: a 46 KB program that works only if the lease was allowed it (see Sudo)
-- `berth-session`: what `berth shell` and `berth exec` run: registers the session, sets the PATH, starts your command or a login shell
+- `berth-session`: what `berth exec` runs: registers the session, sets the PATH, starts your command or a login shell
 
 `/bundle/libexec` is for the daemon and the init containers, and is **not** on a person's PATH, so none of these names can shadow a tool of your image:
 
@@ -81,7 +81,7 @@ The image's own `PATH` is kept. `berth-session` builds a person's PATH as `bin`,
 
 ### Login shells
 
-A stock image's `/etc/profile` **resets PATH** (Debian, Ubuntu and Alpine all do), so a login shell (`berth shell`, `bash -lc`, `su -l`, a tmux or ssh-style
+A stock image's `/etc/profile` **resets PATH** (Debian, Ubuntu and Alpine all do), so a login shell (`berth exec LEASE`, `bash -lc`, `su -l`, a tmux or ssh-style
 shell) would lose `docker` and the rest of `bin`, even though `berth exec` (not a login shell) finds them. `berth-prepare` therefore writes
 `zz-berth.sh` into the `etc-overlay` volume, and the main container mounts it read-only at `/etc/profile.d/zz-berth.sh`. Login shells source
 `/etc/profile.d/*.sh` after the reset (`zz-` sorts last), and the snippet puts back exactly what `berth-session` builds: `/opt/berth/bin`, the read-only
@@ -138,7 +138,7 @@ keep working. The lease image is the policy image the person names (`berth up IM
 - the `docker-config` ConfigMap: the daemon's configuration is the bundle's `etc/daemon.json`, and the lease's `host-gateway-ip` reaches it as
   `BERTH_HOST_GATEWAY` (so containers still reach `host.docker.internal`);
 - the container's `PATH` setting: the image's own `PATH` is kept, and `berth-session` adds `bin` to a person's PATH;
-- the start command: the main container runs `busybox sh /opt/berth/libexec/berth-init`. A link `/opt/berth/berth-session` keeps the path `berth shell` and
+- the start command: the main container runs `busybox sh /opt/berth/libexec/berth-init`. A link `/opt/berth/berth-session` keeps the path `berth exec` and
   `berth exec` use.
 
 What stays: the tier's size and placement (the tier is separate from the image), pull secrets, the `tun` device (from `tun_path`), delivered credentials, files and delegation, the home
@@ -146,7 +146,7 @@ volume (`--home` is still the persistent claim), the work volume, the deadline, 
 
 **Sudo.** `berth up --sudo` asks for it. The client refuses before it creates anything if the class does not allow it (`sudo: allow` in the class or
 in the defaults; the class wins) and if the cluster has no overlay. A lease that asked carries `BERTH_SUDO=1` on its first init container and the
-annotation `berth/sudo: "true"`. `berth limits` shows whether your class may.
+annotation `berth/sudo: "true"`. `berth info` shows whether your class may.
 
 **Admission** (the chart's `berth-pods` policy, with the overlay on): a lease has exactly two init containers, `berth-overlay` in exactly the overlay image
 and `berth-prepare`, with exactly berth's commands; one container, `main`, running exactly `berth-init`; the only image volume it may mount is the overlay

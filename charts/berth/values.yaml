@@ -10,7 +10,7 @@ principals: []
 #    subjects:
 #      - {kind: ServiceAccount, name: berth, namespace: ci}
 
-# The admin policy, exactly as for `berth policy apply FILE` (docs/policy.md). Stored in ConfigMap berth-system/berth-policy; the same
+# The admin policy, exactly as for `berth admin policy apply FILE` (docs/policy.md). Stored in ConfigMap berth-system/berth-policy; the same
 # values also size each principal's ResourceQuota and drive the admission policy. Empty: the client's built-in defaults apply.
 policy: {}
 #  defaults:

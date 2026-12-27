@@ -27,7 +27,7 @@ t "the bundle's internals are not on a person's PATH (only docker, sudo, berth-s
   done
   [ -z "$bad" ] || { echo "on PATH:$bad"; exit 1; }
   case "$(command -v docker)" in /opt/berth/bin/docker|/opt/berth-ro/bundle/bin/docker) ;; *) echo "docker is $(command -v docker)"; exit 1;; esac'
-# Login shells. A stock image's /etc/profile resets PATH, so a login shell (berth shell, bash -lc, su -l) loses docker unless berth-prepare's snippet in
+# Login shells. A stock image's /etc/profile resets PATH, so a login shell (berth exec, bash -lc, su -l) loses docker unless berth-prepare's snippet in
 # /etc/profile.d puts it back. These run STRAIGHT in the container, as its user (uid 1001), not through berth-session (which sets PATH itself and so hides
 # the problem). bash where the image has it, sh (Alpine's ash) where not.
 KX="kubectl --context $CTX -n $NS exec $p -c main --"
@@ -41,7 +41,7 @@ lt "login shell ($lsh -l, uid 1001) finds docker" 'case "$(command -v docker)" i
 lt "login shell: PATH does not contain libexec" 'case ":$PATH:" in *libexec*) echo "PATH=$PATH"; exit 1;; esac'
 lt "login shell: docker reaches the rootless daemon (DOCKER_HOST is set)" 'docker info --format "{{.ServerVersion}}" >/dev/null'
 lt "login shell: docker compose is found" 'docker compose version | grep -qi "compose version"'
-# an interactive login shell on a pty, the way `berth shell` starts one
+# an interactive login shell on a pty, the way `berth exec LEASE` starts one
 if command -v script >/dev/null 2>&1; then
   out=$(printf 'command -v docker\ndocker compose version\nexit\n' | timeout 120 script -qec "kubectl --context $CTX -n $NS exec -it $p -c main -- $lsh -l" /dev/null 2>&1 | tr -d '\r')
   if printf '%s' "$out" | grep -q -E '/opt/berth(-ro/bundle)?/bin/docker' && printf '%s' "$out" | grep -qi 'compose version'; then printf 'PASS  %s\n' "interactive login shell on a pty finds docker and docker compose"

@@ -69,7 +69,7 @@ Docker's storage is never on the home: overlay storage cannot live on NFS, and a
 AWS credentials are resolved on the caller's machine in this order, and the first match wins: `--aws-profile`, `$AWS_PROFILE`, environment keys
 with a session token, environment keys without one (refused unless `--allow-static`), the `default` profile. `$AWS_DEFAULT_PROFILE` is ignored. A
 profile must yield an expiring session; one that does not is treated as long-lived static keys and refused. The credentials go into the Secret
-`creds-<lease>` as a `credential_process` document; the lease's AWS config reads it, and `berth shell` refreshes it every five minutes while open.
+`creds-<lease>` as a `credential_process` document; the lease's AWS config reads it, and `berth exec` (a shell) refreshes it every five minutes while open.
 Environment variables you name in the config are read from your shell at `berth up`; files you name are copied read-only. None of it is written
 into the home.
 

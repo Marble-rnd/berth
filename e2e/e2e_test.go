@@ -126,7 +126,10 @@ func TestLifecycleAndExitCodes(t *testing.T) {
 	if r := berth(nil, "", "exec", "life", "--", "bash", "-c", "exit 7"); r.code != 7 {
 		t.Errorf("exit code must pass through: got %d", r.code)
 	}
-	contains(t, must(t, berth(nil, "", "ls"), "ls").out, "life", "ls")
+	contains(t, must(t, berth(nil, "", "ps"), "ps").out, "life", "ps")
+	if q := must(t, berth(nil, "", "ps", "-q"), "ps -q").out; !strings.Contains(q, "life\n") || strings.Contains(q, "NAME") {
+		t.Errorf("ps -q prints the names alone: %q", q)
+	}
 	// hostUsers false and not privileged: the pod says so
 	kc, _ := kube.New(kubeCtx)
 	p, err := kc.CS.CoreV1().Pods("berth-"+principal).Get(context.Background(), "life", metav1.GetOptions{})
@@ -153,23 +156,25 @@ func fakeAWS(t *testing.T) []string {
 	return []string{"AWS_CONFIG_FILE=" + cfg, "AWS_PROFILE=", "AWS_ACCESS_KEY_ID=", "AWS_SECRET_ACCESS_KEY=", "AWS_SESSION_TOKEN="}
 }
 
-func TestAWSSourceOrderPreview(t *testing.T) {
+func TestInfoShowsWhichCredentialsALeaseGets(t *testing.T) {
 	env := fakeAWS(t)
-	r := berth(env, "", "aws", "--aws-profile", "fake")
-	contains(t, r.out, "would deliver: profile fake (--aws-profile)", "flag")
-	r = berth(append(env, "AWS_PROFILE=fake"), "", "aws")
+	r := berth(env, "", "info", "--aws-profile", "fake")
+	contains(t, r.out, "Credentials: a lease would get profile fake (--aws-profile)", "flag")
+	contains(t, r.out, "class ", "info says your class")
+	contains(t, r.out, "A lease ends ", "info says when a lease ends")
+	r = berth(append(env, "AWS_PROFILE=fake"), "", "info")
 	contains(t, r.out, "profile fake ($AWS_PROFILE)", "AWS_PROFILE")
-	r = berth(append(env, "AWS_PROFILE=static"), "", "aws")
-	if r.code == 0 || !strings.Contains(r.err, "long-lived static keys") {
+	r = berth(append(env, "AWS_PROFILE=static"), "", "info")
+	if !strings.Contains(r.err, "long-lived static keys") || !strings.Contains(r.out, "would get no AWS credentials") {
 		t.Errorf("a static profile must be refused: %+v", r)
 	}
-	r = berth(append(env, "AWS_PROFILE=static"), "", "aws", "--allow-static")
+	r = berth(append(env, "AWS_PROFILE=static"), "", "info", "--allow-static")
 	contains(t, r.out, "profile static", "allow-static")
-	r = berth(append(env, "AWS_ACCESS_KEY_ID=AKIAENV", "AWS_SECRET_ACCESS_KEY=x"), "", "aws")
-	if r.code == 0 || !strings.Contains(r.err, "long-lived key") {
+	r = berth(append(env, "AWS_ACCESS_KEY_ID=AKIAENV", "AWS_SECRET_ACCESS_KEY=x"), "", "info")
+	if !strings.Contains(r.err, "long-lived key") || !strings.Contains(r.out, "would get no AWS credentials") {
 		t.Errorf("static env keys must be refused: %+v", r)
 	}
-	r = berth(append(env, "AWS_ACCESS_KEY_ID=ASIAENV", "AWS_SECRET_ACCESS_KEY=x", "AWS_SESSION_TOKEN=t"), "", "aws")
+	r = berth(append(env, "AWS_ACCESS_KEY_ID=ASIAENV", "AWS_SECRET_ACCESS_KEY=x", "AWS_SESSION_TOKEN=t"), "", "info")
 	contains(t, r.err+r.out, "cannot be refreshed", "temporary env keys")
 }
 
@@ -183,7 +188,7 @@ func TestDelegation(t *testing.T) {
 	os.WriteFile(cfg, []byte(fmt.Sprintf("aws: { region: us-east-2 }\nenv:\n  - { name: FAKE_TOKEN }\n  - { name: STORED_ONLY }\nfiles:\n  - { src: %s, name: npmrc, env: NPM_CONFIG_USERCONFIG, link: ~/.npmrc }\n  - { src: %s }\n", npmrc, big)), 0o644)
 	r := must(t, berth(nil, "", "config", cfg), "config")
 	contains(t, r.err, "config stored", "config")
-	must(t, berth(nil, "stored-value", "secret", "set", "STORED_ONLY"), "secret set")
+	must(t, berth(nil, "stored-value", "secret", "create", "STORED_ONLY"), "secret create")
 
 	env := append(fakeAWS(t), "FAKE_TOKEN=shell-value-123")
 	r = must(t, berth(env, "", "up", "--tier", "4cores", "--name", "deleg", "--aws-profile", "fake"), "up with delegation")
@@ -199,7 +204,7 @@ func TestDelegation(t *testing.T) {
 	contains(t, r.out, "LINK=/run/berth/files/npmrc", "link")
 	contains(t, r.out, "HOMEHIT=0", "the token must not be written into the home")
 	// refresh while running, and the credentials Secret belongs to the pod
-	contains(t, must(t, berth(env, "", "refresh", "deleg"), "refresh").err, "refreshed, expires", "refresh")
+	contains(t, must(t, berth(env, "", "refresh", "deleg"), "refresh").err, "aws: refreshed, expires", "refresh")
 	kc, _ := kube.New(kubeCtx)
 	s, err := kc.CS.CoreV1().Secrets("berth-"+principal).Get(context.Background(), "creds-deleg", metav1.GetOptions{})
 	if err != nil || len(s.OwnerReferences) != 1 || s.OwnerReferences[0].Kind != "Pod" {
@@ -207,9 +212,9 @@ func TestDelegation(t *testing.T) {
 	}
 	// secrets: names only, delete
 	contains(t, must(t, berth(nil, "", "secret", "ls"), "secret ls").out, "STORED_ONLY", "secret ls")
-	must(t, berth(nil, "", "secret", "delete", "STORED_ONLY"), "secret delete")
-	if r := berth(nil, "", "secret", "delete", "STORED_ONLY"); r.code == 0 {
-		t.Error("deleting a missing secret must fail")
+	must(t, berth(nil, "", "secret", "rm", "STORED_ONLY"), "secret rm")
+	if r := berth(nil, "", "secret", "rm", "STORED_ONLY"); r.code == 0 {
+		t.Error("removing a missing secret must fail")
 	}
 }
 
@@ -265,12 +270,14 @@ func TestCopyAndRsync(t *testing.T) {
 
 func TestJobs(t *testing.T) {
 	up(t, "jobs")
-	r := must(t, berth(nil, "", "run", "jobs", "--keep", "5", "--", "bash", "-c", "echo hello; sleep 2; echo done; exit 7"), "run")
+	r := must(t, berth(nil, "", "exec", "-d", "jobs", "bash", "-c", "echo hello; sleep 2; echo done; exit 7"), "exec -d")
 	id := strings.TrimSpace(r.out)
 	if id != "1" {
 		t.Fatalf("job number %q", id)
 	}
-	contains(t, must(t, berth(nil, "", "jobs", "jobs"), "jobs").out, "running", "job listing")
+	top := must(t, berth(nil, "", "top", "jobs"), "top").out
+	contains(t, top, "JOB", "top header")
+	contains(t, top, "running", "top lists the running job")
 	lr := berth(nil, "", "logs", "-f", "jobs", id)
 	contains(t, lr.out, "hello", "logs -f")
 	contains(t, lr.out, "done", "logs -f")
@@ -280,31 +287,82 @@ func TestJobs(t *testing.T) {
 	if wr := berth(nil, "", "wait", "jobs", id); wr.code != 7 {
 		t.Errorf("wait exit code: %d", wr.code)
 	}
-	contains(t, must(t, berth(nil, "", "jobs", "jobs"), "jobs").out, "exited 7", "finished job")
+	if wr := berth(nil, "", "wait", "jobs"); wr.code != 7 {
+		t.Errorf("wait with no job takes the latest: %d", wr.code)
+	}
+	contains(t, must(t, berth(nil, "", "top", "jobs"), "top").out, "exited 7", "finished job")
+	contains(t, must(t, berth(nil, "", "logs", "jobs"), "logs").out, "hello", "logs with no job takes the latest")
+	if tail := must(t, berth(nil, "", "logs", "--tail", "1", "jobs", id), "logs --tail").out; strings.TrimSpace(tail) != "done" {
+		t.Errorf("--tail 1: %q", tail)
+	}
 	// kill
-	k := strings.TrimSpace(must(t, berth(nil, "", "run", "jobs", "--keep", "5", "--", "sleep", "300"), "run sleep").out)
+	k := strings.TrimSpace(must(t, berth(nil, "", "exec", "-d", "jobs", "sleep", "300"), "exec -d sleep").out)
 	must(t, berth(nil, "", "kill", "jobs", k), "kill")
-	contains(t, must(t, berth(nil, "", "jobs", "jobs"), "jobs").out, "exited 143", "killed job")
-	// -C and a missing command
-	c := strings.TrimSpace(must(t, berth(nil, "", "run", "jobs", "-C", "work", "--keep", "5", "--", "pwd"), "run -C").out)
+	contains(t, must(t, berth(nil, "", "top", "jobs"), "top").out, "exited 143", "killed job")
+	// -w, -e and a missing command
+	c := strings.TrimSpace(must(t, berth(nil, "", "exec", "-d", "-w", "work", "-e", "JOBVAR=jv", "jobs", "sh", "-c", "pwd; echo $JOBVAR"), "exec -d -w").out)
 	berth(nil, "", "wait", "jobs", c)
-	contains(t, berth(nil, "", "logs", "jobs", c).out, "/home/runner/work", "-C directory")
-	nc := strings.TrimSpace(must(t, berth(nil, "", "run", "jobs", "--keep", "5", "--", "nosuchcmd"), "run bad").out)
+	out := berth(nil, "", "logs", "jobs", c).out
+	contains(t, out, "/home/runner/work", "-w directory")
+	contains(t, out, "jv", "-e variable")
+	nc := strings.TrimSpace(must(t, berth(nil, "", "exec", "-d", "jobs", "nosuchcmd"), "exec -d bad").out)
 	if wr := berth(nil, "", "wait", "jobs", nc); wr.code != 127 {
 		t.Errorf("command not found must be 127: %d", wr.code)
 	}
 	if r := berth(nil, "", "logs", "jobs", "abc"); r.code == 0 {
 		t.Error("a non-numeric job must fail")
 	}
+	if r := berth(nil, "", "wait", "jobs", "99"); r.code == 0 {
+		t.Error("a job that does not exist must fail")
+	}
+}
+
+func TestExecDirectoryAndEnvironment(t *testing.T) {
+	up(t, "wd")
+	r := must(t, berth(nil, "", "exec", "-w", "/tmp", "-e", "ONE=1", "-e", "TWO", "wd", "sh", "-c", "pwd; echo one=$ONE two=$TWO"), "exec -w -e")
+	r2 := berth([]string{"TWO=from-laptop"}, "", "exec", "-w", "/tmp", "-e", "ONE=1", "-e", "TWO", "wd", "sh", "-c", "pwd; echo one=$ONE two=$TWO")
+	contains(t, r.out, "/tmp", "-w")
+	contains(t, r.out, "one=1 two=", "-e NAME=VALUE")
+	contains(t, r2.out, "two=from-laptop", "-e NAME takes the value from your environment")
+	if r := berth(nil, "", "exec", "-w", "/no/such/dir", "wd", "true"); r.code == 0 {
+		t.Error("a directory that does not exist must fail")
+	}
+	if r := berth(nil, "", "exec", "-e", "bad-name=1", "wd", "true"); r.code == 0 {
+		t.Error("a bad variable name must fail")
+	}
+}
+
+// -e values must not be visible in the process list, in a job's cmd file, or in berth top.
+func TestEnvValuesStayOutOfProcessListsAndJobFiles(t *testing.T) {
+	up(t, "sec")
+	// a foreground command that looks at the process list while it runs
+	r := must(t, berth(nil, "", "exec", "-e", "SECRET=topsecret-value-77", "sec", "sh", "-c", `echo seen=$SECRET; ps -eo args 2>/dev/null | grep -c "[t]opsecret-value-77"`), "exec -e")
+	contains(t, r.out, "seen=topsecret-value-77", "the command gets the value")
+	if !strings.Contains(r.out, "\n0\n") && !strings.HasSuffix(strings.TrimSpace(r.out), "0") {
+		t.Errorf("the value is in the process list:\n%s", r.out)
+	}
+	// a detached job: its cmd file and berth top must not hold it
+	id := strings.TrimSpace(must(t, berth(nil, "", "exec", "-d", "-e", "SECRET=topsecret-value-77", "sec", "sh", "-c", "sleep 20"), "exec -d -e").out)
+	top := must(t, berth(nil, "", "top", "sec"), "top").out
+	if strings.Contains(top, "topsecret-value-77") {
+		t.Errorf("berth top shows the value:\n%s", top)
+	}
+	r = must(t, berth(nil, "", "exec", "sec", "sh", "-c", "cat /tmp/berth-jobs/"+id+`/cmd; ps -eo args | grep -c "[t]opsecret-value-77"; ls /tmp/berth-env.* 2>&1 | head -1`), "inspect")
+	if strings.Contains(r.out, "topsecret-value-77") {
+		t.Errorf("the job's cmd file holds the value:\n%s", r.out)
+	}
+	contains(t, r.out, "0\n", "no process has the value in its arguments")
+	contains(t, r.out, "No such file", "the staged env file is gone once the command started")
+	berth(nil, "", "kill", "sec", id)
 }
 
 func TestAJobKeepsTheLeaseAlive(t *testing.T) {
 	// a very short grace: once no shell is attached, only the running job can keep this lease up
 	must(t, berth([]string{"BERTH_GRACE=5"}, "", "up", "--tier", "tiny", "--name", "alive", "--no-aws"), "up with grace 5s")
 	t.Cleanup(func() { berth(nil, "", "down", "alive") })
-	must(t, berth(nil, "", "run", "alive", "--keep", "2", "--", "sleep", "14"), "run")
+	must(t, berth(nil, "", "exec", "-d", "alive", "sleep", "14"), "exec -d")
 	time.Sleep(11 * time.Second)
-	if r := berth(nil, "", "ls"); !strings.Contains(r.out, "alive") || !strings.Contains(r.out, "Running") {
+	if r := berth(nil, "", "ps"); !strings.Contains(r.out, "alive") || !strings.Contains(r.out, "Running") {
 		t.Fatalf("the lease must still run while its job does: %s", r.out)
 	}
 }
@@ -325,20 +383,37 @@ func TestHomeRule(t *testing.T) {
 		t.Errorf("a busy home lease must refuse a second one: %+v", r)
 	}
 	<-done
+	// down -v asks before it deletes the home, and a "no" ends nothing
+	if r := berth(nil, "", "down", "-v", "h2"); r.code == 0 || !strings.Contains(r.err, "nothing was ended") || !strings.Contains(r.err, "persistent home") {
+		t.Errorf("down -v with no answer must refuse: %+v", r)
+	}
+	contains(t, must(t, berth(nil, "", "ps", "-q"), "ps -q").out, "h2", "h2 is still there after a refused down -v")
+	if r := berth(nil, "", "down", "-v", "-y", "h2"); r.code != 0 {
+		t.Fatalf("down -v -y: %+v", r)
+	}
+	kc, _ := kube.New(kubeCtx)
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := kc.CS.CoreV1().PersistentVolumeClaims("berth-"+principal).Get(context.Background(), "home", metav1.GetOptions{}); err != nil {
+			return
+		}
+		time.Sleep(2 * time.Second)
+	}
+	t.Error("down -v must delete the home volume")
 }
 
 func TestPolicyClassesAndTTL(t *testing.T) {
 	agent := principal + "agent"
-	berthAs(agent, nil, "", "limits") // creates the namespace
+	berthAs(agent, nil, "", "tier", "ls") // creates the namespace
 	kc, _ := kube.New(kubeCtx)
 	ns, _ := kc.CS.CoreV1().Namespaces().Get(context.Background(), "berth-"+agent, metav1.GetOptions{})
 	ns.Labels["berth/class"] = "agent"
 	if _, err := kc.CS.CoreV1().Namespaces().Update(context.Background(), ns, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	r := berthAs(agent, nil, "", "limits")
+	r := berthAs(agent, nil, "", "info")
 	contains(t, r.out, "class agent", "class")
-	contains(t, r.out, "NO", "tiny is not allowed for agents")
+	contains(t, berthAs(agent, nil, "", "tier", "ls", "--all").out, "no (not for class agent)", "tiny is not allowed for agents")
 	if r := berthAs(agent, nil, "", "up", "--tier", "tiny", "--name", "x", "--no-aws"); r.code == 0 || !strings.Contains(r.err, "not allowed for class 'agent'") {
 		t.Errorf("agents must be refused the tiny tier: %+v", r)
 	}
@@ -346,7 +421,7 @@ func TestPolicyClassesAndTTL(t *testing.T) {
 	r = berth([]string{"BERTH_TTL=20h"}, "", "up", "--tier", "tiny", "--name", "clamp", "--no-aws")
 	t.Cleanup(func() { berth(nil, "", "down", "clamp") })
 	contains(t, r.err, "above the max 12h", "clamp note")
-	contains(t, r.err, "ttl=12h", "clamped value")
+	contains(t, r.err, "12h at the latest", "clamped value")
 	berth(nil, "", "down", "clamp")
 	// the TTL ends a lease and is also the pod's activeDeadlineSeconds
 	time.Sleep(4 * time.Second)
@@ -387,12 +462,12 @@ func TestConfigAndPolicyCommands(t *testing.T) {
 	os.WriteFile(ed, []byte("#!/bin/sh\necho '# edited' >> \"$1\"\n"), 0o755)
 	contains(t, berth([]string{"VISUAL=" + ed}, "", "config", "edit").err, "config stored", "edit")
 	contains(t, berth([]string{"VISUAL=true"}, "", "config", "edit").err, "no changes", "no-op edit")
-	contains(t, berth(nil, "", "policy", "check").err, "checked", "policy check")
+	contains(t, berth(nil, "", "admin", "policy", "check").err, "checked", "policy check")
 }
 
 func TestShellWithATerminal(t *testing.T) {
 	up(t, "tty")
-	cmd := exec.Command(bin, "shell", "tty")
+	cmd := exec.Command(bin, "exec", "tty")
 	cmd.Env = append(os.Environ(), "BERTH_CONTEXT="+kubeCtx, "BERTH_USER="+principal, "BERTH_GRACE=90")
 	f, err := pty.Start(cmd)
 	if err != nil {
@@ -430,19 +505,26 @@ func TestNonKindContextIsRefusedUnlessNamed(t *testing.T) {
 	if err := os.WriteFile(kc, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	run := func(env ...string) string {
-		cmd := exec.Command(bin, "ls")
-		cmd.Env = append(os.Environ(), append([]string{"KUBECONFIG=" + kc, "BERTH_CONTEXT=", "BERTH_ALLOW_REMOTE="}, env...)...)
+	run := func(env []string, args ...string) string {
+		cmd := exec.Command(bin, append(append([]string{}, args...), "ps")...)
+		cmd.Env = append(os.Environ(), append([]string{"KUBECONFIG=" + kc, "BERTH_CONTEXT="}, env...)...)
 		out, _ := cmd.CombinedOutput()
 		return string(out)
 	}
-	if out := run(); !strings.Contains(out, "not a kind cluster") || !strings.Contains(out, "BERTH_CONTEXT=") {
-		t.Errorf("an implicit non-kind context must be refused, naming it and how to confirm: %s", out)
+	prod := "arn:aws:eks:us-east-2:1:cluster/production"
+	if out := run(nil); !strings.Contains(out, "not a kind cluster") || !strings.Contains(out, "--context") || !strings.Contains(out, "BERTH_CONTEXT") {
+		t.Errorf("an implicit non-kind context must be refused, naming it and how to name one: %s", out)
 	}
-	if out := run("BERTH_CONTEXT=arn:aws:eks:us-east-2:1:cluster/production"); strings.Contains(out, "not a kind cluster") {
-		t.Errorf("a context the person named must get past the check: %s", out)
+	if out := run([]string{"BERTH_CONTEXT=" + prod}); strings.Contains(out, "not a kind cluster") {
+		t.Errorf("a context named in BERTH_CONTEXT must get past the check: %s", out)
 	}
-	if out := run("BERTH_ALLOW_REMOTE=1"); strings.Contains(out, "not a kind cluster") {
-		t.Errorf("BERTH_ALLOW_REMOTE=1 must confirm the current context: %s", out)
+	if out := run(nil, "--context", prod); strings.Contains(out, "not a kind cluster") {
+		t.Errorf("a context named with --context must get past the check: %s", out)
+	}
+	if out := run(nil, "-c", prod); strings.Contains(out, "not a kind cluster") {
+		t.Errorf("a context named with -c must get past the check: %s", out)
+	}
+	if out := run([]string{"BERTH_ALLOW_REMOTE=1"}); !strings.Contains(out, "not a kind cluster") {
+		t.Errorf("BERTH_ALLOW_REMOTE is gone and must not confirm anything: %s", out)
 	}
 }

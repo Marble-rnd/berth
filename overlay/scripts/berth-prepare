@@ -21,7 +21,7 @@ fi
 echo "$name:2000:50000" > "$E/subuid"; echo "$name:2000:50000" > "$E/subgid"   # inside the pod's own 0..65535 range
 echo "$name" > "$E/user"
 # The snippet the main container mounts at /etc/profile.d/zz-berth.sh. A stock image's /etc/profile resets PATH (Debian, Ubuntu and Alpine all do),
-# so a login shell (berth shell, bash -lc, su -l) would lose docker and the other tools. Login shells source /etc/profile.d/*.sh after that reset, and
+# so a login shell (berth exec, bash -lc, su -l) would lose docker and the other tools. Login shells source /etc/profile.d/*.sh after that reset, and
 # zz- sorts last. It looks at which directories exist, so it is the same file for copy mode (/opt/berth) and volume mode (/opt/berth-ro/bundle).
 # Idempotent and POSIX sh. Keep it in step with the PATH berth-session builds.
 $BB cat > "$E/zz-berth.sh" <<'SNIPPET'
