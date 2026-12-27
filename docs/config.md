@@ -77,6 +77,8 @@ sync:
   `--only .claude` picks one entry by its `dst`, `--tar` skips rsync.
 - **Only the changes go over** with `berth sync` when your machine and the lease both have rsync (the lease has it by default: `berth tool ls`). Otherwise the
   folder is copied again with tar, which sends everything but writes the same result. The first copy at `berth up` always uses tar.
+- **Where it lands matters with `--home`.** The lease has a work volume at `~/work` (fresh for every lease) next to its home. A `dst` under `work/` is on the
+  work volume, so it is copied again for every lease and not kept; any other `dst` (`.claude`, `synced/vinny5`) is in the home, which `--home` keeps.
 - **It is a merge.** Files that are in the archive are written (replacing the lease's copy); files that exist only in the lease are never removed, so
   edits made inside a lease survive a later `berth sync`, and so does a persistent home (`--home`) between leases. Only `delete: true` removes files, and
   only when rsync does the copy. A single file replaces the file at `dst`.

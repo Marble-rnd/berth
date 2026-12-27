@@ -33,6 +33,8 @@ type Progress struct {
 	TTY    bool
 	Quiet  bool // BERTH_QUIET: say nothing
 	Now    func() time.Time
+	// After is how long a copy runs before it says anything (progressAfter; BERTH_PROGRESS_AFTER, a duration, overrides it: for tests of the real client).
+	After time.Duration
 
 	n       atomic.Int64
 	start   time.Time
@@ -45,7 +47,11 @@ func NewProgress(out io.Writer, prefix string, quiet bool) *Progress {
 	if f, ok := out.(*os.File); ok {
 		tty = term.IsTerminal(int(f.Fd()))
 	}
-	return &Progress{Out: out, Prefix: prefix, TTY: tty, Quiet: quiet, Now: time.Now}
+	after := progressAfter
+	if d, err := time.ParseDuration(os.Getenv("BERTH_PROGRESS_AFTER")); err == nil && d >= 0 {
+		after = d
+	}
+	return &Progress{Out: out, Prefix: prefix, TTY: tty, Quiet: quiet, Now: time.Now, After: after}
 }
 
 func (p *Progress) Write(b []byte) (int, error) { p.n.Add(int64(len(b))); return len(b), nil }
@@ -68,6 +74,9 @@ func (p *Progress) Start() (stop func()) {
 	if p.Now == nil {
 		p.Now = time.Now
 	}
+	if p.After == 0 && os.Getenv("BERTH_PROGRESS_AFTER") == "" {
+		p.After = progressAfter
+	}
 	p.start = p.Now()
 	done := make(chan struct{})
 	finished := make(chan struct{})
@@ -83,7 +92,7 @@ func (p *Progress) Start() (stop func()) {
 				if p.Quiet || !p.TTY {
 					continue
 				}
-				if d := p.Now().Sub(p.start); d >= progressAfter {
+				if d := p.Now().Sub(p.start); d >= p.After {
 					fmt.Fprintf(p.Out, "\r\x1b[K%s%s", p.Prefix, ProgressLine(p.Bytes(), d))
 					p.printed = true
 				}
@@ -100,7 +109,7 @@ func (p *Progress) Start() (stop func()) {
 		if p.printed {
 			fmt.Fprint(p.Out, "\r\x1b[K")
 		}
-		if d >= progressAfter {
+		if d >= p.After {
 			fmt.Fprintf(p.Out, "%s%s in %s\n", p.Prefix, ProgressLine(p.Bytes(), d), d.Round(time.Second))
 		}
 	}
