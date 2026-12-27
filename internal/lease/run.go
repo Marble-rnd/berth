@@ -36,16 +36,26 @@ func (m *Manager) RunNew(ctx context.Context, o RunOptions, in *os.File, out, er
 		return 1, err
 	}
 	if o.Detach {
-		id, err := m.RunJob(ctx, name, o.Dir, o.Keep, withEnv(o.Command, o.Env))
+		cmd, err := m.wrap(ctx, name, o.Command, o.Env, "")
+		if err == nil {
+			var id string
+			if id, err = m.RunJob(ctx, name, o.Dir, o.Keep, cmd); err == nil {
+				m.logf("job %s started in %s (berth logs -f %s)", id, name, name)
+				fmt.Fprintln(m.Out, name)
+				return 0, nil
+			}
+		}
 		if err != nil {
 			m.removeLease(context.WithoutCancel(ctx), name)
 			return 1, err
 		}
-		m.logf("job %s started in %s (berth logs -f %s)", id, name, name)
-		fmt.Fprintln(m.Out, name)
-		return 0, nil
 	}
-	code, err := m.Exec(ctx, name, WrapCommand(o.Command, o.Env, o.Dir), in, out, errw)
+	cmd, err := m.wrap(ctx, name, o.Command, o.Env, o.Dir)
+	if err != nil {
+		m.removeLease(context.WithoutCancel(ctx), name)
+		return 1, err
+	}
+	code, err := m.Exec(ctx, name, cmd, in, out, errw)
 	bg := context.WithoutCancel(ctx)
 	if o.Keep > 0 && err == nil {
 		// a detached sleep is a session, so the lease stays alive that long

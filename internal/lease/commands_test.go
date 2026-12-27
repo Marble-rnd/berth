@@ -3,6 +3,10 @@ package lease
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -56,18 +60,86 @@ func TestEnvPairs(t *testing.T) {
 	}
 }
 
-func TestWrapCommand(t *testing.T) {
+func TestWrapCommandCarriesNoValues(t *testing.T) {
 	cmd := []string{"make", "test"}
-	if got := WrapCommand(cmd, nil, ""); strings.Join(got, " ") != "make test" {
+	if got := WrapCommand(cmd, "", ""); strings.Join(got, " ") != "make test" {
 		t.Errorf("nothing to add leaves the command: %v", got)
 	}
-	got := WrapCommand(cmd, []string{"A=1"}, "work/app")
-	if got[0] != "sh" || got[3] != "_" || got[4] != "work/app" || got[5] != "A=1" || strings.Join(got[6:], " ") != "make test" {
+	got := WrapCommand(cmd, "/tmp/berth-env.abc123", "work/app")
+	if got[0] != "sh" || got[3] != "_" || got[4] != "/tmp/berth-env.abc123" || got[5] != "work/app" || strings.Join(got[6:], " ") != "make test" {
 		t.Errorf("wrapped: %v", got)
 	}
-	got = WrapCommand(nil, nil, "work")
-	if got[4] != "work" || got[5] != "sh" || !strings.Contains(strings.Join(got, " "), "bash -l") {
+	got = WrapCommand(nil, "", "work")
+	if got[5] != "work" || got[6] != "sh" || !strings.Contains(strings.Join(got, " "), "bash -l") {
 		t.Errorf("no command with a directory opens a login shell there: %v", got)
+	}
+}
+
+func TestEnvValuesNeverReachAnArgumentList(t *testing.T) {
+	pairs := []string{"TOKEN=s3cret value", "Q=it's \"x\"", "NL=a\nb$HOME`id`"}
+	argv := strings.Join(WrapCommand([]string{"cmd"}, "/tmp/berth-env.x", "d"), "\x00") + stageScript + wrapScript
+	for _, leak := range []string{"s3cret", "it's", "NL="} {
+		if strings.Contains(argv, leak) {
+			t.Errorf("%q must not be in any argument", leak)
+		}
+	}
+	got := exportLines(pairs)
+	want := "export TOKEN='s3cret value'\nexport Q='it'\\''s \"x\"'\nexport NL='a\nb$HOME`id`'\n"
+	if got != want {
+		t.Errorf("exportLines:\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestExportLinesSurviveTheShell(t *testing.T) {
+	vals := []string{"plain", "with space", "it's", "\"dq\"", "multi\nline", "$HOME `id` $(id) \\ *", ""}
+	var pairs []string
+	for i, v := range vals {
+		pairs = append(pairs, fmt.Sprintf("V%d=%s", i, v))
+	}
+	script := exportLines(pairs)
+	for i := range vals {
+		script += fmt.Sprintf("printf %%s \"$V%d\" > out%d\n", i, i)
+	}
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "env.sh"), []byte(script), 0o600)
+	c := exec.Command("sh", "-c", ". ./env.sh")
+	c.Dir = dir
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	for i, v := range vals {
+		b, _ := os.ReadFile(filepath.Join(dir, fmt.Sprintf("out%d", i)))
+		if string(b) != v {
+			t.Errorf("value %d: got %q want %q", i, b, v)
+		}
+	}
+}
+
+func TestWrapScriptSourcesAndRemovesTheFile(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "env")
+	os.WriteFile(f, []byte(exportLines([]string{"A=1 2"})), 0o600)
+	out, err := exec.Command("sh", "-c", wrapScript, "_", f, dir, "sh", "-c", "echo $A").CombinedOutput()
+	if err != nil || string(out) != "1 2\n" {
+		t.Fatalf("%v %q", err, out)
+	}
+	if _, err := os.Stat(f); err == nil {
+		t.Error("the env file must be removed once sourced")
+	}
+	os.WriteFile(f, []byte(exportLines([]string{"A=1"})), 0o600)
+	if err := exec.Command("sh", "-c", wrapScript, "_", f, dir, "/no/such/command").Run(); err == nil {
+		t.Error("a command that cannot start fails")
+	}
+	if _, err := os.Stat(f); err == nil {
+		t.Error("the env file must be removed also when the command fails to start")
+	}
+}
+
+func TestEnvPairsRejectsBadNames(t *testing.T) {
+	for _, bad := range []string{"1A=x", "A-B=x", "A B=x", "=x", "A;rm=x"} {
+		if _, err := EnvPairs([]string{bad}, func(string) string { return "" }); err == nil {
+			t.Errorf("%q must be refused", bad)
+		}
 	}
 }
 

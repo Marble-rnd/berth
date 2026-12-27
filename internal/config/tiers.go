@@ -68,7 +68,7 @@ func (p *Policy) Tier(name string) (TierDef, bool) {
 	return d, true
 }
 
-// TierNames lists the tiers, smallest first (by CPU, then memory, then name), so `berth limits` reads the same way every time.
+// TierNames lists the tiers, smallest first (by CPU, then memory, then name), so `berth tier ls` reads the same way every time.
 func (p *Policy) TierNames() []string {
 	var names []string
 	if p == nil || len(p.Tiers) == 0 {

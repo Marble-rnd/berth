@@ -141,7 +141,7 @@ func LintDelegation(raw []byte) []string {
 		}
 		for _, bad := range []string{"/.aws", "/.kube"} {
 			if strings.HasPrefix(src, "~"+bad) || strings.Contains(src, bad+"/") {
-				w = append(w, fmt.Sprintf("files: %s: AWS and kube access is delivered by berth itself (see berth aws, kube.eks)", src))
+				w = append(w, fmt.Sprintf("files: %s: AWS and kube access is delivered by berth itself (see berth info, kube.eks)", src))
 			}
 		}
 		if strings.HasPrefix(src, "~/.ssh") || strings.Contains(src, "/.ssh/") {
