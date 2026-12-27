@@ -8,10 +8,14 @@ if [ -n "${TOOLSET:-}" ]; then
   toolvol="  - {name: toolbox, image: {reference: ${TOOLBOX:-berth-toolbox:dev}, pullPolicy: IfNotPresent}}"
   for t in ${TOOLSET//,/ }; do toolmounts="$toolmounts    - {name: toolbox, mountPath: /opt/berth-tools/$t, subPath: tools/$t, readOnly: true}"$'\n'; done
 fi
+# the login shell the person chose (SHELLCHOICE: bash, zsh or sh), and the tools: berth-prepare takes both as literal env, admission checks they equal the annotations
+annos=""; prepenv=""
+[ -n "${TOOLSET:-}" ] && { annos="berth/tools: \"$TOOLSET\""; prepenv="{name: BERTH_TOOLS, value: \"$TOOLSET\"}"; }
+[ -n "${SHELLCHOICE:-}" ] && { annos="${annos:+$annos, }berth/shell: \"$SHELLCHOICE\""; prepenv="${prepenv:+$prepenv, }{name: BERTH_SHELL, value: \"$SHELLCHOICE\"}"; }
 cat <<Y
 apiVersion: v1
 kind: Pod
-metadata: {name: $name, namespace: $ns, labels: {app: berth-overlay-test}$( [ -n "${TOOLSET:-}" ] && echo ", annotations: {berth/tools: \"$TOOLSET\"}" )}
+metadata: {name: $name, namespace: $ns, labels: {app: berth-overlay-test}$( [ -n "$annos" ] && echo ", annotations: {$annos}" )}
 spec:
   hostUsers: false
 $( [ -n "${NODESELECTOR:-}" ] && echo "  nodeSelector: $NODESELECTOR" )
@@ -31,6 +35,7 @@ $( [ -n "${NODESELECTOR:-}" ] && echo "  nodeSelector: $NODESELECTOR" )
     image: $image
     imagePullPolicy: IfNotPresent
     command: [/opt/berth/libexec/busybox, sh, /opt/berth/libexec/berth-prepare]
+$( [ -n "$prepenv" ] && echo "    env: [$prepenv]" )
     securityContext: {runAsUser: 0}
     volumeMounts:
     - {name: berth, mountPath: /opt/berth, readOnly: true}

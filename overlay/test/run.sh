@@ -45,6 +45,41 @@ run_one() { # name image sudo mode
 
 for mode in $MODES; do for e in $IMAGES; do run_one "${e%%=*}-$mode" "${e#*=}" 0 "$mode"; done; done
 for n in $TOOL_CASES; do TOOLSET=${TOOLSET:-git,curl,ssh,rsync,jq,yq,nvm,uv,bash,zsh,micro,nano,vim} run_one "$n-volume-tools" "$(image_of "$n")" 0 volume; done
+# The login shell (docs/overlay.md): SHELL_CASES entries are "name:image:TOOLSET:CHOICE:PASSWD_RE:ZERO_RE[:NOTE_RE]", volume mode. TOOLSET and CHOICE may be empty.
+# The pod is checked for the passwd entry berth-prepare wrote and for the shell berth-session opens on a pty; no Docker suite runs in these.
+shell_one() { # name image toolset choice passwd_re zero_re [note_re]
+  local n=$1 img=$2 ts=$3 ch=$4 t0 i out rc
+  echo "################ $n ($img, tools=${ts:-none}, shell=${ch:-default})"
+  TOOLSET=$ts SHELLCHOICE=$ch MODE=volume ./mkpod.sh "$n" "$img" 0 | $K apply -f - >/dev/null || { echo "FAIL  could not create the pod"; failed=$((failed+1)); total=$((total+1)); return; }
+  for i in $(seq "${WAIT:-240}"); do
+    $K exec "$n" -c main -- /opt/berth/libexec/busybox test -e /tmp/berth-ready 2>/dev/null && break
+    [ "$($K get pod "$n" -o jsonpath='{.status.phase}' 2>/dev/null)" = Failed ] && break
+    sleep 1
+  done
+  if ! $K exec "$n" -c main -- /opt/berth/libexec/busybox test -e /tmp/berth-ready 2>/dev/null; then
+    echo "FAIL  the lease never became ready"; $K logs "$n" -c berth-prepare 2>&1 | tail -4; failed=$((failed+1)); total=$((total+1)); return
+  fi
+  out=$(TOOLSET=$ts ./shell-test.sh "$n" "$5" "$6" "${7:-}"); rc=$?
+  echo "$out"
+  total=$((total+$(printf '%s\n' "$out" | grep -c '^\(PASS\|FAIL\)'))); failed=$((failed+rc))
+  $K delete pod "$n" --wait=false >/dev/null 2>&1
+}
+ALL=git,curl,ssh,rsync,jq,yq,nvm,uv,bash,zsh,micro,nano,vim
+SHELL_CASES=${SHELL_CASES-"\
+deb13:deb13:::^/bin/bash$:^bash$ \
+deb13:deb13:$ALL::^/bin/bash$:^bash$ \
+deb13:deb13:$ALL:zsh:^/opt/berth-tools/zsh/bin/zsh$:^zsh$ \
+deb13:deb13:$ALL:sh:^/bin/sh$:^(sh|dash)$ \
+alp322:alp322:::^/bin/sh$:^(ash|sh)$ \
+alp322:alp322:git,bash::^/opt/berth-tools/bash/bin/bash$:^bash$ \
+alp322:alp322:$ALL:zsh:^/opt/berth-tools/zsh/bin/zsh$:^zsh$ \
+alp322:alp322:git:zsh:^/bin/sh$:^(ash|sh)$:the.shell.zsh.you.asked.for.is.not.in.this.lease \
+ubu24:ubu24:$ALL:zsh:^/opt/berth-tools/zsh/bin/zsh$:^zsh$"}
+_k=0
+for c in $SHELL_CASES; do
+  IFS=: read -r _nm _img _ts _ch _pw _z _note <<<"$c"; _k=$((_k+1))
+  shell_one "sh$_k-$_nm-${_ch:-default}" "$(image_of "$_img")" "$_ts" "$_ch" "$_pw" "$_z" "$_note"
+done
 for c in $SUDO_CASES; do run_one "${c%%:*}-${c##*:}-sudo" "$(image_of "${c%%:*}")" 1 "${c##*:}"; done
 echo
 echo "$((total-failed)) passed, $failed failed (of $total checks)"

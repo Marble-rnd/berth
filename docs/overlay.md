@@ -16,7 +16,7 @@ Everything is static. Sizes are for amd64; the arm64 image has the same files.
 
 - `docker`: the Docker CLI (29.9)
 - `sudo`: a 46 KB program that works only if the lease was allowed it (see Sudo)
-- `berth-session`: what `berth exec` runs: registers the session, sets the PATH, starts your command or a login shell
+- `berth-session`: what `berth exec` runs: registers the session, sets the PATH, starts your command or, with none, the lease user's login shell (the passwd shell berth-prepare wrote)
 
 `/bundle/libexec` is for the daemon and the init containers, and is **not** on a person's PATH, so none of these names can shadow a tool of your image:
 
@@ -104,7 +104,7 @@ in the delegation config need the `aws` CLI and `yq`, which the overlay does not
 ## What an image must provide
 
 A Linux userland with a C library of any kind: that is all. Not needed: a shell (the scripts run on the bundled busybox), `useradd`, `sudo`, `ip`,
-`iptables`, a CA bundle, a `passwd` or `group` file (a missing one is created). A login shell for a person is `bash` if the image has it, else `sh`.
+`iptables`, a CA bundle, a `passwd` or `group` file (a missing one is created). A login shell for a person is what the passwd entry says: `bash` when the lease has one, else `sh`, or the shell the person chose (`shell:`, `--shell`: see [toolbox](toolbox.md#choosing-your-shell)).
 Not supported yet: a read-only root filesystem that stops `berth-prepare` writing the home skeleton, and images whose files `berth-prepare` cannot read as root.
 
 ## Sudo
@@ -158,7 +158,8 @@ The environment and the mounts are pinned too, because `berth-overlay` is the on
 runs as root in the person's image:
 
 - **No `envFrom` in any container** (admission cannot see which keys a ConfigMap or Secret would inject). `berth-overlay` takes exactly two literal variables,
-  `BERTH_SUDO` (`0` or `1`) and `BERTH_MODE`, and `berth-prepare` only `BERTH_LINKS` and `BERTH_WORKDIR`, never from `valueFrom`; no other container may set
+  `BERTH_SUDO` (`0` or `1`) and `BERTH_MODE`, and `berth-prepare` only `BERTH_LINKS`, `BERTH_WORKDIR`, `BERTH_SHELL` (bash, zsh or sh, equal to the `berth/shell` annotation) and
+  `BERTH_TOOLS` (equal to the `berth/tools` annotation), never from `valueFrom`; no other container may set
   `BERTH_SUDO` at all.
 - **Sudo fails closed.** It counts as asked unless `BERTH_SUDO` is an explicit literal `0` on `berth-overlay`: a missing value, a `valueFrom`, or the
   `berth/sudo` annotation all mean "asked", so the class check cannot be skipped by hiding the request.

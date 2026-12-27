@@ -26,7 +26,7 @@ $ berth exec work uv python install 3.12
 | `jq`, `yq` | jq 1.8, yq 4.55 | |
 | `nvm` | nvm 0.42 | needs `curl` (added with it). Versions live in your home: `$HOME/.nvm` |
 | `uv` | uv 0.14 (`uv`, `uvx`) | Python versions, venvs and packages, in your home |
-| `bash` | bash 5.2 | the shell; `berth exec LEASE` opens it (`bash -l`) when the lease has it. See [Shells and editors](#shells-and-editors) |
+| `bash` | bash 5.2 | a shell; `berth exec LEASE` opens it (`bash -l`) when the lease has it and you chose no other. See [Shells and editors](#shells-and-editors) |
 | `zsh` | zsh 5.9 | with its modules and functions (completion, prompts). A home with no `~/.zshrc` gets a minimal one, without the new-user questions |
 | `micro` | micro 2.0 | a small editor with familiar keys: Ctrl-S saves, Ctrl-Q quits |
 | `nano` | nano 8.4 | with its syntax files |
@@ -99,20 +99,37 @@ about 40 MB).
   carry a small terminfo directory (`xterm`, `xterm-256color`, `screen`, `tmux`, `tmux-256color`, `linux`, `vt100`, `rxvt`, `alacritty`, `kitty`, `foot`, `wezterm` and a few more)
   and their wrappers add it to `TERMINFO_DIRS` after the image's own directories. A terminal that is in none of those still needs the image's database
   (`ncurses-term` on Debian). `micro` needs none.
-- **bash.** `berth exec LEASE` with no command opens a login shell: `bash -l` when there is a bash (the toolbox's or the image's), else `sh -l`. Login shells read `/etc/profile`
-  and so berth's profile snippet. Berth itself never needs bash in a lease: its scripts (jobs, `cp`, the banner) are POSIX `sh`, which every image has.
+- **bash.** The default login shell: `berth exec LEASE` with no command opens `bash -l` when the lease has a bash (the image's, else the toolbox's), else `sh -l`
+  (see [Choosing your shell](#choosing-your-shell) to change it). Login shells read `/etc/profile` and so berth's profile snippet. Berth itself never needs bash in a
+  lease: its scripts (jobs, `cp`, the banner) are POSIX `sh`, which every image has.
 - **zsh.** The binary finds its modules and functions through `module_path` and `fpath`, which zsh cannot take from the environment, so its wrapper starts it with `ZDOTDIR`
   pointing at a small startup shim in the tool. The shim sets the two paths, runs berth's profile snippet in a login shell, puts `ZDOTDIR` back to *your* directory
   (your own `ZDOTDIR`, else your home) and runs your `.zshenv`; after that zsh reads your startup files as usual. **If you have none** (no `.zshenv`, `.zprofile`, `.zshrc` or `.zlogin`), zsh would
   ask its new-user questions; it gets a minimal `.zshrc` from the tool instead (history in `~/.zsh_history`, emacs keys, completion, a short prompt), until you create your own.
   A zsh run with `-f` (no startup files at all) cannot load its modules. `zsh -l` is the usual way to start it: `berth exec LEASE zsh -l`.
-- **Making bash or zsh your shell.** A lease user's login shell comes from the image's `/etc/passwd`, which a lease user cannot change. Run `berth exec LEASE bash -l` or
-  `berth exec LEASE zsh -l`, or put `exec zsh -l` at the end of `~/.profile` (a login `sh` then hands over to zsh).
+- **Making zsh your shell.** Put `shell: zsh` in `berth config`, or start the lease with `berth up IMAGE --shell zsh`. See below.
 - **EDITOR.** Login shells set `EDITOR` to the first of `nano`, `micro`, `vim` that the lease has, if it is not set already, so `git commit` and `crontab -e` have an editor.
   Set your own in `~/.profile` (it wins), or leave out the ones you do not want with `--tools`.
 - **nano** reads `/etc/nanorc` and `~/.nanorc`; a lease image has no `/etc/nanorc`, so the tool's wrapper passes its own rc file (nano's defaults plus the syntax files) unless you have a
   `~/.nanorc` or `~/.config/nano/nanorc` (add `include "/opt/berth-tools/nano/share/nano/*.nanorc"` to yours). **vim** gets `VIM` and `VIMRUNTIME` from its wrapper; with no `~/.vimrc` it
   loads vim's `defaults.vim` (syntax on, file-type detection). **micro** keeps its settings in `~/.config/micro`; truecolor is off unless you set `MICRO_TRUECOLOR=1`.
+
+## Choosing your shell
+
+`berth exec LEASE` with no command opens the login shell of the lease user, the program named in that user's `/etc/passwd` entry. `berth-prepare` writes the entry when the
+lease starts, so a lease has one answer and everything that reads the entry agrees (`su`, `sudo -i`, tmux). By default it is **bash when the lease has one, else sh**.
+You can ask for a different one by name, `bash`, `zsh` or `sh` (never a path):
+
+| where | how | wins over |
+|---|---|---|
+| one lease | `berth up IMAGE --shell zsh` (also `berth run`) | everything below |
+| your shell session | `export BERTH_SHELL=zsh` | the config |
+| every lease | `shell: zsh` in `berth config edit` | the default |
+
+`berth info` says which shell a lease started now would give you. The program is looked for in the image first (`/bin`, `/usr/bin`, `/usr/local/bin`), then in the toolbox when the
+lease has that tool, so zsh on a bare Debian or Alpine needs the `zsh` tool, which is on by default (`--tools none` or `-zsh` turns it off). **When the lease has no such shell** (say
+`--shell zsh --tools none` on Alpine), `berth up` tells you where zsh would have come from, the lease opens its default shell, and a login shell prints one line saying so.
+Only a login shell is changed: `berth exec LEASE CMD` runs `CMD` as you typed it, and `berth exec LEASE zsh -l` still starts zsh whatever the choice.
 
 ## Policy
 

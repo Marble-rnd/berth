@@ -18,6 +18,7 @@ files:                          # laptop files, delivered read-only to /run/bert
   - { src: ~/.npmrc, env: NPM_CONFIG_USERCONFIG, link: ~/.npmrc }
 lease:                          # ask for less than the policy maximum, never more
   ttl: 4h
+shell: zsh                      # the login shell berth exec opens: bash, zsh or sh (default: bash when the lease has it, else sh)
 ```
 
 ## Sending it again: `berth refresh`
@@ -45,6 +46,13 @@ to the file name without its leading dot). `env` names a variable that points at
 symlink in the lease's home, for tools that ignore the variable; a real file already there is never replaced, and a link berth made earlier is
 removed when it is no longer in the config. Files over 256 KiB are skipped. Paths under `~/.aws`, `~/.kube` and `~/.ssh` get a warning.
 
+## `shell`
+
+The login shell that `berth exec LEASE` opens when you give no command: `bash`, `zsh` or `sh`, a name and never a path. Without it, a lease gives you bash when it has one,
+else sh. `berth up --shell NAME` (or `berth run --shell NAME`) chooses for one lease and wins; then comes the environment variable `BERTH_SHELL`; then this setting. A name
+berth does not know is refused when it comes from the flag or the variable, and is only a warning here (the config is stored either way). A shell the lease does not have, such
+as zsh with `--tools none` on a bare Alpine, falls back to the default and says so in the shell. See [toolbox](toolbox.md#choosing-your-shell).
+
 ## `lease`
 
 `grace`, `idle` and `ttl` as `30`, `30s`, `5m` or `8h`. The environment variables `BERTH_GRACE`, `BERTH_IDLE` and `BERTH_TTL` win over the config.
@@ -52,7 +60,7 @@ A value above the policy maximum is clamped, with a note.
 
 ## Environment variables of the client
 
-`BERTH_CONTEXT` (kubeconfig context), `BERTH_USER` (the principal; default `$USER`), `BERTH_WORKDIR` (default
+`BERTH_CONTEXT` (kubeconfig context), `BERTH_SHELL` (the login shell, like `shell:`), `BERTH_USER` (the principal; default `$USER`), `BERTH_WORKDIR` (default
 `/home/runner/work`; must be under `/home/runner`), `BERTH_WORK_SIZE`, `BERTH_HOME_SIZE`, `BERTH_HOME_SC`, `BERTH_HOME_ACCESS`,
 `BERTH_HOST_GATEWAY`, `BERTH_JOB_KEEP`, `BERTH_QUIET`, and `BERTH_MAX_PODS`, `BERTH_MAX_CPU`, `BERTH_MAX_MEM`,
 `BERTH_MAX_STORAGE` (quota used when the policy sets none).

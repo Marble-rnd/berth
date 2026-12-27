@@ -278,6 +278,13 @@ opod() { # tier ns sudo(0|1)
   local cpu=1 mem=1Gi; [ "$tier" = 4cores ] && { cpu=3; mem=4Gi; }
   local annos=""; [ "$anno" = 1 ] && annos='berth/sudo: "true"'
   [ -n "${X_TOOLS:-}" ] && annos="${annos:+$annos, }berth/tools: \"${X_TOOLSANNO:-$X_TOOLS}\""
+  [ -n "${X_SHELL:-}" ] && annos="${annos:+$annos, }berth/shell: \"$X_SHELL\""
+  # berth-prepare takes the tools and the shell as literal env (it cannot read the pod's annotations); the client sets them equal to the annotations.
+  # X_PREPTOOLS / X_SHELLENV override them to test a mismatch ("-" leaves one out).
+  local ptools=${X_PREPTOOLS-${X_TOOLSANNO:-${X_TOOLS:-}}} pshell=${X_SHELLENV-${X_SHELL:-}}
+  local prepenv="{name: BERTH_LINKS, value: \"\"}, {name: BERTH_WORKDIR, value: /home/runner/work}"
+  [ -n "$ptools" ] && [ "$ptools" != - ] && prepenv="$prepenv, {name: BERTH_TOOLS, value: \"$ptools\"}"
+  [ -n "$pshell" ] && [ "$pshell" != - ] && prepenv="$prepenv, {name: BERTH_SHELL, value: \"$pshell\"}"
   local an=""; [ -n "$annos" ] && an=", annotations: {$annos}"
   local toolmounts="" toolvol="" t
   if [ -n "${X_TOOLS:-}" ]; then
@@ -304,7 +311,7 @@ ${X_OVENVFROM:+    envFrom: $X_OVENVFROM}
   - name: berth-prepare
     image: $IMAGE
     command: [/opt/berth/libexec/busybox, sh, /opt/berth/libexec/berth-prepare]
-    env: ${X_PREPENV:-"[{name: BERTH_LINKS, value: \"\"}, {name: BERTH_WORKDIR, value: /home/runner/work}]"}
+    env: ${X_PREPENV:-"[$prepenv]"}
     volumeMounts:
     - {name: berth, mountPath: /opt/berth, readOnly: true}
     - {name: etc-overlay, mountPath: /etc-overlay}
@@ -414,6 +421,21 @@ X_TOOLS=git X_VOLS='  - {name: evil, emptyDir: {}}' X_MAINMOUNTS='    - {name: e
 X_TOOLS=git X_EXTRAINIT= opod tiny berth-ann 0 | sed '/name: berth-prepare/,/resources: {limits: {cpu: 500m/ s#- {name: work, mountPath: /home/runner/work}#- {name: work, mountPath: /home/runner/work}\n    - {name: toolbox, mountPath: /opt/berth-tools/git, subPath: tools/git, readOnly: true}#' | denies_with "berth-prepare mounts only what the client gives it" "${ANN[@]}"; check "refused by admission (berth-prepare mounts): the toolbox given to an init container" ok ${PIPESTATUS[2]}
 X_TOOLS=git X_VOLS='' opod tiny berth-ann 0 | sed 's#- {name: toolbox, image: {reference: [^,]*, pullPolicy: IfNotPresent}}#- {name: toolbox, emptyDir: {}}#' | denies_with "the toolbox volume is an image volume" "${ANN[@]}"; check "refused by admission (image volume): the toolbox volume as an emptyDir" ok ${PIPESTATUS[2]}
 X_VOLS='  - {name: evil, emptyDir: {}}' X_MAINMOUNTS='    - {name: evil, mountPath: /opt/berth-tools/git}' opod tiny berth-ann 0 | denies_with "nothing may be mounted at /opt/berth-tools except" "${ANN[@]}"; check "refused by admission (/opt/berth-tools): a fake tool from an emptyDir" ok ${PIPESTATUS[1]}
+
+echo "== the login shell: a name from a short list, in the annotation and in berth-prepare's env, and the two agree"
+X_SHELL=sh opod tiny berth-ann 0 | admit "${ANN[@]}"; check "shell: a lease that asks for sh is admitted" ok ${PIPESTATUS[1]}
+X_SHELL=bash opod tiny berth-ann 0 | admit "${ANN[@]}"; check "shell: a lease that asks for bash (the image's) is admitted" ok ${PIPESTATUS[1]}
+X_TOOLS=git,zsh X_SHELL=zsh opod tiny berth-ann 0 | admit "${ANN[@]}"; check "shell: a lease with the zsh tool that asks for zsh is admitted" ok ${PIPESTATUS[1]}
+X_SHELL=fish opod tiny berth-ann 0 | denies_with "the berth/shell annotation must be one of bash, zsh or sh" "${ANN[@]}"; check "refused by admission (unknown shell): fish is not on the list" ok ${PIPESTATUS[1]}
+X_SHELL=/bin/zsh opod tiny berth-ann 0 | denies_with "the berth/shell annotation must be one of bash, zsh or sh" "${ANN[@]}"; check "refused by admission (a path is not a shell name): /bin/zsh" ok ${PIPESTATUS[1]}
+X_SHELLENV=fish opod tiny berth-ann 0 | denies_with "BERTH_SHELL must be one of bash, zsh or sh" "${ANN[@]}"; check "refused by admission (unknown shell in berth-prepare's env): fish" ok ${PIPESTATUS[1]}
+X_SHELL=zsh X_SHELLENV=bash opod tiny berth-ann 0 | denies_with "BERTH_SHELL must equal the berth/shell annotation" "${ANN[@]}"; check "refused by admission (the env and the annotation differ): zsh against bash" ok ${PIPESTATUS[1]}
+X_SHELLENV=zsh opod tiny berth-ann 0 | denies_with "BERTH_SHELL must equal the berth/shell annotation" "${ANN[@]}"; check "refused by admission (env without the annotation): a hidden shell choice" ok ${PIPESTATUS[1]}
+X_SHELL=zsh X_SHELLENV=- opod tiny berth-ann 0 | denies_with "BERTH_SHELL must equal the berth/shell annotation" "${ANN[@]}"; check "refused by admission (annotation without the env): berth-prepare would not see it" ok ${PIPESTATUS[1]}
+X_TOOLS=git X_PREPTOOLS=git,uv opod tiny berth-ann 0 | denies_with "BERTH_TOOLS must equal the berth/tools annotation" "${ANN[@]}"; check "refused by admission (berth-prepare's tools differ from the annotation)" ok ${PIPESTATUS[1]}
+X_PREPTOOLS=git opod tiny berth-ann 0 | denies_with "BERTH_TOOLS must equal the berth/tools annotation" "${ANN[@]}"; check "refused by admission (berth-prepare's tools without the annotation)" ok ${PIPESTATUS[1]}
+X_PREPENV='[{name: BERTH_LINKS, value: ""}, {name: BERTH_SHELLS, value: zsh}]' opod tiny berth-ann 0 | denies_with "berth-prepare takes only BERTH_LINKS" "${ANN[@]}"; check "refused by admission (berth-prepare takes only its four variables): BERTH_SHELLS" ok ${PIPESTATUS[1]}
+X_MAINENV='[{name: BERTH_SHELL, value: zsh}]' opod tiny berth-ann 0 | admit "${ANN[@]}"; check "shell: BERTH_SHELL in the main container is just a variable of the person's (admitted; only berth-prepare reads it)" ok ${PIPESTATUS[1]}
 
 echo; [ "$fails" -eq 0 ] && echo "all checks passed" || echo "$fails check(s) FAILED"
 exit "$fails"
