@@ -199,6 +199,11 @@ func (m *Manager) CopyTo(ctx context.Context, lease, src, rpath string, excludes
 	if _, err := os.Lstat(src); err != nil {
 		return fmt.Errorf("%s: no such file", src)
 	}
+	// "." and ".." have no name of their own: the archive and the lease-side move need the real folder name
+	src, err := filepath.Abs(src)
+	if err != nil {
+		return err
+	}
 	pr, pw := io.Pipe()
 	go func() { pw.CloseWithError(tarx.Pack(pw, src, excludes)) }()
 	code, err := m.KC.Exec(ctx, kube.ExecOptions{

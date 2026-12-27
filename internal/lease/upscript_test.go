@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/Marble-rnd/berth/internal/tarx"
 )
 
 // runUp runs the lease-side upload script on this machine with the given tar stream on stdin.
@@ -44,6 +46,42 @@ func TestUploadCreatesTheMissingDestination(t *testing.T) {
 	}
 	if b, err := os.ReadFile(filepath.Join(dst, "a.txt")); err != nil || string(b) != "x" {
 		t.Fatalf("file not in the new destination: %v %q", err, b)
+	}
+}
+
+// berth cp . LEASE:path: the source "." must be sent under the folder's real name (CopyTo resolves it with filepath.Abs before packing).
+func TestUploadOfTheCurrentDirectory(t *testing.T) {
+	parent := t.TempDir()
+	proj := filepath.Join(parent, "proj")
+	if err := os.MkdirAll(filepath.Join(proj, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(proj, "sub", "a.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(proj)
+	abs, err := filepath.Abs(".")
+	if err != nil || filepath.Base(abs) != "proj" {
+		t.Fatalf("Abs(.) = %q, %v", abs, err)
+	}
+	var buf bytes.Buffer
+	if err := tarx.Pack(&buf, abs, nil); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(t.TempDir(), "work", "proj")
+	if out, err := runUp(t, bytes.NewReader(buf.Bytes()), dst, filepath.Base(abs)); err != nil {
+		t.Fatalf("upload of . failed: %v\n%s", err, out)
+	}
+	if b, err := os.ReadFile(filepath.Join(dst, "sub", "a.txt")); err != nil || string(b) != "x" {
+		t.Fatalf("file missing after copying the current directory: %v %q", err, b)
+	}
+	// and the unresolved form is what failed for the user: base "." cannot be moved
+	var raw bytes.Buffer
+	if err := tarx.Pack(&raw, ".", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runUp(t, bytes.NewReader(raw.Bytes()), filepath.Join(t.TempDir(), "w", "proj"), "."); err == nil {
+		t.Fatal("expected the old behaviour (base .) to fail, which is why CopyTo resolves the path")
 	}
 }
 
