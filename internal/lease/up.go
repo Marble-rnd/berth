@@ -323,6 +323,9 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 		return o.Name, err
 	}
 	m.initMessages(ctx, o.Name)
+	if len(d.Sync) > 0 {
+		m.syncAtStart(ctx, o.Name, d, mode, o.Tier)
+	}
 	if !o.Quiet {
 		m.logf("ready: berth exec %s", o.Name)
 	}
@@ -455,6 +458,10 @@ func (m *Manager) collectFiles(d *config.Delegation, mode, tier string) fileDeli
 		}
 		src := expandHome(f.Src)
 		st, err := os.Stat(src)
+		if err == nil && st.IsDir() {
+			m.logf("files: %s is a directory; use sync: for folders (files: are single small files); skipping", f.Src)
+			continue
+		}
 		if err != nil || !st.Mode().IsRegular() {
 			m.logf("files: %s does not exist; skipping", src)
 			continue

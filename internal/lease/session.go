@@ -199,33 +199,16 @@ shift; p=${p%/}; exec tar -C "$(dirname "$p")" "$@" -cf - "$(basename "$p")"`
 
 // CopyTo copies a local file or directory into a lease. The local side is packed in Go; the lease unpacks with its own tar.
 func (m *Manager) CopyTo(ctx context.Context, lease, src, rpath string, excludes []string) error {
-	if _, err := os.Lstat(src); err != nil {
-		return fmt.Errorf("%s: no such file", src)
-	}
-	// "." and ".." have no name of their own: the archive and the lease-side move need the real folder name
-	src, err := filepath.Abs(src)
-	if err != nil {
-		return err
-	}
-	pr, pw := io.Pipe()
-	go func() { pw.CloseWithError(tarx.Pack(pw, src, excludes)) }()
-	code, err := m.KC.Exec(ctx, kube.ExecOptions{
-		Namespace: m.NS, Pod: lease, Container: Container,
-		Command: []string{sessionBin, "sh", "-c", upScript, "_", rpath, filepath.Base(filepath.Clean(src))},
-		Stdin:   pr, Stderr: m.Err,
-	})
-	pr.Close()
-	if err != nil {
-		return err
-	}
-	if code != 0 {
-		return fmt.Errorf("copy failed (exit %d)", code)
-	}
-	return nil
+	return m.CopyToWith(ctx, lease, src, rpath, CopyOptions{Excludes: excludes})
 }
 
 // CopyFrom copies a file or directory out of a lease. The lease packs with its tar; the local side unpacks in Go, strictly.
 func (m *Manager) CopyFrom(ctx context.Context, lease, rpath, dst string, excludes []string) error {
+	return m.CopyFromWith(ctx, lease, rpath, dst, excludes, nil)
+}
+
+// CopyFromWith is CopyFrom that counts the bytes received in prog (which may be nil) and reports a slow copy.
+func (m *Manager) CopyFromWith(ctx context.Context, lease, rpath, dst string, excludes []string, prog *Progress) error {
 	dstIsDir := strings.HasSuffix(dst, "/")
 	if st, err := os.Stat(dst); err == nil && st.IsDir() {
 		dstIsDir = true
@@ -256,7 +239,12 @@ func (m *Manager) CopyFrom(ctx context.Context, lease, rpath, dst string, exclud
 		io.Copy(io.Discard, pr)
 		done <- err
 	}()
-	code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: lease, Container: Container, Command: args, Stdout: pw, Stderr: m.Err})
+	var out io.Writer = pw
+	if prog != nil {
+		out = io.MultiWriter(pw, prog)
+		defer prog.Start()()
+	}
+	code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: lease, Container: Container, Command: args, Stdout: out, Stderr: m.Err})
 	pw.Close()
 	uerr := <-done
 	if err != nil {

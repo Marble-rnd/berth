@@ -371,6 +371,22 @@ func (m *Manager) Info(ctx context.Context, profile string, allowStatic bool) er
 	if p.OverlayImage() != "" {
 		fmt.Fprintf(m.Out, "Shell:       %s\n", m.shellLine(p, pr.Class, d))
 	}
+	for i, e := range d.Sync {
+		label := ""
+		if i == 0 {
+			label = "Sync:"
+		}
+		dst, derr := config.SyncDst(e.Dst)
+		limit, merr := e.MaxBytes()
+		switch {
+		case derr != nil:
+			fmt.Fprintf(m.Out, "%-12s %s: %v (skipped)\n", label, e.Src, derr)
+		case merr != nil:
+			fmt.Fprintf(m.Out, "%-12s %s -> %s (max: %v; the default %s applies)\n", label, e.Src, strings.TrimPrefix(dst, "~/"), merr, config.FormatSize(config.DefaultSyncMax))
+		default:
+			fmt.Fprintf(m.Out, "%-12s %s -> %s, up to %s, copied when a lease starts and by berth sync\n", label, e.Src, strings.TrimPrefix(dst, "~/"), config.FormatSize(limit))
+		}
+	}
 	fmt.Fprintf(m.Out, "Policy:      %s\n", src)
 	a, err := m.ask(d)
 	if err != nil {

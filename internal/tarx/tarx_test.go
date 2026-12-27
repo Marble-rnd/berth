@@ -235,3 +235,68 @@ func TestUnpackNeverTouchesWhatSymlinksPointAt(t *testing.T) {
 		}
 	})
 }
+
+func TestPackContentsHasNoTopLevelName(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "proj")
+	write(t, filepath.Join(src, "a.txt"), "a", 0o644)
+	write(t, filepath.Join(src, "sub", "b.txt"), "b", 0o644)
+	write(t, filepath.Join(src, "projects", "big.bin"), "excluded", 0o644)
+	var buf bytes.Buffer
+	if err := PackContents(&buf, src, []string{"projects"}); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	tr := tar.NewReader(&buf)
+	for {
+		h, err := tr.Next()
+		if err != nil {
+			break
+		}
+		names = append(names, h.Name)
+	}
+	got := strings.Join(names, " ")
+	if got != "a.txt sub/ sub/b.txt" {
+		t.Fatalf("entries %q: names are relative to the folder, the folder itself and the excluded part are absent", got)
+	}
+}
+
+func TestMeasureCountsWhatWouldBeSentAndWhereItIs(t *testing.T) {
+	src := t.TempDir()
+	write(t, filepath.Join(src, "a.txt"), "12345", 0o644)
+	write(t, filepath.Join(src, "sub", "b.txt"), "1234567", 0o644)
+	write(t, filepath.Join(src, "sub", "deep", "c.txt"), "123", 0o644)
+	write(t, filepath.Join(src, "projects", "big.bin"), strings.Repeat("x", 1000), 0o644)
+	write(t, filepath.Join(src, "sub", "node_modules", "d.js"), strings.Repeat("x", 500), 0o644)
+	if err := os.Symlink("a.txt", filepath.Join(src, "link")); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Measure(src, []string{"projects", "node_modules"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Bytes != 15 || m.Files != 3 {
+		t.Fatalf("bytes %d files %d: the excluded parts and the symlink count for nothing", m.Bytes, m.Files)
+	}
+	if m.Top["sub"] != 10 || m.Top["a.txt"] != 5 || len(m.Top) != 2 {
+		t.Fatalf("top %v", m.Top)
+	}
+	// the same exclusion rules as the pack: what Measure counts is what Pack sends
+	var buf bytes.Buffer
+	if err := PackContents(&buf, src, []string{"projects", "node_modules"}); err != nil {
+		t.Fatal(err)
+	}
+	var sent int64
+	tr := tar.NewReader(&buf)
+	for {
+		h, err := tr.Next()
+		if err != nil {
+			break
+		}
+		if h.Typeflag == tar.TypeReg {
+			sent += h.Size
+		}
+	}
+	if sent != m.Bytes {
+		t.Fatalf("pack sends %d bytes, measure says %d", sent, m.Bytes)
+	}
+}

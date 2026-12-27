@@ -32,8 +32,21 @@ func excluded(rel string, patterns []string) bool {
 
 // Pack writes src (a file, a directory or a symlink) as a tar stream whose entries are named after src's base name.
 func Pack(w io.Writer, src string, patterns []string) error {
+	return pack(w, src, patterns, false)
+}
+
+// PackContents writes the directory src as a tar stream whose entries are named relative to src, with no top-level name of their own: unpacked into a
+// directory, the contents of src land directly in it (the merge that a folder sync needs).
+func PackContents(w io.Writer, src string, patterns []string) error {
+	return pack(w, src, patterns, true)
+}
+
+func pack(w io.Writer, src string, patterns []string, contents bool) error {
 	src = filepath.Clean(src)
 	parent, base := filepath.Dir(src), filepath.Base(src)
+	if contents {
+		parent, base = src, ""
+	}
 	tw := tar.NewWriter(w)
 	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -41,7 +54,17 @@ func Pack(w io.Writer, src string, patterns []string) error {
 		}
 		rel, _ := filepath.Rel(parent, p)
 		rel = filepath.ToSlash(rel)
-		if rel != base && excluded(strings.TrimPrefix(rel, base+"/"), patterns) {
+		if contents && rel == "." {
+			return nil // the directory itself is the destination
+		}
+		if contents {
+			if excluded(rel, patterns) {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+		} else if rel != base && excluded(strings.TrimPrefix(rel, base+"/"), patterns) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -177,4 +200,52 @@ func Unpack(r io.Reader, dir string) error {
 			}
 		}
 	}
+}
+
+// Measurement is what a copy of a directory would send: the bytes of its regular files, how many files, and the bytes under each top-level entry.
+type Measurement struct {
+	Bytes int64
+	Files int
+	Top   map[string]int64
+}
+
+// Measure walks src with the same exclusion rules as PackContents and adds up what would be sent.
+func Measure(src string, patterns []string) (Measurement, error) {
+	src = filepath.Clean(src)
+	m := Measurement{Top: map[string]int64{}}
+	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrPermission) { // an unreadable entry is reported when the copy reaches it
+				if d != nil && d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			return err
+		}
+		rel, _ := filepath.Rel(src, p)
+		rel = filepath.ToSlash(rel)
+		if rel == "." {
+			return nil
+		}
+		if excluded(rel, patterns) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		m.Bytes += info.Size()
+		m.Files++
+		top, _, _ := strings.Cut(rel, "/")
+		m.Top[top] += info.Size()
+		return nil
+	})
+	return m, err
 }

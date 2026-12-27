@@ -169,3 +169,13 @@ func TestVersionCommand(t *testing.T) {
 		t.Errorf("%q %v", out, err)
 	}
 }
+
+func TestParseRsyncStats(t *testing.T) {
+	out := "Number of files: 1,203 (reg: 1,100, dir: 103)\nNumber of created files: 0\nNumber of regular files transferred: 3\nTotal file size: 5,242,880 bytes\nTotal transferred file size: 1,234 bytes\n"
+	if f, b := parseRsyncStats(out); f != 3 || b != 1234 {
+		t.Fatalf("files %d bytes %d", f, b)
+	}
+	if f, b := parseRsyncStats("nothing useful"); f != 0 || b != 0 {
+		t.Fatalf("no stats means zero: %d %d", f, b)
+	}
+}

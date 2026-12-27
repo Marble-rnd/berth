@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -40,14 +39,14 @@ func (a *app) cp() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return m.CopyTo(ctx, l, src, path, excludes)
+				return m.CopyToWith(ctx, l, src, path, lease.CopyOptions{Excludes: excludes, Progress: lease.NewProgress(m.Err, "", m.Getenv("BERTH_QUIET") != "")})
 			}
 			name, path, _ := strings.Cut(src, ":")
 			l, err := m.Pick(ctx, name)
 			if err != nil {
 				return err
 			}
-			return m.CopyFrom(ctx, l, path, dst, excludes)
+			return m.CopyFromWith(ctx, l, path, dst, excludes, lease.NewProgress(m.Err, "", m.Getenv("BERTH_QUIET") != ""))
 		})(cmd, args)
 	}
 	return c
@@ -82,9 +81,7 @@ func (a *app) rsync() *cobra.Command {
 					if !probed[l] {
 						probed[l] = true
 						// rsync runs on both sides; a stock image often has none, and its own message ("rsync: not found", "connection unexpectedly closed") says little
-						code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: l, Container: lease.Container,
-							Command: []string{"/opt/berth/berth-session", "sh", "-c", "command -v rsync >/dev/null"}, Stdout: io.Discard, Stderr: io.Discard})
-						if err == nil && code != 0 {
+						if !m.LeaseHas(ctx, l, "rsync") {
 							return fmt.Errorf("rsync is not installed in lease %s (its image does not have it, and it was started without the rsync tool).\n"+
 								"  berth cp DIR %s:PATH   copies without it (always recursive)\n"+
 								"  berth up IMAGE --tools +rsync   starts a lease that has it (berth tool ls shows what your cluster offers)\n"+

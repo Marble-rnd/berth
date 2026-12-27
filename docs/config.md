@@ -16,17 +16,20 @@ env:                            # the name is an allow-list entry
   - { name: NPM_TOKEN, modes: [ephemeral, home], tiers: [4cores, 16cores] }
 files:                          # laptop files, delivered read-only to /run/berth/files
   - { src: ~/.npmrc, env: NPM_CONFIG_USERCONFIG, link: ~/.npmrc }
+sync:                           # laptop FOLDERS, copied into the lease when it starts (and again by berth sync)
+  - { src: ~/.claude, dst: .claude, exclude: [projects, jobs, downloads], max: 200MB }
 lease:                          # ask for less than the policy maximum, never more
   ttl: 4h
 shell: zsh                      # the login shell berth exec opens: bash, zsh or sh (default: bash when the lease has it, else sh)
 ```
 
-## Sending it again: `berth refresh`
+## Sending it again: `berth refresh` and `berth sync`
 
 A running lease keeps what it started with. `berth refresh [LEASE]` sends again what your config delegates: your AWS session (it is also kept fresh while a
 shell is open) and your delegated files (the lease sees the new content within about a minute). `--only aws` or `--only files` sends one of them.
 Environment variables cannot be sent again: a process's environment is fixed when it starts, so `--only env` says so, and the answer is a new lease.
-A lease that started without delegated files cannot get them later.
+A lease that started without delegated files cannot get them later. `refresh` does not touch `sync:` folders: those are sent again by `berth sync`
+(below), a separate command, because a folder can be large and you decide when to send it.
 
 ## `aws`
 
@@ -44,7 +47,7 @@ value you get a warning and the lease starts without it. Names that berth manage
 `src` is a file on your machine (`~` is expanded). It is copied into a Secret and mounted read-only at `/run/berth/files/<name>` (`name` defaults
 to the file name without its leading dot). `env` names a variable that points at the copy (npm reads `NPM_CONFIG_USERCONFIG`). `link` also creates a
 symlink in the lease's home, for tools that ignore the variable; a real file already there is never replaced, and a link berth made earlier is
-removed when it is no longer in the config. Files over 256 KiB are skipped. Paths under `~/.aws`, `~/.kube` and `~/.ssh` get a warning.
+removed when it is no longer in the config. Files over 256 KiB are skipped, and so is a folder (use `sync:` for those). Paths under `~/.aws`, `~/.kube` and `~/.ssh` get a warning.
 
 ## `shell`
 
@@ -52,6 +55,38 @@ The login shell that `berth exec LEASE` opens when you give no command: `bash`, 
 else sh. `berth up --shell NAME` (or `berth run --shell NAME`) chooses for one lease and wins; then comes the environment variable `BERTH_SHELL`; then this setting. A name
 berth does not know is refused when it comes from the flag or the variable, and is only a warning here (the config is stored either way). A shell the lease does not have, such
 as zsh with `--tools none` on a bare Alpine, falls back to the default and says so in the shell. See [toolbox](toolbox.md#choosing-your-shell).
+
+## `sync`
+
+`files:` carries single small files (up to 256 KiB, through a Secret). A folder goes in `sync:`: it is copied into the lease over your own Kubernetes
+connection, as `berth cp` does, and is never stored in the cluster.
+
+```yaml
+sync:
+  - src: ~/.claude                  # a folder on your machine (or one larger file)
+    dst: .claude                    # where it lands: below the lease's home (/home/runner); relative, ~/path or /home/runner/path
+    exclude: [projects, jobs, downloads, todos, statsig, shell-snapshots]   # names or globs, matched at any depth, like tar --exclude
+    max: 200MB                      # size cap (KB, MB, GB; default 100MB): over it the entry is skipped, not copied
+    delete: false                   # true: berth sync (with rsync) also removes lease files that are gone from your machine
+    modes: [ephemeral, home]        # which leases get it, like env and files
+    tiers: [x86-4]
+```
+
+- **When.** `berth up` and `berth run` copy each entry once the lease is ready and before they hand it over. A progress line (`sync: ~/.claude -> .claude: sent
+  42 MB (5 MB/s)`) appears when an entry takes more than two seconds; `BERTH_QUIET` silences it. `berth sync [LEASE]` copies them again later;
+  `--only .claude` picks one entry by its `dst`, `--tar` skips rsync.
+- **Only the changes go over** with `berth sync` when your machine and the lease both have rsync (the lease has it by default: `berth tool ls`). Otherwise the
+  folder is copied again with tar, which sends everything but writes the same result. The first copy at `berth up` always uses tar.
+- **It is a merge.** Files that are in the archive are written (replacing the lease's copy); files that exist only in the lease are never removed, so
+  edits made inside a lease survive a later `berth sync`, and so does a persistent home (`--home`) between leases. Only `delete: true` removes files, and
+  only when rsync does the copy. A single file replaces the file at `dst`.
+- **The cap protects the start.** An entry over `max` (counted after `exclude`) is skipped with a message that names its largest top-level parts, for example
+  `sync: ~/.claude is 1.7 GB, over the 200 MB cap; skipped. Largest: projects 710 MB, jobs 456 MB, security 283 MB.` The lease starts anyway. Any other problem
+  (a missing `src`, a bad `dst`) is also a warning, never a failed start; `berth sync` exits non-zero when an entry fails.
+- **Secrets.** A folder with credentials goes into your own lease only, but think before syncing one: `~/.ssh`, `~/.aws`, `~/.kube` and `~/.gnupg` get a
+  warning (berth delivers AWS and kube access itself). File names are never printed beyond the entry's own `src`.
+- A folder listed under `files:` is skipped with a message that points here.
+- `berth info` lists the entries; `berth config check` lints them.
 
 ## `lease`
 

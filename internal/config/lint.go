@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -83,7 +85,7 @@ func LintDelegation(raw []byte) []string {
 		return []string{"not valid YAML: " + err.Error()}
 	}
 	var w []string
-	w = append(w, unknownKeys(top, "", "aws", "kube", "env", "lease", "files", "shell")...)
+	w = append(w, unknownKeys(top, "", "aws", "kube", "env", "lease", "files", "sync", "shell")...)
 	if sh := top["shell"]; sh != nil { // "shell:" with no value is the default, not a mistake
 		if name, isStr := sh.(string); !isStr || (name != "" && !ValidShell(name)) {
 			w = append(w, fmt.Sprintf("shell '%v' is not one of %s (a name, not a path); the lease falls back to its default shell", sh, strings.Join(Shells, ", ")))
@@ -160,8 +162,49 @@ func LintDelegation(raw []byte) []string {
 		}
 		checkTierNames(&w, strList(m["tiers"]))
 		checkNames(&w, strList(m["modes"]), Modes, "mode")
+		if src != "" {
+			if st, err := os.Stat(expandTilde(src)); err == nil && st.IsDir() {
+				w = append(w, fmt.Sprintf("files: %s is a directory; use sync: for folders (files: are single small files)", src))
+			}
+		}
+	}
+
+	for i, e := range asList(top["sync"]) {
+		m := asMap(e)
+		w = append(w, unknownKeys(m, "sync", "src", "dst", "exclude", "max", "delete", "modes", "tiers")...)
+		src, _ := m["src"].(string)
+		if src == "" {
+			w = append(w, fmt.Sprintf("sync entry %d has no src (ignored)", i+1))
+		} else {
+			if why := SensitiveSyncSource(src); why != "" {
+				w = append(w, fmt.Sprintf("sync: %s: %s", src, why))
+			}
+			if _, err := os.Stat(expandTilde(src)); err != nil {
+				w = append(w, fmt.Sprintf("sync: %s does not exist on this machine (skipped until it does)", src))
+			}
+		}
+		dst, _ := m["dst"].(string)
+		if _, err := SyncDst(dst); err != nil {
+			w = append(w, fmt.Sprintf("sync entry %d: %s (the entry is skipped)", i+1, err))
+		}
+		if mx, ok := m["max"]; ok && mx != nil {
+			if _, err := ParseSize(fmt.Sprint(mx)); err != nil {
+				w = append(w, fmt.Sprintf("sync %s: max: %s (the default %s applies)", src, err, FormatSize(DefaultSyncMax)))
+			}
+		}
+		checkTierNames(&w, strList(m["tiers"]))
+		checkNames(&w, strList(m["modes"]), Modes, "mode")
 	}
 	return w
+}
+
+func expandTilde(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if h, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(h, strings.TrimPrefix(p, "~"))
+		}
+	}
+	return p
 }
 
 // LintPolicy returns warnings only.

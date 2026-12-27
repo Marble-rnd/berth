@@ -124,6 +124,8 @@ aws:
 #   - { name: NPM_TOKEN, modes: [ephemeral, home], tiers: [4cores, 16cores] }
 # files:                 # laptop files delivered read-only to /run/berth/files (memory, never the home); env points at the copy
 #   - { src: ~/.npmrc, env: NPM_CONFIG_USERCONFIG, link: ~/.npmrc }   # link: also symlink it into the lease's home (for tools that ignore env)
+# sync:                  # laptop FOLDERS copied into a lease when it starts (and again by berth sync); never stored in the cluster
+#   - { src: ~/.claude, dst: .claude, exclude: [projects, jobs, downloads, todos, statsig, shell-snapshots], max: 200MB }   # dst is below the lease's home; over max the folder is skipped, not copied
 # shell: zsh             # the shell berth exec opens: bash, zsh or sh (default: bash when the lease has it, else sh). berth up --shell NAME for one lease
 `
 

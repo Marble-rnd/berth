@@ -47,7 +47,7 @@ $ berth down work
   environment variables you name, and files you name (an `.npmrc`) are delivered to a memory-backed volume.
 - **One-off commands and jobs** for scripts and agents: `berth run IMAGE COMMAND` (a new lease, one command, then the lease is gone, exit code kept) and `berth exec -d` with `top`, `logs`, `wait` and `kill`. No terminal needed.
 - **Tools, not fat images.** A lease can run a bare `debian:13` or `alpine:3.22`; the toolbox mounts `git`, `curl`, `ssh`, `rsync`, `jq`, `yq`, `nvm`, `uv`, the shells `bash` and `zsh` and the editors `micro`, `nano` and `vim` (and `gh`, `kubectl` on request) into it, on glibc and musl alike; `~/.local/bin` is always on PATH for what you install yourself: `berth up debian13 --tools +gh,-nvm`, `berth tool ls`. See [docs/toolbox.md](docs/toolbox.md). Pick your login shell with `shell: zsh` in `berth config` or `berth up --shell zsh` (bash when the lease has it, else sh, by default).
-- **Copy and sync**: `berth cp` (scp-style, always recursive) and `berth rsync` (real rsync).
+- **Copy and sync**: `berth cp` (scp-style, always recursive, with a progress line on a slow copy) and `berth rsync` (real rsync). To have a folder in every lease, list it under `sync:` in `berth config` (for example `~/.claude`, with the big parts excluded and a size cap): `berth up` copies it when the lease starts and `berth sync` sends the changes later. See [docs/config.md](docs/config.md#sync).
 - **Ephemeral by default.** `--home` gives you a persistent home (one at a time); the work directory and Docker's storage are always local and
   ephemeral. `berth exec LEASE` (a shell) prints what survives and what does not.
 - **One binary, no dependencies.** Linux and macOS, Intel and Apple Silicon. It talks to the Kubernetes API itself and reads AWS credentials with
@@ -105,6 +105,7 @@ berth speaks Docker's and Compose's words. A *lease* is the pod you work in; an 
 | `berth down [-v] LEASE...` | end leases. `-v` also deletes your persistent home, after asking |
 | `berth top LEASE` · `logs [-f] [--tail N] LEASE [JOB]` · `wait LEASE [JOB]` · `kill LEASE [JOB]` | jobs of a lease. With no JOB: the latest |
 | `berth cp [-x PATTERN] SRC DST` · `berth rsync ARGS` | copy and sync; the remote side is `LEASE:PATH` or `:PATH` |
+| `berth sync [--only DST] [--tar] [LEASE]` | copy the folders your config lists under `sync:` into a running lease again (rsync sends only changes) |
 | `berth image ls [--all] [--wide]` (`berth images`) · `image inspect NAME` | the images you may start: default tier, vetted tiers, platforms |
 | `berth tier ls [--all] [--wide]` · `tier inspect NAME` | the tiers: platform, CPU and memory per lease, where they run |
 | `berth info` | your class, whether sudo is allowed, when a lease ends, which AWS credentials a lease would get (no values) |
