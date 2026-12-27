@@ -1,0 +1,8 @@
+#!/bin/sh
+# berth tool: nvm. nvm is a shell function, not a program: login shells get the function itself (the profile snippet sources nvm.sh), and this launcher
+# runs it for one command, so `berth exec LEASE nvm install 22` works and so does a script that calls nvm. With NVM_SYMLINK_CURRENT=true (env.sh) every
+# `nvm install` and `nvm use` points $NVM_DIR/current at the chosen version, and $NVM_DIR/current/bin is on PATH (berth-session, the profile snippet), so node,
+# npm and npx are found by any later command, not only inside the shell where nvm ran.
+[ -r /opt/berth-tools/nvm/env.sh ] && . /opt/berth-tools/nvm/env.sh
+. /opt/berth-tools/nvm/share/nvm/nvm.sh
+nvm "$@"

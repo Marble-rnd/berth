@@ -1,0 +1,3 @@
+#!/bin/sh
+# berth tool: ssh (scp). scp starts the ssh program it was built to find at /usr/bin/ssh; tell it where ssh is.
+exec /opt/berth-tools/ssh/libexec/scp -S /opt/berth-tools/ssh/bin/ssh "$@"

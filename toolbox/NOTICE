@@ -1,0 +1,34 @@
+berth-toolbox: components, licences and sources
+===============================================
+
+This image (ghcr.io/marble-rnd/berth-toolbox) holds the tools a berth lease can ask for (`berth up IMAGE --tools ...`). It is built by toolbox/Dockerfile in
+https://github.com/Marble-rnd/berth from the versions in toolbox/versions.env (also recorded here). The programs that come from Alpine are copied out together
+with the libraries they link against (and the musl loader) and are otherwise unmodified except for the ELF interpreter and rpath, which point inside the
+tool's own directory; share/licenses/alpine-packages.txt next to this file lists every Alpine package in the build environment.
+
+berth's own files (the wrappers, nvm launcher and env fragments) are Apache-2.0: licenses/Apache-2.0.txt.
+
+Components
+----------
+Each line: name, version, licence, where the source of exactly that version is.
+
+git   2.49.1 (Alpine 3.22 package git 2.49.1-r0)   GPL-2.0-only
+    https://git.kernel.org/pub/scm/git/git.git (tag v2.49.1); Alpine: https://git.alpinelinux.org/aports/tree/main/git
+curl and libcurl   8.14.1 (Alpine package curl 8.14.1-r4)   curl licence (MIT/X derivative)
+    https://curl.se/download.html (curl-8.14.1); Alpine: https://git.alpinelinux.org/aports/tree/main/curl
+OpenSSH client (ssh, scp, sftp, ssh-keygen, ssh-add, ssh-agent, ssh-keyscan)   10.0p1 (Alpine package openssh-client-default 10.0_p1-r12)   BSD-2-Clause, BSD-3-Clause, ISC and others
+    https://www.openssh.com/portable.html (openssh-10.0p1); Alpine: https://git.alpinelinux.org/aports/tree/main/openssh
+rsync   3.5.2 (Alpine package rsync 3.5.2-r1)   GPL-3.0-or-later
+    https://rsync.samba.org/ftp/rsync/ (rsync-3.5.2); Alpine: https://git.alpinelinux.org/aports/tree/main/rsync
+musl libc (the loader that runs the four programs above), OpenSSL, zlib, nghttp2, brotli, zstd, libidn2, pcre2, expat, libunistring and the other
+libraries they link: the Alpine packages listed in share/licenses/alpine-packages.txt; each is under its own licence (MIT, Apache-2.0, OpenSSL/Apache-2.0,
+BSD, zlib, LGPL where noted), sources at https://git.alpinelinux.org/aports/ and the upstream projects.
+libstdc++ and libgcc_s (copied for the Node builds nvm installs on Alpine)   GPL-3.0-or-later with the GCC Runtime Library Exception
+    https://gcc.gnu.org/ ; Alpine package gcc
+
+jq   1.8.2   MIT   https://github.com/jqlang/jq (tag jq-1.8.2); the release binary is static and bundles oniguruma (BSD-2-Clause)
+yq   4.55.1   MIT   https://github.com/mikefarah/yq (tag v4.55.1)
+uv and uvx   0.14.0   Apache-2.0 OR MIT   https://github.com/astral-sh/uv (tag 0.14.0)
+gh   2.108.0   MIT   https://github.com/cli/cli (tag v2.108.0)
+kubectl   1.38.0   Apache-2.0   https://github.com/kubernetes/kubernetes (tag v1.38.0)
+nvm (nvm.sh, nvm-exec)   0.42.0   MIT   https://github.com/nvm-sh/nvm (tag v0.42.0)

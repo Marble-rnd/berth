@@ -1,0 +1,6 @@
+#!/bin/sh
+# berth tool: curl. The real binary is libexec/curl; this gives it a CA bundle when the image has none.
+if [ -z "${CURL_CA_BUNDLE:-}" ] && [ ! -s /etc/ssl/certs/ca-certificates.crt ]; then
+  CURL_CA_BUNDLE=${SSL_CERT_FILE:-${BERTH_RO:-/opt/berth}/etc/ssl/ca-certificates.crt}; export CURL_CA_BUNDLE
+fi
+exec /opt/berth-tools/curl/libexec/curl "$@"

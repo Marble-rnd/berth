@@ -1,0 +1,9 @@
+#!/bin/sh
+# berth tool: git. The real binary and its helpers are under libexec/git-core; this finds them and the templates from wherever the pod mounted the tool,
+# and points git at a CA bundle when the image has none (a minimal Debian has no ca-certificates).
+T=/opt/berth-tools/git
+GIT_EXEC_PATH=$T/libexec/git-core; GIT_TEMPLATE_DIR=$T/share/git-core/templates; export GIT_EXEC_PATH GIT_TEMPLATE_DIR
+if [ -z "${GIT_SSL_CAINFO:-}" ] && [ ! -s /etc/ssl/certs/ca-certificates.crt ]; then
+  GIT_SSL_CAINFO=${SSL_CERT_FILE:-${BERTH_RO:-/opt/berth}/etc/ssl/ca-certificates.crt}; export GIT_SSL_CAINFO
+fi
+exec "$GIT_EXEC_PATH/git" "$@"
