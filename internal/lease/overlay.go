@@ -18,6 +18,7 @@ const (
 	InitPrepare = "berth-prepare" // runs in the person's image, as root: the user, the home and work directories, links to delivered files
 
 	AnnoSudo  = "berth/sudo"  // "true" when the lease asked for sudo; admission checks the class allows it
+	AnnoShell = "berth/shell" // the login shell the person chose, by name (bash, zsh or sh); berth-prepare writes it into the lease user's passwd entry
 	AnnoTools = "berth/tools" // the lease's tools, sorted and comma-separated; admission checks it names exactly the tools mounted, and the class may have them
 
 	// Each tool is mounted from the toolbox image volume's tools/NAME at ToolsRoot/NAME. The path is part of the tool: its programs find their libraries
@@ -166,6 +167,18 @@ func buildOverlayPod(p Params) (*corev1.Pod, error) {
 	if len(p.Tools) > 0 {
 		annotations[AnnoTools] = strings.Join(p.Tools, ",")
 	}
+	// berth-prepare takes the shell and the tools as literal values (it has no access to the pod's annotations); admission checks they equal the annotations
+	prepareEnv := []corev1.EnvVar{{Name: "BERTH_LINKS", Value: links.String()}, {Name: "BERTH_WORKDIR", Value: workDir}}
+	if p.Shell != "" {
+		if !config.ValidShell(p.Shell) {
+			return nil, fmt.Errorf("shell %q must be one of %s", p.Shell, strings.Join(config.Shells, ", "))
+		}
+		annotations[AnnoShell] = p.Shell
+		prepareEnv = append(prepareEnv, corev1.EnvVar{Name: "BERTH_SHELL", Value: p.Shell})
+	}
+	if len(p.Tools) > 0 {
+		prepareEnv = append(prepareEnv, corev1.EnvVar{Name: "BERTH_TOOLS", Value: strings.Join(p.Tools, ",")})
+	}
 	rootInit := &corev1.SecurityContext{RunAsUser: ptr.To(int64(0))}
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: p.Name, Namespace: p.Namespace, Labels: p.Labels(), Annotations: annotations},
@@ -193,7 +206,7 @@ func buildOverlayPod(p Params) (*corev1.Pod, error) {
 			}, {
 				Name: InitPrepare, Image: p.Image, ImagePullPolicy: corev1.PullIfNotPresent,
 				Command:         OverlayPrepareCommand,
-				Env:             []corev1.EnvVar{{Name: "BERTH_LINKS", Value: links.String()}, {Name: "BERTH_WORKDIR", Value: workDir}},
+				Env:             prepareEnv,
 				SecurityContext: rootInit,
 				Resources: corev1.ResourceRequirements{
 					Requests: corev1.ResourceList{corev1.ResourceCPU: q("10m"), corev1.ResourceMemory: q("16Mi")},

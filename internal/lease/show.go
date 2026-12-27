@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -367,6 +368,9 @@ func (m *Manager) Info(ctx context.Context, profile string, allowStatic bool) er
 		}
 		fmt.Fprintf(m.Out, "Tools:       %s by default (berth up --tools to change); you may ask for %s: berth tool ls\n", strings.Join(p.ToolsDefault(pr.Class), ", "), allowed)
 	}
+	if p.OverlayImage() != "" {
+		fmt.Fprintf(m.Out, "Shell:       %s\n", m.shellLine(p, pr.Class, d))
+	}
 	fmt.Fprintf(m.Out, "Policy:      %s\n", src)
 	a, err := m.ask(d)
 	if err != nil {
@@ -390,4 +394,21 @@ func (m *Manager) Info(ctx context.Context, profile string, allowStatic bool) er
 	}
 	fmt.Fprintf(m.Out, "Credentials: a lease would get %s; expires %s\n", res.From, exp)
 	return nil
+}
+
+// shellLine says which login shell `berth exec LEASE` opens in a lease started now, from BERTH_SHELL and the config (berth up --shell beats both).
+func (m *Manager) shellLine(p *config.Policy, class string, d *config.Delegation) string {
+	name, src, err := config.ResolveShell("", m.Getenv("BERTH_SHELL"), d.Shell)
+	if err != nil {
+		return fmt.Sprintf("the default (bash when the lease has it, else sh): %v", err)
+	}
+	change := "berth up --shell NAME for one lease, or shell: in berth config for all"
+	if name == "" {
+		return "bash when the lease has it, else sh (" + change + ")"
+	}
+	line := fmt.Sprintf("%s, from %s (%s)", name, src, change)
+	if name != "sh" && p.ToolboxImage() != "" && !slices.Contains(p.ToolsDefault(class), name) {
+		line += fmt.Sprintf("; it is not one of your default tools, so the image must have it or add --tools +%s, else you get sh", name)
+	}
+	return line
 }

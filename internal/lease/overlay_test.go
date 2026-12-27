@@ -337,3 +337,98 @@ func mustPolicy(t *testing.T, raw string) *config.Policy {
 	}
 	return p
 }
+
+func TestShellChoiceReachesBerthPrepareAndTheAnnotation(t *testing.T) {
+	p := overlayParams("volume", false)
+	p.ToolboxImage, p.Tools, p.Shell = toolboxImage, []string{"git", "zsh"}, "zsh"
+	pod, err := BuildPod(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pod.Annotations[AnnoShell] != "zsh" {
+		t.Errorf("annotation %q", pod.Annotations[AnnoShell])
+	}
+	env := map[string]string{}
+	for _, e := range pod.Spec.InitContainers[1].Env {
+		if e.ValueFrom != nil {
+			t.Errorf("berth-prepare env %s must be a literal", e.Name)
+		}
+		env[e.Name] = e.Value
+	}
+	if env["BERTH_SHELL"] != "zsh" || env["BERTH_TOOLS"] != "git,zsh" {
+		t.Errorf("berth-prepare env %v", env)
+	}
+	// berth-overlay (the first init container) and the main container get none of it
+	for _, c := range append([]corev1.Container{pod.Spec.InitContainers[0]}, pod.Spec.Containers...) {
+		for _, e := range c.Env {
+			if e.Name == "BERTH_SHELL" || e.Name == "BERTH_TOOLS" {
+				t.Errorf("%s must not carry %s", c.Name, e.Name)
+			}
+		}
+	}
+}
+
+func TestNoShellChoiceMeansNoAnnotationAndNoShellEnv(t *testing.T) {
+	p := overlayParams("volume", false)
+	pod, err := BuildPod(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := pod.Annotations[AnnoShell]; ok {
+		t.Error("no choice, no annotation")
+	}
+	for _, e := range pod.Spec.InitContainers[1].Env {
+		if e.Name == "BERTH_SHELL" || e.Name == "BERTH_TOOLS" {
+			t.Errorf("unexpected %s", e.Name)
+		}
+	}
+}
+
+func TestShellNameIsCheckedBeforeAPodIsBuilt(t *testing.T) {
+	p := overlayParams("volume", false)
+	p.Shell = "/bin/zsh"
+	if _, err := BuildPod(p); err == nil || !strings.Contains(err.Error(), "must be one of bash, zsh, sh") {
+		t.Errorf("a path is not a shell name: %v", err)
+	}
+}
+
+func TestLeaseShellDecisions(t *testing.T) {
+	var notes strings.Builder
+	m := &Manager{Out: &notes, Err: &notes, Getenv: func(string) string { return "" }}
+	withOverlay := &Principal{Class: "human", Policy: mustPolicy(t, "overlay: {image: o:1}\ntoolbox: {image: t:1}\n")}
+	noOverlay := &Principal{Class: "human", Policy: mustPolicy(t, "tiers: {a: {cpu: '1', memory: 1Gi}}\n")}
+	cfg := func(s string) *config.Delegation { return &config.Delegation{Shell: s} }
+
+	// nothing asked: the lease decides, and nothing is said
+	if got, err := m.leaseShell(withOverlay, UpOptions{}, cfg(""), nil); err != nil || got != "" || notes.Len() != 0 {
+		t.Errorf("default: %q %v %q", got, err, notes.String())
+	}
+	// the flag beats the config; a tool-provided shell asked for with the tool on says nothing
+	if got, err := m.leaseShell(withOverlay, UpOptions{Shell: "sh"}, cfg("zsh"), []string{"zsh"}); err != nil || got != "sh" || notes.Len() != 0 {
+		t.Errorf("flag over config: %q %v %q", got, err, notes.String())
+	}
+	if got, err := m.leaseShell(withOverlay, UpOptions{}, cfg("zsh"), []string{"zsh"}); err != nil || got != "zsh" || notes.Len() != 0 {
+		t.Errorf("config zsh with the tool: %q %v %q", got, err, notes.String())
+	}
+	// zsh asked, the lease has no zsh tool: allowed (the image may have it), with a note about --tools
+	notes.Reset()
+	if got, err := m.leaseShell(withOverlay, UpOptions{}, cfg("zsh"), []string{"git"}); err != nil || got != "zsh" || !strings.Contains(notes.String(), "--tools +zsh") {
+		t.Errorf("zsh without the tool: %q %v %q", got, err, notes.String())
+	}
+	// a bad flag is an error; a bad config value is only a note, and the default is used
+	notes.Reset()
+	if _, err := m.leaseShell(withOverlay, UpOptions{Shell: "fish"}, cfg(""), nil); err == nil {
+		t.Error("--shell fish must be refused")
+	}
+	if got, err := m.leaseShell(withOverlay, UpOptions{}, cfg("fish"), nil); err != nil || got != "" || !strings.Contains(notes.String(), "using the default shell") {
+		t.Errorf("bad config: %q %v %q", got, err, notes.String())
+	}
+	// no overlay: the flag is refused (it cannot work), the config is a note
+	notes.Reset()
+	if _, err := m.leaseShell(noOverlay, UpOptions{Shell: "zsh"}, cfg(""), nil); err == nil || !strings.Contains(err.Error(), "needs the overlay") {
+		t.Errorf("no overlay, flag: %v", err)
+	}
+	if got, err := m.leaseShell(noOverlay, UpOptions{}, cfg("zsh"), nil); err != nil || got != "" || !strings.Contains(notes.String(), "no overlay") {
+		t.Errorf("no overlay, config: %q %v %q", got, err, notes.String())
+	}
+}

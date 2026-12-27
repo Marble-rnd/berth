@@ -83,7 +83,12 @@ func LintDelegation(raw []byte) []string {
 		return []string{"not valid YAML: " + err.Error()}
 	}
 	var w []string
-	w = append(w, unknownKeys(top, "", "aws", "kube", "env", "lease", "files")...)
+	w = append(w, unknownKeys(top, "", "aws", "kube", "env", "lease", "files", "shell")...)
+	if sh := top["shell"]; sh != nil { // "shell:" with no value is the default, not a mistake
+		if name, isStr := sh.(string); !isStr || (name != "" && !ValidShell(name)) {
+			w = append(w, fmt.Sprintf("shell '%v' is not one of %s (a name, not a path); the lease falls back to its default shell", sh, strings.Join(Shells, ", ")))
+		}
+	}
 	w = append(w, unknownKeys(asMap(top["lease"]), "lease", "grace", "idle", "ttl")...)
 
 	aws := asMap(top["aws"])

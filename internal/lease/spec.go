@@ -78,6 +78,8 @@ type Params struct {
 	// ToolboxImage and Tools: the tools this lease mounts from the berth-toolbox image (docs/toolbox.md), sorted. Only with the overlay in volume mode.
 	ToolboxImage string
 	Tools        []string
+	// Shell is the login shell the person chose, by name (bash, zsh, sh); empty is the default (bash when the lease has it, else sh). Overlay only.
+	Shell string
 }
 
 const initScript = `rm -rf /home/runner/.run; mkdir -p /home/runner/.local/share/docker "$BERTH_WORKDIR"

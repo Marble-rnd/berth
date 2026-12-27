@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -29,6 +30,7 @@ type UpOptions struct {
 	AllowStatic bool
 	Sudo        bool   // --sudo: the lease user may become root inside the lease (needs the overlay, and a class the policy allows it)
 	Tools       string // --tools: all, none, a,b,c or +x,-y (see config.ResolveTools); empty is the class's default tools
+	Shell       string // --shell: the login shell berth exec opens (bash, zsh, sh); beats BERTH_SHELL and `shell:` in the config (config.ResolveShell)
 	TTL         string // --ttl: how long the lease may live at the latest ("2h", "90m", "7200"); clamped to the policy's maximum
 	Quiet       bool   // no name on stdout and no "ready" hint: the caller (berth run) says what it needs to
 }
@@ -133,6 +135,10 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	shell, err := m.leaseShell(pr, o, d, tools)
+	if err != nil {
+		return "", err
+	}
 	for _, w := range config.LintDelegation([]byte(rawCfg)) {
 		if strings.HasPrefix(w, "aws.profile is ignored") {
 			m.logf("aws: %s", w)
@@ -202,7 +208,7 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 		WorkSize: m.Getenv("BERTH_WORK_SIZE"), WorkDir: m.Getenv("BERTH_WORKDIR"), HostGateway: m.Getenv("BERTH_HOST_GATEWAY"),
 		HasDelegation: rawCfg != "", FileEnv: map[string]string{}, ImagePullSecrets: pr.Policy.PullSecrets(), TunPath: pr.Policy.TunHostPath(), TierDef: tierDef,
 		OverlayImage: pr.Policy.OverlayImage(), OverlayMode: pr.Policy.OverlayMode(), Sudo: o.Sudo,
-		ToolboxImage: pr.Policy.ToolboxImage(), Tools: tools,
+		ToolboxImage: pr.Policy.ToolboxImage(), Tools: tools, Shell: shell,
 	}
 
 	// --- AWS credentials
@@ -486,4 +492,32 @@ func (m *Manager) collectFiles(d *config.Delegation, mode, tier string) fileDeli
 	}
 	sort.Strings(fd.names)
 	return fd
+}
+
+// leaseShell decides the login shell a lease is asked for (the flag, BERTH_SHELL, then `shell:` in the config) and says what the person should know
+// before the lease exists. A name berth does not know is an error when it came from the flag or the environment, and only a note when it is in the
+// stored config (which is stored whatever it says). The lease itself finds the program and falls back to sh, with a note in the shell, when it is not there.
+func (m *Manager) leaseShell(pr *Principal, o UpOptions, d *config.Delegation, tools []string) (string, error) {
+	name, src, err := config.ResolveShell(o.Shell, m.Getenv("BERTH_SHELL"), d.Shell)
+	if err != nil {
+		if src == "--shell" || src == "BERTH_SHELL" {
+			return "", err
+		}
+		m.logf("note: %s; using the default shell", err)
+		return "", nil
+	}
+	if name == "" {
+		return "", nil
+	}
+	if pr.Policy.OverlayImage() == "" {
+		if src == "--shell" {
+			return "", fmt.Errorf("--shell needs the overlay: this cluster's policy has no overlay:, so its leases run images with berth baked in")
+		}
+		m.logf("note: %s asks for the shell %s; this cluster's leases cannot choose one (no overlay), so the image's own is used", src, name)
+		return "", nil
+	}
+	if name != "sh" && !slices.Contains(tools, name) {
+		m.logf("note: shell %s comes from the image or from the tool of that name (this lease has no %s tool: --tools +%s); if the image has none, you get sh and the shell says so", name, name, name)
+	}
+	return name, nil
 }

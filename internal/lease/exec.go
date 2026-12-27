@@ -11,8 +11,10 @@ import (
 	"github.com/Marble-rnd/berth/internal/kube"
 )
 
-// loginShell is what runs when a lease is entered with no command: bash when the image has it, else sh, both as login shells.
-var loginShell = []string{"sh", "-c", `if command -v bash >/dev/null 2>&1; then exec bash -l; else exec sh -l; fi`}
+// loginShell stands in for the command when a session needs variables or a directory but the person gave no command: a second berth-session with no
+// command, which opens the lease user's own login shell (the passwd entry berth-prepare wrote: the person's choice, else bash when the lease has it, else
+// sh). The client no longer guesses a shell.
+var loginShell = []string{sessionBin}
 
 // wrapScript runs a command in a directory with variables: $1 is a file of `export NAME='value'` lines (empty: none), $2 the directory (empty: where
 // the session starts), then the command. The file is read and removed first, so the values are never in an argument list (ps, a job's cmd file, berth top).

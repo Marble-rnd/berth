@@ -2,21 +2,39 @@
 # Init container 2. Runs in the USER's image, as root: the only place that edits /etc. It writes copies of passwd, group, subuid and subgid into a
 # volume that the main container mounts over the originals, so the main container never needs root. Needs nothing from the image: no shell, no
 # useradd (run as:  /opt/berth/libexec/busybox sh /opt/berth/libexec/berth-prepare).
-#   BERTH_USER (default runner), BERTH_UID (default 1001)
+#   BERTH_USER (default runner), BERTH_UID (default 1001), BERTH_SHELL (bash, zsh or sh), BERTH_TOOLS (the toolbox tools the lease mounts)
 set -eu
 E=/etc-overlay; U=${BERTH_USER:-runner}; ID=${BERTH_UID:-1001}
 BB=/opt/berth/libexec/busybox
 $BB cp /etc/passwd "$E/passwd" 2>/dev/null || : > "$E/passwd"
 $BB cp /etc/group "$E/group" 2>/dev/null || : > "$E/group"
 name=$($BB awk -F: -v id="$ID" '$3==id{print $1; exit}' "$E/passwd")
+# The lease user's login shell, the one `berth exec` opens (berth-session reads it from passwd): the person's choice (BERTH_SHELL: bash, zsh or sh), else
+# bash when the lease has it, else sh. A name is looked for in the image first (/bin, /usr/bin, /usr/local/bin), then in the toolbox: the toolbox is not mounted
+# in this container, so BERTH_TOOLS (the tools the lease mounts) is the evidence that /opt/berth-tools/NAME/bin/NAME will be there.
+find_shell() {
+  for d in /bin /usr/bin /usr/local/bin; do [ -x "$d/$1" ] && { echo "$d/$1"; return 0; }; done
+  case ",${BERTH_TOOLS:-}," in *",$1,"*) echo "/opt/berth-tools/$1/bin/$1" ;; esac
+}
+want=${BERTH_SHELL:-}; shnote=; chosen=
+[ -n "$want" ] && chosen=$(find_shell "$want")
+if [ -n "$want" ] && [ -z "$chosen" ]; then
+  shnote="the shell $want you asked for is not in this lease's image or tools, so berth exec opens the default shell (berth up --tools +$want adds the tool)"
+fi
+[ -n "$chosen" ] || chosen=$(find_shell bash)
+[ -n "$chosen" ] || chosen=/bin/sh
 if [ -z "$name" ]; then
-  sh_=/bin/sh; [ -x /bin/bash ] && sh_=/bin/bash
+  sh_=$chosen
   $BB grep -q "^$U:" "$E/passwd" && { echo "berth-prepare: user name $U exists with another uid" >&2; exit 1; }
   echo "$U:x:$ID:$ID:berth lease user:/home/runner:$sh_" >> "$E/passwd"
   $BB awk -F: -v id="$ID" '$3==id{f=1} END{exit f?0:1}' "$E/group" || echo "$U:x:$ID:" >> "$E/group"
   name=$U
 else
   echo "berth-prepare: uid $ID already belongs to $name; using that user" >&2
+  # the image's own user keeps its shell unless the person chose one that exists
+  if [ -n "$want" ] && [ -z "$shnote" ]; then
+    $BB awk -F: -v OFS=: -v id="$ID" -v sh="$chosen" '$3==id{$7=sh} {print}' "$E/passwd" > "$E/passwd.new" && $BB cp "$E/passwd.new" "$E/passwd" && $BB rm -f "$E/passwd.new"
+  fi
 fi
 echo "$name:2000:50000" > "$E/subuid"; echo "$name:2000:50000" > "$E/subgid"   # inside the pod's own 0..65535 range
 echo "$name" > "$E/user"
@@ -64,6 +82,8 @@ if [ ! -s /etc/ssl/certs/ca-certificates.crt ] && [ -z "${SSL_CERT_FILE:-}" ]; t
   unset _berth_c
 fi
 SNIPPET
+# a choice that could not be honored is said once per interactive login shell, where the person will see it
+if [ -n "$shnote" ]; then printf 'case $- in *i*) echo "berth: %s" >&2 ;; esac\n' "$shnote" >> "$E/zz-berth.sh"; fi
 $BB chmod 644 "$E/zz-berth.sh"
 # the home volume: owned by the lease user, with the image's skeleton files if it has them
 $BB mkdir -p /home/runner/.local/share/docker

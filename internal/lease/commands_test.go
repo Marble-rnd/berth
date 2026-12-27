@@ -70,8 +70,9 @@ func TestWrapCommandCarriesNoValues(t *testing.T) {
 		t.Errorf("wrapped: %v", got)
 	}
 	got = WrapCommand(nil, "", "work")
-	if got[5] != "work" || got[6] != "sh" || !strings.Contains(strings.Join(got, " "), "bash -l") {
-		t.Errorf("no command with a directory opens a login shell there: %v", got)
+	// no command: a second berth-session with no command, which opens the lease user's own login shell (the passwd entry); the client guesses nothing
+	if got[5] != "work" || strings.Join(got[6:], " ") != sessionBin || strings.Contains(strings.Join(got, " "), "bash") {
+		t.Errorf("no command with a directory opens the lease user's login shell there, through berth-session: %v", got)
 	}
 }
 

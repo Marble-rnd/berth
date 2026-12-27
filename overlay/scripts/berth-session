@@ -25,4 +25,9 @@ while [ ! -e /tmp/berth-ready ]; do sleep 0.5; done
 touch /tmp/berth-sessions/$$
 trap 'rm -f /tmp/berth-sessions/$$' EXIT
 cd "$HOME"
-if [ $# -eq 0 ]; then if command -v bash >/dev/null 2>&1; then bash -l; else sh -l; fi; else "$@"; fi
+if [ $# -eq 0 ]; then
+  # no command: the lease user's own login shell. berth-prepare wrote it into the passwd entry (the person's choice, else bash when the lease has it, else sh),
+  # so this is the one place that decides; the client does not guess. A shell that is gone (a custom image changed under it) falls back to sh.
+  _s=$(awk -F: -v id="$(id -u)" '$3==id{print $7; exit}' /etc/passwd 2>/dev/null)
+  if [ -n "$_s" ] && [ -x "$_s" ]; then "$_s" -l; else [ -n "$_s" ] && echo "berth: the shell $_s is not available here; using sh" >&2; sh -l; fi
+else "$@"; fi

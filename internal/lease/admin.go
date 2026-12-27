@@ -124,6 +124,7 @@ aws:
 #   - { name: NPM_TOKEN, modes: [ephemeral, home], tiers: [4cores, 16cores] }
 # files:                 # laptop files delivered read-only to /run/berth/files (memory, never the home); env points at the copy
 #   - { src: ~/.npmrc, env: NPM_CONFIG_USERCONFIG, link: ~/.npmrc }   # link: also symlink it into the lease's home (for tools that ignore env)
+# shell: zsh             # the shell berth exec opens: bash, zsh or sh (default: bash when the lease has it, else sh). berth up --shell NAME for one lease
 `
 
 // ConfigEdit opens the config in $VISUAL or $EDITOR, validates it, and stores it. An invalid edit is offered again; nothing is stored if you stop.

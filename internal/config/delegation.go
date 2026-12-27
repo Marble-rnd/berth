@@ -18,6 +18,8 @@ type Delegation struct {
 	Env   []EnvEntry  `json:"env,omitempty"`
 	Files []FileEntry `json:"files,omitempty"`
 	Lease LeaseAsk    `json:"lease,omitempty"`
+	// Shell is the login shell `berth exec LEASE` opens, by name (bash, zsh, sh). Empty: bash when the lease has it, else sh. See ResolveShell.
+	Shell string `json:"shell,omitempty"`
 }
 
 type AWS struct {

@@ -194,8 +194,18 @@ spec:
       message: "no container of a lease may use envFrom: berth sets every variable itself"
     - expression: {{ printf "has(object.spec.initContainers) && size(object.spec.initContainers) > 0 && has(object.spec.initContainers[0].env) && size(object.spec.initContainers[0].env) == 2 && object.spec.initContainers[0].env.all(e, !has(e.valueFrom) && has(e.value) && ((e.name == 'BERTH_SUDO' && e.value in ['0', '1']) || (e.name == 'BERTH_MODE' && e.value == %s)))" (include "berth.q" $ovMode) | toJson }}
       message: {{ printf "berth-overlay takes exactly BERTH_SUDO (a literal 0 or 1) and BERTH_MODE (a literal %s), and nothing from valueFrom" $ovMode | quote }}
-    - expression: {{ "has(object.spec.initContainers) && size(object.spec.initContainers) > 1 && (!has(object.spec.initContainers[1].env) || object.spec.initContainers[1].env.all(e, !has(e.valueFrom) && e.name in ['BERTH_LINKS', 'BERTH_WORKDIR']))" | toJson }}
-      message: "berth-prepare takes only BERTH_LINKS and BERTH_WORKDIR, as literal values (an empty one is omitted by the API, and is still a literal)"
+    - expression: {{ "has(object.spec.initContainers) && size(object.spec.initContainers) > 1 && (!has(object.spec.initContainers[1].env) || object.spec.initContainers[1].env.all(e, !has(e.valueFrom) && e.name in ['BERTH_LINKS', 'BERTH_WORKDIR', 'BERTH_SHELL', 'BERTH_TOOLS']))" | toJson }}
+      message: "berth-prepare takes only BERTH_LINKS, BERTH_WORKDIR, BERTH_SHELL and BERTH_TOOLS, as literal values (an empty one is omitted by the API, and is still a literal)"
+    # the login shell a person chose: a name from a short list, in the annotation (what people and tools read) and in berth-prepare's env (what writes the passwd
+    # entry), and the two must agree. berth-prepare resolves the name to a program itself; admission never lets a path through.
+    - expression: {{ "!(has(object.metadata.annotations) && 'berth/shell' in object.metadata.annotations) || object.metadata.annotations['berth/shell'] in ['bash', 'zsh', 'sh']" | toJson }}
+      message: "the berth/shell annotation must be one of bash, zsh or sh"
+    - expression: {{ "!has(object.spec.initContainers) || size(object.spec.initContainers) < 2 || !has(object.spec.initContainers[1].env) || object.spec.initContainers[1].env.all(e, e.name != 'BERTH_SHELL' || (has(e.value) && e.value in ['bash', 'zsh', 'sh']))" | toJson }}
+      message: "berth-prepare's BERTH_SHELL must be one of bash, zsh or sh"
+    - expression: {{ "(has(object.spec.initContainers) && size(object.spec.initContainers) > 1 && has(object.spec.initContainers[1].env) ? object.spec.initContainers[1].env.filter(e, e.name == 'BERTH_SHELL').map(e, e.value).join('') : '') == (has(object.metadata.annotations) && 'berth/shell' in object.metadata.annotations ? object.metadata.annotations['berth/shell'] : '')" | toJson }}
+      message: "berth-prepare's BERTH_SHELL must equal the berth/shell annotation (both set, or neither)"
+    - expression: {{ "(has(object.spec.initContainers) && size(object.spec.initContainers) > 1 && has(object.spec.initContainers[1].env) ? object.spec.initContainers[1].env.filter(e, e.name == 'BERTH_TOOLS').map(e, e.value).join('') : '') == (has(object.metadata.annotations) && 'berth/tools' in object.metadata.annotations ? object.metadata.annotations['berth/tools'] : '')" | toJson }}
+      message: "berth-prepare's BERTH_TOOLS must equal the berth/tools annotation (both set, or neither)"
     - expression: {{ "object.spec.containers.all(c, !has(c.env) || c.env.all(e, e.name != 'BERTH_SUDO'))" | toJson }}
       message: "BERTH_SUDO belongs to berth-overlay only: no other container may set it"
     - expression: {{ "variables.containers.all(c, !has(c.volumeMounts) || c.volumeMounts.all(m, m.mountPath.startsWith('/') && !m.mountPath.contains('..') && !m.mountPath.contains('//') && !m.mountPath.contains('/./') && !m.mountPath.endsWith('/.') && (m.mountPath == '/' || !m.mountPath.endsWith('/'))))" | toJson }}
