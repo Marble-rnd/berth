@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/go-logr/logr"
 	"k8s.io/klog/v2"
 
 	"github.com/Marble-rnd/berth/internal/cli"
@@ -17,6 +18,7 @@ func main() {
 	// berth returns the errors that matter itself
 	klog.LogToStderr(false)
 	klog.SetOutput(io.Discard)
+	klog.SetLogger(logr.Discard()) // the "UnhandledError" lines come through the contextual logger, which SetOutput does not reach
 	if err := cli.Root().Execute(); err != nil {
 		if errors.Is(err, context.Canceled) {
 			fmt.Fprintln(os.Stderr, "berth: interrupted")
