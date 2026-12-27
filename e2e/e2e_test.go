@@ -336,7 +336,7 @@ func TestExecDirectoryAndEnvironment(t *testing.T) {
 func TestEnvValuesStayOutOfProcessListsAndJobFiles(t *testing.T) {
 	up(t, "sec")
 	// a foreground command that looks at the process list while it runs
-	r := must(t, berth(nil, "", "exec", "-e", "SECRET=topsecret-value-77", "sec", "sh", "-c", `echo seen=$SECRET; ps -eo args 2>/dev/null | grep -c "[t]opsecret-value-77"`), "exec -e")
+	r := must(t, berth(nil, "", "exec", "-e", "SECRET=topsecret-value-77", "sec", "sh", "-c", `echo seen=$SECRET; ps -eo args 2>/dev/null | grep -c "[t]opsecret-value-77"; true`), "exec -e")
 	contains(t, r.out, "seen=topsecret-value-77", "the command gets the value")
 	if !strings.Contains(r.out, "\n0\n") && !strings.HasSuffix(strings.TrimSpace(r.out), "0") {
 		t.Errorf("the value is in the process list:\n%s", r.out)
