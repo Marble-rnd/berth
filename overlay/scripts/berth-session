@@ -2,7 +2,13 @@
 # Run by `berth exec`: registers this session with berth-init, then runs the command (default: a login shell).
 # This is what a person's PATH is built here: bin (docker, sudo) first, then the image's own PATH, then the busybox applets. libexec is not on it.
 R=${BERTH_RO:-/opt/berth}
-PATH="/opt/berth/bin:$R/bin:$PATH:/opt/berth/sbin"; export PATH
+: "${HOME:=/home/runner}"; export HOME
+# $HOME/.local/bin is always on PATH: it is where `uv tool install`, pipx, `pip install --user` and many installers put commands, and it appears after the
+# lease starts (so the directory need not exist now). After berth's own bin and the tools, before the image's PATH; not added again when it is already there
+# (a nested session, or a PATH the person extended themselves).
+case ":$PATH:" in *":$HOME/.local/bin:"*) _lb= ;; *) _lb="$HOME/.local/bin:" ;; esac
+PATH="/opt/berth/bin:$R/bin:${_lb}$PATH:/opt/berth/sbin"; export PATH
+unset _lb
 # the tools this lease asked for (docs/toolbox.md): each is mounted at /opt/berth-tools/NAME, so only the lease's own are there. Their bin goes before the
 # image's own PATH (a lease gets the tool it asked for, whatever the image has), and a tool's env.sh adds what it needs (nvm's directory, uv's settings).
 for _t in /opt/berth-tools/*; do
@@ -18,5 +24,5 @@ unset _t
 while [ ! -e /tmp/berth-ready ]; do sleep 0.5; done
 touch /tmp/berth-sessions/$$
 trap 'rm -f /tmp/berth-sessions/$$' EXIT
-cd "${HOME:-/home/runner}"
+cd "$HOME"
 if [ $# -eq 0 ]; then if command -v bash >/dev/null 2>&1; then bash -l; else sh -l; fi; else "$@"; fi

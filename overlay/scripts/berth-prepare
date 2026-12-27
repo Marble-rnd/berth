@@ -26,7 +26,11 @@ echo "$name" > "$E/user"
 # Idempotent and POSIX sh. Keep it in step with the PATH berth-session builds.
 $BB cat > "$E/zz-berth.sh" <<'SNIPPET'
 # berth: keep the lease's own tools on PATH in login shells (written by berth-prepare)
-# the toolbox tools the lease asked for (docs/toolbox.md): their bin, then what each tool's env.sh sets (nvm, uv). Done first, so berth's own bin ends up in front.
+# $HOME/.local/bin (uv tool install, pipx, pip install --user, many installers): always on PATH, after the tools and berth's own bin and before the image's PATH.
+# Added first, so what is added after it ends up in front of it; the directory may not exist yet. Not added when it is already there.
+: "${HOME:=/home/runner}"
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$HOME/.local/bin:$PATH" ;; esac
+# the toolbox tools the lease asked for (docs/toolbox.md): their bin, then what each tool's env.sh sets (nvm, uv). Done next, so berth's own bin ends up in front.
 for _berth_t in /opt/berth-tools/*; do
   [ -d "$_berth_t/bin" ] || continue
   case ":$PATH:" in *":$_berth_t/bin:"*) ;; *) PATH="$_berth_t/bin:$PATH" ;; esac
@@ -41,6 +45,13 @@ done
 if [ -d /opt/berth/sbin ]; then case ":$PATH:" in *":/opt/berth/sbin:"*) ;; *) PATH="$PATH:/opt/berth/sbin" ;; esac; fi
 unset _berth_d
 export PATH
+# an editor for programs that ask for $EDITOR (git commit, crontab -e, ...), when the person has not chosen one: the first of the toolbox's editors that this lease has
+if [ -z "${EDITOR:-}" ]; then
+  for _berth_e in nano micro vim; do
+    [ -x "/opt/berth-tools/$_berth_e/bin/$_berth_e" ] && { EDITOR=$_berth_e; export EDITOR; break; }
+  done
+  unset _berth_e
+fi
 # nvm is a shell function: an interactive login shell gets it (and nvm's default Node, if one was installed), as in a shell where nvm's installer ran
 case $- in *i*) [ -r /opt/berth-tools/nvm/share/nvm/nvm.sh ] && . /opt/berth-tools/nvm/share/nvm/nvm.sh ;; esac
 # what berth-session also sets: where the rootless Docker socket is, and a CA bundle for images that have none
