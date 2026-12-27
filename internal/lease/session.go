@@ -188,7 +188,8 @@ func (m *Manager) refresh(ctx context.Context, lease, profile string) error {
 
 const upScript = `d=${1/#\~/$HOME}; base=$2; [ -n "$1" ] && [ "$1" != "~" ] || d=$HOME/
 if [ -d "$d" ] || [[ $1 == */ ]]; then mkdir -p "$d" && exec tar -xf - -C "$d" --no-same-owner
-else t=$(mktemp -d); tar -xf - -C "$t" --no-same-owner && mkdir -p "$(dirname "$d")" && rm -rf "$d" && mv "$t/$base" "$d"; r=$?; rm -rf "$t"; exit $r; fi`
+else mkdir -p "$(dirname "$d")" || exit 1  # a destination that cannot exist is found before the upload, not after it
+t=$(mktemp -d); tar -xf - -C "$t" --no-same-owner && rm -rf "$d" && mv "$t/$base" "$d"; r=$?; rm -rf "$t"; exit $r; fi`
 
 const downScript = `p=${1/#\~/$HOME}; [ -e "$p" ] || { echo "berth cp: $1: no such file on the lease" >&2; tar -cf - -T /dev/null; exit 3; }
 shift; p=${p%/}; exec tar -C "$(dirname "$p")" "$@" -cf - "$(basename "$p")"`
