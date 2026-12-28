@@ -102,9 +102,66 @@ func (c *Client) Exec(ctx context.Context, o ExecOptions) (int, error) {
 		return ce.Code, nil
 	}
 	if err != nil {
-		return 1, err
+		return 1, c.explainExecError(ctx, o, err)
 	}
 	return 0, nil
+}
+
+// EndedError is what a person sees instead of the API server's "container not found" when the pod they asked for has ended.
+type EndedError struct {
+	Pod, Why string
+	Missing  bool // the pod is not there at all
+}
+
+func (e *EndedError) Error() string {
+	if e.Missing {
+		return fmt.Sprintf("there is no lease %s (a lease that ended is removed after a while, or the name is wrong): see berth ps -a", e.Pod)
+	}
+	return fmt.Sprintf("lease %s has ended (%s): start a new one with berth up IMAGE (berth ps -a lists the ended ones)", e.Pod, e.Why)
+}
+
+// endedWhy says why a pod cannot be entered when it has ended or is going away; "" when it looks alive.
+func endedWhy(p *corev1.Pod) string {
+	switch {
+	case p.DeletionTimestamp != nil:
+		return "it is being removed"
+	case p.Status.Phase == corev1.PodSucceeded:
+		return "it finished, as a lease does after its last session closes or its time runs out"
+	case p.Status.Phase == corev1.PodFailed:
+		if p.Status.Reason != "" {
+			return "it failed: " + p.Status.Reason
+		}
+		return "it failed"
+	}
+	return ""
+}
+
+// explainExecError replaces a raw "container not found", "pod not found" or dial timeout with a plain EndedError when the pod has indeed ended or is
+// gone. When the pod looks alive the original error is returned as it is.
+func (c *Client) explainExecError(ctx context.Context, o ExecOptions, err error) error {
+	if ctx.Err() != nil {
+		return err // the person pressed Ctrl-C: not an ended lease
+	}
+	// any failure to reach the container can be an ended lease (container not found, or the node already gone: dial timeout), so look at the pod
+	p, gerr := c.CS.CoreV1().Pods(o.Namespace).Get(ctx, o.Pod, metav1.GetOptions{})
+	if ee := EndedFor(o.Pod, p, gerr); ee != nil {
+		return ee
+	}
+	return err
+}
+
+// EndedFor turns the result of a pod lookup into an EndedError when the pod is missing, finished or going away; nil when it looks alive or the lookup
+// failed for another reason.
+func EndedFor(name string, p *corev1.Pod, getErr error) error {
+	if apierrors.IsNotFound(getErr) {
+		return &EndedError{Pod: name, Why: "it does not exist", Missing: true}
+	}
+	if getErr == nil && p != nil {
+		if why := endedWhy(p); why != "" {
+			return &EndedError{Pod: name, Why: why}
+		}
+	}
+	return nil
 }
 
 func (c *Client) EnsureNamespace(ctx context.Context, name string, labels map[string]string) error {

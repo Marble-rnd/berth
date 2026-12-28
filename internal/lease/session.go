@@ -109,6 +109,9 @@ func rawMode(fd int) (func(), error) {
 // Shell opens an interactive shell: the mount map first, then a session. While it is open, a delegated AWS session is kept fresh.
 func (m *Manager) Shell(ctx context.Context, lease string, in *os.File, out, errw io.Writer) (int, error) {
 	pod, err := m.KC.CS.CoreV1().Pods(m.NS).Get(ctx, lease, metav1.GetOptions{})
+	if ee := kube.EndedFor(lease, pod, err); ee != nil {
+		return 1, ee
+	}
 	if err != nil {
 		return 1, err
 	}
