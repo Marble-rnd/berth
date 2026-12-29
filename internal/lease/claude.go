@@ -169,7 +169,7 @@ func (m *Manager) putFile(ctx context.Context, lease, leasePath string, data []b
 		mode = "private"
 	}
 	code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: lease, Container: Container,
-		Command: []string{sessionBin, "sh", "-c", putScript, "_", leasePath, mode}, Stdin: bytes.NewReader(data), Stdout: io.Discard, Stderr: m.Err})
+		Command: AsSetup([]string{sessionBin, "sh", "-c", putScript, "_", leasePath, mode}), Stdin: bytes.NewReader(data), Stdout: io.Discard, Stderr: m.Err})
 	if err != nil {
 		return err
 	}
@@ -193,7 +193,7 @@ func (m *Manager) copyItems(ctx context.Context, lease, rpath string, items []ta
 	}
 	go func() { pw.CloseWithError(tarx.PackItems(w, items)) }()
 	code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: lease, Container: Container,
-		Command: []string{sessionBin, "sh", "-c", upScript, "_", rpath, "x"}, Stdin: pr, Stderr: m.Err})
+		Command: AsSetup([]string{sessionBin, "sh", "-c", upScript, "_", rpath, "x"}), Stdin: pr, Stderr: m.Err})
 	pr.Close()
 	if err != nil {
 		return err
@@ -501,7 +501,7 @@ r=$?; rm -f "$l"; exit $r`
 func (m *Manager) leaseMarker(ctx context.Context, lease string) (mk claude.Marker, ok bool, err error) {
 	var out bytes.Buffer
 	code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: lease, Container: Container,
-		Command: []string{sessionBin, "sh", "-c", readMarkerScript}, Stdout: &out, Stderr: io.Discard})
+		Command: AsSetup([]string{sessionBin, "sh", "-c", readMarkerScript}), Stdout: &out, Stderr: io.Discard})
 	if err != nil {
 		return mk, false, err
 	}
@@ -622,7 +622,7 @@ func (m *Manager) pullInto(ctx context.Context, lease string, st claude.State) e
 		done <- unpacked{sk, err}
 	}()
 	code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: lease, Container: Container,
-		Command: []string{sessionBin, "sh", "-c", pullScript, "_", leaseKey}, Stdout: pw, Stderr: m.Err})
+		Command: AsSetup([]string{sessionBin, "sh", "-c", pullScript, "_", leaseKey}), Stdout: pw, Stderr: m.Err})
 	pw.Close()
 	u := <-done
 	if err != nil {

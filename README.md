@@ -127,7 +127,9 @@ berth speaks Docker's and Compose's words. A *lease* is the pod you work in; an 
 Coming from an older berth? See the [CHANGELOG](CHANGELOG.md) for the old names.
 
 A lease ends `grace` seconds after its last shell closes, `idle` seconds after it starts if nobody ever attaches, and `ttl` seconds after it
-starts whatever happens (also enforced by Kubernetes as `activeDeadlineSeconds`). Configuration and policy are YAML:
+starts whatever happens (also enforced by Kubernetes as `activeDeadlineSeconds`). What berth does to set a lease up (init steps, `sync:` and `--claude`
+copies, a `berth cp`, the rsync transport) keeps the lease alive while it runs but is **not a shell**: after `berth up` you still have the whole `idle` time to
+enter the lease, and the short `grace` starts only after a session of your own (`berth exec`, a command, a job) has closed. Configuration and policy are YAML:
 [docs/config.md](docs/config.md), [docs/policy.md](docs/policy.md), [examples/](examples/).
 
 ## Security model

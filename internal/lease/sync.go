@@ -163,7 +163,7 @@ func (m *Manager) CopyToWith(ctx context.Context, lease, src, rpath string, o Co
 	}()
 	code, err := m.KC.Exec(ctx, kube.ExecOptions{
 		Namespace: m.NS, Pod: lease, Container: Container,
-		Command: []string{sessionBin, "sh", "-c", upScript, "_", rpath, filepath.Base(filepath.Clean(src))},
+		Command: AsSetup([]string{sessionBin, "sh", "-c", upScript, "_", rpath, filepath.Base(filepath.Clean(src))}),
 		Stdin:   pr, Stderr: m.Err,
 	})
 	pr.Close()
@@ -179,14 +179,14 @@ func (m *Manager) CopyToWith(ctx context.Context, lease, src, rpath string, o Co
 // LeaseHas reports whether a command is on the lease's PATH as a session sees it.
 func (m *Manager) LeaseHas(ctx context.Context, lease, command string) bool {
 	code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: lease, Container: Container,
-		Command: []string{sessionBin, "sh", "-c", `command -v "$1" >/dev/null 2>&1`, "_", command}, Stdout: io.Discard, Stderr: io.Discard})
+		Command: AsSetup([]string{sessionBin, "sh", "-c", `command -v "$1" >/dev/null 2>&1`, "_", command}), Stdout: io.Discard, Stderr: io.Discard})
 	return err == nil && code == 0
 }
 
 // MkdirAll makes a directory on the lease; path is "~/x/y" as config.SyncDst returns it.
 func (m *Manager) MkdirAll(ctx context.Context, lease, path string) error {
 	code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: lease, Container: Container,
-		Command: []string{sessionBin, "sh", "-c", `d=$HOME/${1#"~/"}; mkdir -p "$d"`, "_", path}, Stdout: io.Discard, Stderr: m.Err})
+		Command: AsSetup([]string{sessionBin, "sh", "-c", `d=$HOME/${1#"~/"}; mkdir -p "$d"`, "_", path}), Stdout: io.Discard, Stderr: m.Err})
 	if err != nil {
 		return err
 	}

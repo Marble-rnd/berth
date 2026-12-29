@@ -12,11 +12,15 @@ main container starts as this user).
    file; and, for each cluster in `/run/berth/config/delegation.yaml` under `kube.eks`, write a kubeconfig into `$KUBECONFIG`;
 3. start `dockerd-rootless.sh` (the daemon reads `/etc/docker/daemon.json`, which berth mounts per lease);
 4. when `docker info` answers, create `/tmp/berth-ready`;
-5. loop: count live sessions (files in `/tmp/berth-sessions` named after a process id that is alive); exit 0 after `BERTH_GRACE` seconds with none
-   (`BERTH_IDLE` if none ever came), and after `BERTH_TTL` seconds in any case.
+5. loop: count live sessions (files named after a process id that is alive, in `/tmp/berth-sessions` for a person's sessions and in `/tmp/berth-setup` for
+   berth's own setup sessions); exit 0 after `BERTH_GRACE` seconds with none (`BERTH_IDLE` if no person's session ever came), and after `BERTH_TTL` seconds in
+   any case. A setup session keeps the lease alive while it runs and restarts the waiting when it ends, but it is not "a shell": it never turns the idle time
+   into the grace.
 
 **`/opt/berth/berth-session`** registers a session and runs a command (a login shell when there is none): it waits for `/tmp/berth-ready`, touches
-`/tmp/berth-sessions/$$`, removes it on exit, then runs the command in `/home/runner`.
+`/tmp/berth-sessions/$$` (`/tmp/berth-setup/$$` when the environment variable `BERTH_SESSION_KIND=setup` is set, which the client does for init steps, copies,
+staging and the rsync transport; the variable is removed before the command runs and an older berth-session ignores it), removes it on exit, then runs the
+command in `/home/runner`.
 
 **Environment** the client sets: `PATH`, `USER`, `LOGNAME`, `XDG_RUNTIME_DIR=/tmp/xdg`, `DOCKER_HOST=unix:///tmp/xdg/docker.sock`,
 `DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK=false` (so containers can reach `host.docker.internal`), `BERTH_GRACE`, `BERTH_IDLE`, `BERTH_TTL`,

@@ -55,13 +55,14 @@ check:
 	$(MAKE) chart-lint
 	@echo "check: ok"
 
-check-kind:
+# the e2e tests run ../bin/berth, so it is built first: a stale binary would test the old client against the new overlay
+check-kind: build
 	$(MAKE) chart-test BERTH_CONTEXT=$(BERTH_CONTEXT)
 	$(MAKE) dev-images
 	kind load docker-image berth-tools:$(DEVTAG) berth-toolbox:$(DEVTAG) --name $(patsubst kind-%,%,$(BERTH_CONTEXT))
 	$(MAKE) toolbox-test
 	TOOLS=berth-tools:$(DEVTAG) TOOLBOX=berth-toolbox:$(DEVTAG) overlay/test/run.sh $(BERTH_CONTEXT)
-	BERTH_TOOLS=berth-tools:$(DEVTAG) BERTH_TOOLBOX=berth-toolbox:$(DEVTAG) BERTH_CONTEXT=$(BERTH_CONTEXT) $(GO) test -tags e2e ./e2e/ -run 'TestImagesAndTiersInOverlayMode|TestToolsInOverlayMode|TestClipboardBridge|TestInitSteps|TestInitCtrlC|TestALeaseWithoutBash|TestTheLocalBinIsOnThePath|TestEditorsOnAPty|TestShellChoice|TestSyncFolders|TestClaudeInALease' -v -timeout 45m
+	BERTH_TOOLS=berth-tools:$(DEVTAG) BERTH_TOOLBOX=berth-toolbox:$(DEVTAG) BERTH_CONTEXT=$(BERTH_CONTEXT) $(GO) test -count=1 -tags e2e ./e2e/ -run 'TestImagesAndTiersInOverlayMode|TestToolsInOverlayMode|TestClipboardBridge|TestInitSteps|TestInitCtrlC|TestALeaseWithoutBash|TestTheLocalBinIsOnThePath|TestEditorsOnAPty|TestShellChoice|TestSyncFolders|TestClaudeInALease|TestSetupIsNotAShell' -v -timeout 45m
 
 dev-tag:
 	@hack/devtag.sh

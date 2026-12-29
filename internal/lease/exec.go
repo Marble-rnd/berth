@@ -72,7 +72,7 @@ func WrapCommand(cmd []string, envFile, dir string) []string {
 // stageEnv writes the variables into a private file in the lease and returns its path. They travel over stdin, never in an argument list.
 func (m *Manager) stageEnv(ctx context.Context, lease string, pairs []string) (string, error) {
 	var out strings.Builder
-	code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: lease, Container: Container, Command: []string{sessionBin, "sh", "-c", stageScript},
+	code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: lease, Container: Container, Command: AsSetup([]string{sessionBin, "sh", "-c", stageScript}),
 		Stdin: strings.NewReader(exportLines(pairs)), Stdout: &out, Stderr: m.Err})
 	if err != nil {
 		return "", err

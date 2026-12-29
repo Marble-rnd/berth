@@ -1,0 +1,33 @@
+#!/bin/sh
+# Run by `berth exec`: registers this session with berth-init, then runs the command (default: a login shell).
+# This is what a person's PATH is built here: bin (docker, sudo) first, then the image's own PATH, then the busybox applets. libexec is not on it.
+R=${BERTH_RO:-/opt/berth}
+: "${HOME:=/home/runner}"; export HOME
+# $HOME/.local/bin is always on PATH: it is where `uv tool install`, pipx, `pip install --user` and many installers put commands, and it appears after the
+# lease starts (so the directory need not exist now). After berth's own bin and the tools, before the image's PATH; not added again when it is already there
+# (a nested session, or a PATH the person extended themselves).
+case ":$PATH:" in *":$HOME/.local/bin:"*) _lb= ;; *) _lb="$HOME/.local/bin:" ;; esac
+PATH="/opt/berth/bin:$R/bin:${_lb}$PATH:/opt/berth/sbin"; export PATH
+unset _lb
+# the tools this lease asked for (docs/toolbox.md): each is mounted at /opt/berth-tools/NAME, so only the lease's own are there. Their bin goes before the
+# image's own PATH (a lease gets the tool it asked for, whatever the image has), and a tool's env.sh adds what it needs (nvm's directory, uv's settings).
+for _t in /opt/berth-tools/*; do
+  [ -d "$_t/bin" ] || continue
+  case ":$PATH:" in *":$_t/bin:"*) ;; *) PATH="$_t/bin:$PATH" ;; esac
+done
+export PATH
+for _t in /opt/berth-tools/*; do [ -r "$_t/env.sh" ] && . "$_t/env.sh"; done
+unset _t
+: "${XDG_RUNTIME_DIR:=/tmp/xdg}"; export XDG_RUNTIME_DIR DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
+# a minimal image has no CA bundle, and the docker CLI (buildx fetches registry tokens itself) is a Go program that reads this
+[ -s /etc/ssl/certs/ca-certificates.crt ] || export SSL_CERT_FILE=$R/etc/ssl/ca-certificates.crt
+while [ ! -e /tmp/berth-ready ]; do sleep 0.5; done
+touch /tmp/berth-sessions/$$
+trap 'rm -f /tmp/berth-sessions/$$' EXIT
+cd "$HOME"
+if [ $# -eq 0 ]; then
+  # no command: the lease user's own login shell. berth-prepare wrote it into the passwd entry (the person's choice, else bash when the lease has it, else sh),
+  # so this is the one place that decides; the client does not guess. A shell that is gone (a custom image changed under it) falls back to sh.
+  _s=$(awk -F: -v id="$(id -u)" '$3==id{print $7; exit}' /etc/passwd 2>/dev/null)
+  if [ -n "$_s" ] && [ -x "$_s" ]; then "$_s" -l; else [ -n "$_s" ] && echo "berth: the shell $_s is not available here; using sh" >&2; sh -l; fi
+else "$@"; fi

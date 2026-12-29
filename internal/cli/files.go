@@ -125,7 +125,7 @@ func (a *app) rsh() *cobra.Command {
 			}
 			return a.run(func(ctx context.Context, m *lease.Manager) error {
 				code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: args[0], Container: lease.Container,
-					Command: append([]string{"/opt/berth/berth-session"}, args[1:]...), Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
+					Command: lease.AsSetup(append([]string{"/opt/berth/berth-session"}, args[1:]...)), Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
 				if err != nil {
 					return err
 				}

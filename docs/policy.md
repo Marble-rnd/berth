@@ -16,7 +16,7 @@ A principal's **class** comes from, in this order:
 ```yaml
 defaults:
   grace: 30s            # wait after the last shell closes
-  idle: 5m              # wait for the first shell
+  idle: 5m              # wait for the first shell (berth's own setup of the lease is not a shell; the wait counts from its end)
   ttl: 8h               # hard limit (also Kubernetes' activeDeadlineSeconds)
   max_grace: 10m
   max_idle: 30m

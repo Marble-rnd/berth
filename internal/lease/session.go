@@ -22,6 +22,15 @@ import (
 
 const sessionBin = "/opt/berth/berth-session"
 
+// AsSetup wraps a command that runs through berth-session so the session is registered as SETUP: the lease stays alive while it runs, but it is not the
+// person's first shell (berth-init: the idle time is still whole after it, and the 30 s grace does not start because of it). It is for every session
+// berth opens for its own purposes (init steps, copies, the rsync transport, staging, probes). A person's own sessions (berth exec, a shell, a command, a
+// job) are not wrapped. The variable is set by sh and read (and removed) by berth-session; an older berth-session in a lease image ignores it, so a new
+// client with an old overlay keeps the old behaviour. sh is what every other berth script here already needs.
+func AsSetup(cmd []string) []string {
+	return append([]string{"sh", "-c", `BERTH_SESSION_KIND=setup exec "$@"`, "_"}, cmd...)
+}
+
 // bannerScript runs in the lease: it prints the mount map (with real sizes from df) and then becomes the session.
 const bannerScript = `echo; echo "── $1"; shift
 printf "  %-34s %-10s %-26s %-36s %s\n" PATH KEEPS WHAT BACKING "USED/SIZE"
@@ -253,7 +262,7 @@ func (m *Manager) CopyFromWith(ctx context.Context, lease, rpath, dst string, ex
 		out = io.MultiWriter(pw, prog)
 		defer prog.Start()()
 	}
-	code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: lease, Container: Container, Command: args, Stdout: out, Stderr: m.Err})
+	code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: lease, Container: Container, Command: AsSetup(args), Stdout: out, Stderr: m.Err})
 	pw.Close()
 	uerr := <-done
 	if err != nil {

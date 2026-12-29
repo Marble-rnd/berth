@@ -22,8 +22,13 @@ unset _t
 # a minimal image has no CA bundle, and the docker CLI (buildx fetches registry tokens itself) is a Go program that reads this
 [ -s /etc/ssl/certs/ca-certificates.crt ] || export SSL_CERT_FILE=$R/etc/ssl/ca-certificates.crt
 while [ ! -e /tmp/berth-ready ]; do sleep 0.5; done
-touch /tmp/berth-sessions/$$
-trap 'rm -f /tmp/berth-sessions/$$' EXIT
+# a session berth opens for its own setup (the client sets BERTH_SESSION_KIND=setup: init steps, copies, the rsync transport, staging) is registered apart:
+# berth-init keeps the lease alive for it but does not take it for the person's first shell. An older berth-session ignores the variable (all sessions alike).
+_kd=/tmp/berth-sessions; [ "${BERTH_SESSION_KIND:-}" = setup ] && _kd=/tmp/berth-setup
+unset BERTH_SESSION_KIND
+mkdir -p "$_kd" 2>/dev/null
+touch "$_kd/$$"
+trap 'rm -f "$_kd/$$"' EXIT
 cd "$HOME"
 if [ $# -eq 0 ]; then
   # no command: the lease user's own login shell. berth-prepare wrote it into the passwd entry (the person's choice, else bash when the lease has it, else sh),

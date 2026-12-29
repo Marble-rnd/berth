@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # usage: mkpod.sh NAME IMAGE [sudo(0|1)]   -> a lease-shaped pod on stdout, the way the client will build it with the overlay
-#   env: TOOLBOX (the berth-toolbox image) and TOOLSET (comma-separated tool names): mount those tools from it, volume mode only; NOPROFILE=1 leaves out the /etc/profile.d mount (to show that the login-shell checks fail without it), NS (default berth-overlay-test), TOOLS (the berth-tools image), MODE (copy|volume), TUNPATH (default /dev/net/tun), NODESELECTOR (yaml map)
+#   env: GRACE and IDLE (the lease timers in seconds, default 600 and 900: the lease must outlive the tests; the timer test sets small ones), TOOLBOX (the berth-toolbox image) and TOOLSET (comma-separated tool names): mount those tools from it, volume mode only; NOPROFILE=1 leaves out the /etc/profile.d mount (to show that the login-shell checks fail without it), NS (default berth-overlay-test), TOOLS (the berth-tools image), MODE (copy|volume), TUNPATH (default /dev/net/tun), NODESELECTOR (yaml map)
 ns=${NS:-berth-overlay-test}; tools=${TOOLS:-berth-tools:dev}; tun=${TUNPATH:-/dev/net/tun}; name=$1; image=$2; sudo=${3:-0}; mode=${MODE:-copy}
 if [ "$mode" = volume ]; then ro=/opt/berth-ro/bundle; else ro=/opt/berth; fi
 toolmounts=""; toolvol=""
@@ -52,8 +52,8 @@ $( [ -n "$prepenv" ] && echo "    env: [$prepenv]" )
     - {name: USER, value: runner}
     - {name: LOGNAME, value: runner}
     - {name: BERTH_RO, value: "$ro"}
-    - {name: BERTH_GRACE, value: "600"}
-    - {name: BERTH_IDLE, value: "900"}
+    - {name: BERTH_GRACE, value: "${GRACE:-600}"}
+    - {name: BERTH_IDLE, value: "${IDLE:-900}"}
     - {name: BERTH_TTL, value: "3000"}
     securityContext:
       runAsUser: 1001

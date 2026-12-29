@@ -80,6 +80,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - The shell variant of the client (`contrib/bash`): it only knew the baked-in image shape and the old command surface. The Go client is the only client.
 
 ### Fixed
+- **A new lease no longer ends 30 seconds after `berth up` finishes.** The sessions berth opens to set a lease up (init steps, `sync:` and `--claude` copies, staging
+  of `-e` variables, the rsync transport, the pull-back) counted as "a shell was used and closed", so a lease nobody entered within the 30 s grace after setup
+  was ended instead of waiting the `idle` time (5 minutes). They are now registered as setup sessions (`berth-session` with `BERTH_SESSION_KIND=setup`, set by the
+  client): they keep the lease alive while they run, are never the first shell, and the full `idle` time counts from their end. A session of your own
+  (`berth exec`, a command, a job) still gives the usual grace. The fix is in the overlay image (`berth-init`, `berth-session`): a new client with an old overlay
+  behaves as before, and an old client with a new overlay too.
 - **A lease image no longer needs bash.** Detached jobs (`exec -d`, `top`, `logs`, `wait`, `kill`), `berth cp` in both directions, the banner of an interactive `berth exec LEASE` and the session count ran as `bash -c` and failed with `bash: not found` on a bare Alpine (and `--tools none`). All of them are POSIX `sh` scripts now (no `[[ ]]`, `${x/y/z}`, `printf %q` or here-strings), tested under dash, busybox ash and in Alpine and Debian containers. The login shell is still `bash -l` when there is a bash (the toolbox's or the image's), else `sh -l`.
 - `berth cp` works when the destination does not exist and tells you at once when it cannot: a path that cannot be created used to fail only after the whole upload.
 - Login shells lost berth's tools: in overlay mode `berth shell` starts `bash -l`, and a stock image's `/etc/profile` resets PATH, so `docker: command not found` in an interactive shell (`berth exec`, not a login shell, worked, which is why the tests missed it). `berth-prepare` now writes `/etc/profile.d/zz-berth.sh`, mounted read-only, which puts berth's `bin` (and `DOCKER_HOST`) back in every login shell: `berth shell`, `bash -lc`, `su -l`. Admission allows exactly that mount and nothing else at `/etc`, `/etc/profile.d` or under it. Needs the new berth-tools image: with an older one nothing breaks, but the PATH is not fixed, and on Ubuntu a login shell prints one `is a directory` line.

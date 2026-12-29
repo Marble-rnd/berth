@@ -132,7 +132,7 @@ const createsScript = `p=$1; case $p in "~") p=$HOME ;; "~/"*) p=$HOME/${p#"~/"}
 
 // initRunner runs one staged step: $1 seconds, $2 the file, $3 a token, $4 "script" or "run". The step gets its own session and process group (setsid),
 // stdin from /dev/null, and a watchdog that ends the whole group after the time limit (TERM, then KILL 3 seconds later); the exit code of a timeout is
-// 124. The file is removed afterwards. The step runs inside berth-session, so it counts as a session: the lease is not ended while it runs. kill takes
+// 124. The file is removed afterwards. The step runs inside berth-session as a setup session: the lease is not ended while it runs, and it is not the person's first shell. kill takes
 // "--" in dash but not in busybox, so it is tried both ways.
 const initRunner = `secs=$1; f=$2; tok=$3; kind=$4
 cd "$HOME" 2>/dev/null || cd /
@@ -321,8 +321,8 @@ func (m *Manager) runInitStep(ctx context.Context, lease string, st InitStep, qu
 	return code, timedOut, err
 }
 
-// leaseExec runs a command in the lease through berth-session, which puts the tools, ~/.local/bin and the delegated environment in place and counts it as a session.
+// leaseExec runs a command in the lease through berth-session, which puts the tools, ~/.local/bin and the delegated environment in place. It is a SETUP session (AsSetup): it keeps the lease alive while it runs, but does not count as the person's first shell.
 func (m *Manager) leaseExec(ctx context.Context, lease string, cmd []string, in io.Reader, out, errw io.Writer) (int, error) {
-	o := kube.ExecOptions{Namespace: m.NS, Pod: lease, Container: Container, Command: append([]string{sessionBin}, cmd...), Stdin: in, Stdout: out, Stderr: errw}
+	o := kube.ExecOptions{Namespace: m.NS, Pod: lease, Container: Container, Command: AsSetup(append([]string{sessionBin}, cmd...)), Stdin: in, Stdout: out, Stderr: errw}
 	return m.KC.Exec(ctx, o)
 }

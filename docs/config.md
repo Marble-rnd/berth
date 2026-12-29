@@ -171,7 +171,9 @@ If berth finds no tool, it says so once and leaves the copy to your terminal. `b
 
 ## `lease`
 
-`grace`, `idle` and `ttl` as `30`, `30s`, `5m` or `8h`. The environment variables `BERTH_GRACE`, `BERTH_IDLE` and `BERTH_TTL` win over the config.
+`grace` (after your last session closes), `idle` (after the lease starts, if you never open a session) and `ttl` as `30`, `30s`, `5m` or `8h`. What berth runs in a
+new lease for its own setup (init steps, `sync:` and `--claude` copies, staging, a `berth cp`, the rsync transport) is not one of your sessions: it keeps the
+lease alive while it runs, and the `idle` time (not the short `grace`) counts from its end. The environment variables `BERTH_GRACE`, `BERTH_IDLE` and `BERTH_TTL` win over the config.
 A value above the policy maximum is clamped, with a note.
 
 ## Environment variables of the client

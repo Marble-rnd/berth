@@ -46,7 +46,7 @@ The init containers and mounts, in order:
    copies of `passwd`, `group`, `subuid` and `subgid` (adding the lease user if the image has no uid 1001) into the `etc-overlay` volume, and prepares
    the home volume. It needs nothing from your image: no shell, no `useradd` (it runs the bundled busybox).
 3. **the main container**: your image, as **uid 1001, never root**. It runs `/opt/berth/libexec/busybox sh /opt/berth/libexec/berth-init`, which starts
-   rootless Docker and ends the lease when the last shell is gone. The `etc-overlay` files are mounted over `/etc/passwd`, `/etc/group`, `/etc/subuid`,
+   rootless Docker and ends the lease when the last shell is gone (the sessions berth opens for its own setup are not shells: see [image-contract.md](image-contract.md)). The `etc-overlay` files are mounted over `/etc/passwd`, `/etc/group`, `/etc/subuid`,
    `/etc/subgid`, and a snippet is mounted read-only at `/etc/profile.d/zz-berth.sh` (see "Login shells").
 
 The pod needs: `hostUsers: false`; `procMount: Unmasked`; seccomp and AppArmor `Unconfined`; `allowPrivilegeEscalation: true` (the file capabilities
@@ -72,7 +72,7 @@ in volume mode). The two modes pass the same tests.
 | `BERTH_SUDO` | init 1 | `1` gives `sudo` its capabilities; anything else leaves it unable to work |
 | `BERTH_USER`, `BERTH_UID` | init 2 | the lease user (default `runner`, 1001). An image whose uid 1001 already belongs to someone is used as it is |
 | `BERTH_RO` | main | the read-only bundle root (see above) |
-| `BERTH_IDLE`, `BERTH_GRACE`, `BERTH_TTL` | main | seconds to wait for the first shell (300), seconds with no shell before the lease ends (30), hard limit (28800) |
+| `BERTH_IDLE`, `BERTH_GRACE`, `BERTH_TTL` | main | seconds to wait for the first shell (300; berth's own setup sessions are not a shell, the wait restarts when they end), seconds with no shell before the lease ends (30), hard limit (28800) |
 | `HOME`, `USER`, `LOGNAME` | main | `/home/runner`, `runner`, `runner` |
 | `DOCKERD_ROOTLESS_ROOTLESSKIT_NET` | main | defaults to `slirp4netns` |
 

@@ -1,6 +1,9 @@
 #!/bin/sh
 # PID 1 of a lease pod, running as the lease user (not root): starts rootless dockerd, then ends the pod when the last shell is gone.
 #   BERTH_IDLE seconds to wait for the first shell (default 300); BERTH_GRACE seconds without a shell before the pod ends (default 30);
+#   A "shell" is a USER session (berth exec, a shell, a command, a job). The sessions berth opens for its own setup (init steps, copies, the rsync
+#   transport, staging of variables: berth-session with BERTH_SESSION_KIND=setup, registered in /tmp/berth-setup) keep the lease alive while they run
+#   but are never the first shell: after setup the lease still has the whole idle time to be entered.
 #   BERTH_TTL hard limit in seconds (default 28800). BERTH_RO is the read-only bundle root (copy mode: /opt/berth; volume mode: /opt/berth-ro/bundle).
 set -u
 R=${BERTH_RO:-/opt/berth}   # /opt/berth always holds the files that carry capabilities, whatever the mode
@@ -12,7 +15,7 @@ PATH="/opt/berth/libexec:$R/libexec:/opt/berth/bin:$R/bin:$PATH:/opt/berth/sbin"
 : "${HOME:=/home/runner}"; export HOME
 : "${DOCKERD_ROOTLESS_ROOTLESSKIT_NET:=slirp4netns}"; export DOCKERD_ROOTLESS_ROOTLESSKIT_NET
 : "${DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK:=false}"; export DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK
-mkdir -p "$XDG_RUNTIME_DIR" "$HOME/.local/share/docker" /tmp/berth-sessions "$HOME/.docker"
+mkdir -p "$XDG_RUNTIME_DIR" "$HOME/.local/share/docker" /tmp/berth-sessions /tmp/berth-setup "$HOME/.docker"
 chmod 700 "$XDG_RUNTIME_DIR"
 # --- delegated credentials (berth up): generated into /run/berth/gen (a memory volume), never into the home ---
 : "${AWS_CONFIG_FILE:=/run/berth/gen/aws-config}"; : "${KUBECONFIG:=/run/berth/gen/kube-config}"; export AWS_CONFIG_FILE KUBECONFIG
@@ -44,12 +47,18 @@ docker info >/dev/null 2>&1 && echo ready > /tmp/berth-ready || { echo "dockerd 
 now() { date +%s; }
 start=$(now); empty_since=$(now); seen=0
 while :; do
-  live=0
+  live=0; setup=0
   for f in /tmp/berth-sessions/*; do
     [ -e "$f" ] || continue
     if kill -0 "$(basename "$f")" 2>/dev/null; then live=$((live+1)); else rm -f "$f"; fi
   done
+  for f in /tmp/berth-setup/*; do
+    [ -e "$f" ] || continue
+    if kill -0 "$(basename "$f")" 2>/dev/null; then setup=$((setup+1)); else rm -f "$f"; fi
+  done
   if [ "$live" -gt 0 ]; then seen=1; empty_since=$(now); fi
+  # berth's own setup keeps the lease alive, and the waiting (idle or grace) starts when it ends, but it is not a person's shell: seen stays as it was
+  if [ "$setup" -gt 0 ]; then empty_since=$(now); fi
   limit=${BERTH_GRACE:-30}; [ "$seen" = 0 ] && limit=${BERTH_IDLE:-300}
   [ $(($(now)-empty_since)) -ge "$limit" ] && { echo "no shells for ${limit}s, ending lease"; exit 0; }
   [ $(($(now)-start)) -ge "${BERTH_TTL:-28800}" ] && { echo "TTL reached"; exit 0; }

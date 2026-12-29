@@ -4,7 +4,7 @@
 #   overlay/test/run.sh [kind-context]
 #   env: TOOLS (berth-tools image, default berth-tools:dev; it must be on the nodes: `kind load docker-image`), NS, WAIT (seconds per pod, 240),
 #        TOOLBOX (the berth-toolbox image on the nodes, default berth-toolbox:dev) and TOOL_CASES ("deb13 alp322": the images that also get the tools, volume mode;
-#        TOOLSET, default every default tool, is what they ask for), IMAGES (space separated), MODES (copy volume), SUDO_CASES ("deb13:copy alp322:volume"), KEEP=1 (leave the namespace)
+#        TOOLSET, default every default tool, is what they ask for), TIMER_CASES (images for the lease timer test, default alp322; empty skips), IMAGES (space separated), MODES (copy volume), SUDO_CASES ("deb13:copy alp322:volume"), KEEP=1 (leave the namespace)
 cd "$(dirname "$0")"
 export CTX=${1:-${CTX:-kind-berth-overlay}} NS=${NS:-berth-overlay-test} TOOLS=${TOOLS:-berth-tools:dev} TOOLBOX=${TOOLBOX:-berth-toolbox:dev}
 TOOL_CASES=${TOOL_CASES-"deb13 alp322"}
@@ -79,6 +79,15 @@ _k=0
 for c in $SHELL_CASES; do
   IFS=: read -r _nm _img _ts _ch _pw _z _note <<<"$c"; _k=$((_k+1))
   shell_one "sh$_k-$_nm-${_ch:-default}" "$(image_of "$_img")" "$_ts" "$_ch" "$_pw" "$_z" "$_note"
+done
+# The lease timers (docs/overlay.md): berth's own setup sessions keep a lease alive but are not "a shell". One pod per scenario with small timers (grace 6 s,
+# idle 24 s), run in parallel; TIMER_CASES is the list of images ("" skips).
+TIMER_CASES=${TIMER_CASES-"alp322"}
+for n in $TIMER_CASES; do
+  echo "################ lease timers ($n)"
+  out=$(./timer-test.sh "$(image_of "$n")"); rc=$?
+  echo "$out"
+  total=$((total+$(printf '%s\n' "$out" | grep -c '^\(PASS\|FAIL\)'))); failed=$((failed+rc))
 done
 for c in $SUDO_CASES; do run_one "${c%%:*}-${c##*:}-sudo" "$(image_of "${c%%:*}")" 1 "${c##*:}"; done
 echo
