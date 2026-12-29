@@ -161,6 +161,9 @@ func buildOverlayPod(p Params) (*corev1.Pod, error) {
 	volumes, mounts = append(volumes, sv...), append(mounts, sm...)
 
 	annotations := map[string]string{AnnoAWS: p.AWSProfile}
+	if p.Claude != "" {
+		annotations[AnnoClaude] = p.Claude
+	}
 	if p.Sudo {
 		annotations[AnnoSudo] = "true"
 	}

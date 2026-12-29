@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -39,6 +40,11 @@ func (m *Manager) RunNew(ctx context.Context, o RunOptions, in *os.File, out, er
 		}
 		return 1, err
 	}
+	if o.Dir == "" && o.Up.Claude == "full" { // run the command in the lease's copy of the project folder, as a person would after cd
+		if mk, ok, merr := m.leaseMarker(ctx, name); merr == nil && ok {
+			o.Dir = strings.TrimPrefix(leaseTilde(mk.LeaseDir), "~/")
+		}
+	}
 	if o.Detach {
 		cmd, err := m.wrap(ctx, name, o.Command, o.Env, "")
 		if err == nil {
@@ -61,6 +67,7 @@ func (m *Manager) RunNew(ctx context.Context, o RunOptions, in *os.File, out, er
 	}
 	code, err := m.Exec(ctx, name, cmd, in, out, errw)
 	bg := context.WithoutCancel(ctx)
+	m.claudePullBeforeEnd(bg, name) // sessions made by the command come back before the lease goes (or is held)
 	if o.Keep > 0 && err == nil {
 		// a detached sleep is a session, so the lease stays alive that long
 		if _, herr := m.RunJob(bg, name, "", 0, []string{"sleep", strconv.Itoa(o.Keep)}); herr == nil {

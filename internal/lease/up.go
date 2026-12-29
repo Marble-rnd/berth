@@ -38,6 +38,11 @@ type UpOptions struct {
 	Init         []InitFlag
 	InitRequired bool
 	NoInit       bool
+	// Claude is --claude: "full" (Claude Code, login, config, the project folder's code and sessions) or "config" (Claude Code, login and config only: for an
+	// agent). ClaudeDir is --claude-dir (default: the current directory). NoClaudePullback is --no-claude-pullback: sessions made in the lease stay there.
+	Claude           string
+	ClaudeDir        string
+	NoClaudePullback bool
 }
 
 // checkSudoRequest refuses --sudo before anything is created: it needs the overlay, and a class the policy allows it for. Admission checks the same
@@ -133,6 +138,11 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if o.Claude != "" {
+		if tools, toolNotes, err = claudeTools(pr, tools, toolNotes); err != nil {
+			return "", err
+		}
+	}
 	if err := m.applyQuota(ctx, BuildQuota(m.NS, pr.Policy.QuotaFor(pr.Class, m.quotaDefaults()))); err != nil {
 		return "", fmt.Errorf("quota: %w", err)
 	}
@@ -141,6 +151,10 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 		return "", err
 	}
 	shell, err := m.leaseShell(pr, o, d, tools)
+	if err != nil {
+		return "", err
+	}
+	cplan, err := m.planClaude(o, d)
 	if err != nil {
 		return "", err
 	}
@@ -217,7 +231,7 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 		WorkSize: m.Getenv("BERTH_WORK_SIZE"), WorkDir: m.Getenv("BERTH_WORKDIR"), HostGateway: m.Getenv("BERTH_HOST_GATEWAY"),
 		HasDelegation: rawCfg != "", FileEnv: map[string]string{}, ImagePullSecrets: pr.Policy.PullSecrets(), TunPath: pr.Policy.TunHostPath(), TierDef: tierDef,
 		OverlayImage: pr.Policy.OverlayImage(), OverlayMode: pr.Policy.OverlayMode(), Sudo: o.Sudo,
-		ToolboxImage: pr.Policy.ToolboxImage(), Tools: tools, Shell: shell,
+		ToolboxImage: pr.Policy.ToolboxImage(), Tools: tools, Shell: shell, Claude: claudeAnnoValue(cplan),
 	}
 
 	// --- AWS credentials
@@ -334,6 +348,9 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 	m.initMessages(ctx, o.Name)
 	if len(d.Sync) > 0 {
 		m.syncAtStart(ctx, o.Name, d, mode, o.Tier)
+	}
+	if cplan != nil {
+		m.claudeAtStart(ctx, o.Name, cplan, d, mode, o.Tier)
 	}
 	for _, w := range initWarns {
 		m.logf("%s", w)
@@ -547,4 +564,43 @@ func (m *Manager) leaseShell(pr *Principal, o UpOptions, d *config.Delegation, t
 		m.logf("note: shell %s comes from the image or from the tool of that name (this lease has no %s tool: --tools +%s); if the image has none, you get sh and the shell says so", name, name, name)
 	}
 	return name, nil
+}
+
+// claudeTools adds the tools the Claude installer needs (bash and curl) to the lease's tools, with a note, when the cluster has a toolbox. Without a
+// toolbox the lease has what its image has, and the install step says what is missing.
+func claudeTools(pr *Principal, tools, notes []string) ([]string, []string, error) {
+	p := pr.Policy
+	if p.ToolboxImage() == "" {
+		return tools, notes, nil
+	}
+	have := map[string]bool{}
+	for _, t := range tools {
+		have[t] = true
+	}
+	var added []string
+	for _, t := range []string{"bash", "curl"} {
+		if !have[t] {
+			added = append(added, t)
+		}
+	}
+	if len(added) == 0 {
+		return tools, notes, nil
+	}
+	want := append(append([]string{}, tools...), added...)
+	out, more, err := config.ResolveTools(strings.Join(want, ","), p.ToolsDefault(pr.Class), p.ToolsAllowed(pr.Class))
+	if err != nil {
+		return nil, nil, fmt.Errorf("--claude needs the tools %s: %w", strings.Join(added, " and "), err)
+	}
+	return out, append(append([]string{}, notes...), append([]string{fmt.Sprintf("tools: %s added (--claude needs them)", strings.Join(added, ", "))}, more...)...), nil
+}
+
+// claudeAnnoValue is the berth/claude annotation: the mode, ",nopull" when sessions are not brought back by themselves.
+func claudeAnnoValue(p *claudePlan) string {
+	if p == nil {
+		return ""
+	}
+	if p.Mode == "full" && !p.Pullback {
+		return p.Mode + ",nopull"
+	}
+	return p.Mode
 }

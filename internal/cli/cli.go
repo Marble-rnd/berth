@@ -149,7 +149,7 @@ func Root() *cobra.Command {
 			root.AddCommand(c)
 		}
 	}
-	add(groupLeases, a.up(), a.runCmd(), a.execCmd(), a.ps(), a.down(), a.refresh())
+	add(groupLeases, a.up(), a.runCmd(), a.execCmd(), a.claudeCmd(), a.ps(), a.down(), a.refresh())
 	add(groupJobs, a.top(), a.logs(), a.waitJob(), a.killJob())
 	add(groupFiles, a.cp(), a.rsync(), a.sync())
 	add(groupInspect, a.image(), a.images(), a.tier(), a.tool(), a.info())

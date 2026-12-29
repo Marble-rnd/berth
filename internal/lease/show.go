@@ -372,6 +372,7 @@ func (m *Manager) Info(ctx context.Context, profile string, allowStatic bool) er
 		fmt.Fprintf(m.Out, "Shell:       %s\n", m.shellLine(p, pr.Class, d))
 	}
 	fmt.Fprintf(m.Out, "Clipboard:   %s\n", m.clipboardLine(d))
+	fmt.Fprintf(m.Out, "Claude:      %s\n", claudeLine(d))
 	for i, e := range d.Sync {
 		label := ""
 		if i == 0 {
@@ -454,4 +455,28 @@ func initLine(d *config.Delegation) string {
 		s = "s"
 	}
 	return fmt.Sprintf("%d step%s run in a lease when it is ready: %s (berth up --no-init skips them)", len(d.Init), s, strings.Join(names, ", "))
+}
+
+// claudeLine says what berth up --claude would bring, from the config.
+func claudeLine(d *config.Delegation) string {
+	c := d.Claude
+	login := "your login is copied"
+	switch {
+	case !c.UseCredentials():
+		login = "no login copied (claude: {credentials: false})"
+	}
+	for _, e := range d.Env {
+		if e.Name == "CLAUDE_CODE_OAUTH_TOKEN" {
+			login = "logged in by CLAUDE_CODE_OAUTH_TOKEN from env:"
+		}
+	}
+	limit, err := c.MaxBytes()
+	if err != nil {
+		limit = config.DefaultClaudeMax
+	}
+	ver := "auto (the version of your claude)"
+	if v, err := c.VersionSpec(); err == nil && v != "" {
+		ver = v
+	}
+	return fmt.Sprintf("berth up IMAGE --claude: %s, config pack up to %s, version %s", login, config.FormatSize(limit), ver)
 }

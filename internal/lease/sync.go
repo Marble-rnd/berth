@@ -123,6 +123,8 @@ type CopyOptions struct {
 	Contents bool
 	// Progress, when set, counts the bytes sent and reports a slow copy.
 	Progress *Progress
+	// Files, when not nil (with Contents), limits the copy to these paths below src (relative, slash separated): the files git does not ignore.
+	Files []string
 }
 
 // CopyToWith is CopyTo with options.
@@ -151,7 +153,9 @@ func (m *Manager) CopyToWith(ctx context.Context, lease, src, rpath string, o Co
 		defer stop()
 	}
 	go func() {
-		if o.Contents {
+		if o.Contents && o.Files != nil {
+			pw.CloseWithError(tarx.PackItems(w, []tarx.Item{{Src: src, Files: o.Files, Exclude: o.Excludes}}))
+		} else if o.Contents {
 			pw.CloseWithError(tarx.PackContents(w, src, o.Excludes))
 		} else {
 			pw.CloseWithError(tarx.Pack(w, src, o.Excludes))
@@ -285,8 +289,26 @@ func (m *Manager) syncOne(ctx context.Context, lease string, e config.SyncEntry,
 	}
 	var bytes int64
 	var files int
+	var gitFiles []string
 	if st.IsDir() {
-		meas, err := tarx.Measure(src, e.Exclude)
+		var meas tarx.Measurement
+		var err error
+		if e.Gitignore {
+			gf, ok, gerr := tarx.GitFiles(src)
+			if gerr == nil && ok {
+				if gf == nil {
+					gf = []string{}
+				}
+				gitFiles = gf
+			} else {
+				m.logf("sync: %s: gitignore: is not a git work tree (or git failed): every file is copied", e.Src)
+			}
+		}
+		if gitFiles != nil {
+			meas, err = tarx.MeasureItems([]tarx.Item{{Src: src, Files: gitFiles, Exclude: e.Exclude}})
+		} else {
+			meas, err = tarx.Measure(src, e.Exclude)
+		}
 		if err != nil {
 			return fmt.Errorf("sync: %s: %v; skipped", e.Src, err)
 		}
@@ -316,7 +338,7 @@ func (m *Manager) syncOne(ctx context.Context, lease string, e config.SyncEntry,
 		m.logf("sync: %s: delete: needs rsync (here or in the lease there is none): nothing was removed", e.Src)
 	}
 	prog := NewProgress(m.Err, label, m.Getenv("BERTH_QUIET") != "")
-	opt := CopyOptions{Excludes: e.Exclude, Progress: prog}
+	opt := CopyOptions{Excludes: e.Exclude, Progress: prog, Files: gitFiles}
 	rpath := dst
 	if st.IsDir() {
 		opt.Contents = true

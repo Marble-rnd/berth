@@ -20,8 +20,10 @@ type Delegation struct {
 	// Sync lists laptop folders copied into the lease when it starts (and again by `berth sync`). Files is for single small files.
 	Sync []SyncEntry `json:"sync,omitempty"`
 	// Init lists commands and scripts run inside the lease when it is ready, after the folders are in place (see InitEntry).
-	Init  []InitEntry `json:"init,omitempty"`
-	Lease LeaseAsk    `json:"lease,omitempty"`
+	Init []InitEntry `json:"init,omitempty"`
+	// Claude says what `berth up --claude` brings to a lease: login, config pack, version (see ClaudeConfig).
+	Claude ClaudeConfig `json:"claude,omitempty"`
+	Lease  LeaseAsk     `json:"lease,omitempty"`
 	// Shell is the login shell `berth exec LEASE` opens, by name (bash, zsh, sh). Empty: bash when the lease has it, else sh. See ResolveShell.
 	Shell string `json:"shell,omitempty"`
 	// Clipboard is auto (default) or off: whether text a lease copies with OSC 52 is also put on your clipboard by berth. See ResolveClipboard.

@@ -11,6 +11,8 @@ import (
 
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/yaml"
+
+	"github.com/Marble-rnd/berth/internal/claude"
 )
 
 var varName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -86,7 +88,7 @@ func LintDelegation(raw []byte) []string {
 		return []string{"not valid YAML: " + err.Error()}
 	}
 	var w []string
-	w = append(w, unknownKeys(top, "", "aws", "kube", "env", "lease", "files", "sync", "init", "shell", "clipboard")...)
+	w = append(w, unknownKeys(top, "", "aws", "kube", "env", "lease", "files", "sync", "init", "claude", "shell", "clipboard")...)
 	if sh := top["shell"]; sh != nil { // "shell:" with no value is the default, not a mistake
 		if name, isStr := sh.(string); !isStr || (name != "" && !ValidShell(name)) {
 			w = append(w, fmt.Sprintf("shell '%v' is not one of %s (a name, not a path); the lease falls back to its default shell", sh, strings.Join(Shells, ", ")))
@@ -179,7 +181,7 @@ func LintDelegation(raw []byte) []string {
 
 	for i, e := range asList(top["sync"]) {
 		m := asMap(e)
-		w = append(w, unknownKeys(m, "sync", "src", "dst", "exclude", "max", "delete", "modes", "tiers")...)
+		w = append(w, unknownKeys(m, "sync", "src", "dst", "exclude", "max", "delete", "gitignore", "modes", "tiers")...)
 		src, _ := m["src"].(string)
 		if src == "" {
 			w = append(w, fmt.Sprintf("sync entry %d has no src (ignored)", i+1))
@@ -243,6 +245,35 @@ func LintDelegation(raw []byte) []string {
 		}
 		checkTierNames(&w, strList(m["tiers"]))
 		checkNames(&w, strList(m["modes"]), Modes, "mode")
+	}
+	w = append(w, lintClaude(asMap(top["claude"]))...)
+	return w
+}
+
+func lintClaude(m map[string]any) []string {
+	if m == nil {
+		return nil
+	}
+	w := unknownKeys(m, "claude", "credentials", "config", "max", "version")
+	if v, ok := m["credentials"]; ok && v != nil {
+		if _, isBool := v.(bool); !isBool {
+			w = append(w, "claude: credentials must be true or false")
+		}
+	}
+	for _, n := range strList(m["config"]) {
+		if why := claude.CheckConfigName(n); why != "" {
+			w = append(w, fmt.Sprintf("claude: config: %q %s (left out)", n, why))
+		}
+	}
+	if mx, ok := m["max"]; ok && mx != nil {
+		if _, err := ParseSize(fmt.Sprint(mx)); err != nil {
+			w = append(w, fmt.Sprintf("claude: max: %s (the default %s applies)", err, FormatSize(DefaultClaudeMax)))
+		}
+	}
+	if v, ok := m["version"]; ok && v != nil {
+		if s := fmt.Sprint(v); s != "auto" && !ValidClaudeVersion(s) {
+			w = append(w, fmt.Sprintf("claude: version %q is not auto, latest, stable or like 2.1.358 (auto is used)", s))
+		}
 	}
 	return w
 }

@@ -125,11 +125,15 @@ func (m *Manager) ExecIn(ctx context.Context, o ExecOptions, in *os.File, out, e
 		return 0, nil
 	}
 	if len(o.Command) == 0 && len(o.Env) == 0 && o.Dir == "" {
-		return m.Shell(ctx, o.Lease, in, out, errw)
+		code, err := m.Shell(ctx, o.Lease, in, out, errw)
+		m.pullAfterSession(ctx, o.Lease)
+		return code, err
 	}
 	cmd, err := m.wrap(ctx, o.Lease, o.Command, o.Env, o.Dir)
 	if err != nil {
 		return 1, err
 	}
-	return m.Exec(ctx, o.Lease, cmd, in, out, errw)
+	code, err := m.Exec(ctx, o.Lease, cmd, in, out, errw)
+	m.pullAfterSession(ctx, o.Lease)
+	return code, err
 }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/Marble-rnd/berth/internal/config"
 	"github.com/Marble-rnd/berth/internal/lease"
+	"github.com/Marble-rnd/berth/internal/tarx"
 )
 
 // sync copies the config's sync: folders into a running lease again. A lease that has just started already has them; this is for the changes since.
@@ -81,11 +82,31 @@ func rsyncHook(m *lease.Manager) lease.SyncHook {
 			return true, err
 		}
 		args := []string{"-a", "--stats", "-e", self + " rsh"}
-		if e.Delete {
-			args = append(args, "--delete")
-		}
 		for _, x := range e.Exclude {
 			args = append(args, "--exclude="+x)
+		}
+		useList := false
+		if e.Gitignore {
+			// only the files git does not ignore: rsync reads the list (NUL separated) from a file; a list limits what --delete may see, so delete is off
+			if gf, ok, gerr := tarx.GitFiles(src); gerr == nil && ok {
+				f, ferr := os.CreateTemp("", "berth-files-*")
+				if ferr != nil {
+					return true, ferr
+				}
+				defer os.Remove(f.Name())
+				for _, p := range gf {
+					f.WriteString(p)
+					f.Write([]byte{0})
+				}
+				f.Close()
+				args = append(args, "--files-from="+f.Name(), "--from0")
+				useList = true
+			}
+		}
+		if e.Delete && !useList {
+			args = append(args, "--delete")
+		} else if e.Delete {
+			fmt.Fprintf(m.Err, "sync: %s: delete: does not apply with gitignore: nothing was removed\n", e.Src)
 		}
 		args = append(args, strings.TrimRight(src, "/")+"/", name+":"+strings.TrimPrefix(dst, "~/")+"/")
 		c := exec.CommandContext(ctx, rs, args...)

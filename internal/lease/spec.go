@@ -80,6 +80,8 @@ type Params struct {
 	Tools        []string
 	// Shell is the login shell the person chose, by name (bash, zsh, sh); empty is the default (bash when the lease has it, else sh). Overlay only.
 	Shell string
+	// Claude is the berth/claude annotation value: "full" or "config" (",nopull" appended), empty when the lease was not started with --claude.
+	Claude string
 }
 
 const initScript = `rm -rf /home/runner/.run; mkdir -p /home/runner/.local/share/docker "$BERTH_WORKDIR"
@@ -256,6 +258,9 @@ func BuildPod(p Params) (*corev1.Pod, error) {
 	}
 
 	annotations := map[string]string{AnnoAWS: p.AWSProfile}
+	if p.Claude != "" {
+		annotations[AnnoClaude] = p.Claude
+	}
 	initMounts := []corev1.VolumeMount{mounts[0], mounts[1], mounts[2]}
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: p.Name, Namespace: p.Namespace, Labels: p.Labels(), Annotations: annotations},

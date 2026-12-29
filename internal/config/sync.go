@@ -23,9 +23,12 @@ type SyncEntry struct {
 	Max string `json:"max,omitempty"`
 	// Delete makes `berth sync` (with rsync) remove files in the lease that are no longer on the laptop. Off by default: berth never removes a file
 	// a person made in the lease.
-	Delete bool     `json:"delete,omitempty"`
-	Modes  []string `json:"modes,omitempty"`
-	Tiers  []string `json:"tiers,omitempty"`
+	Delete bool `json:"delete,omitempty"`
+	// Gitignore sends only the files git would not ignore (tracked files and untracked ones that are not in .gitignore) when src is a git work tree:
+	// node_modules, dist and the like stay home without a list of excludes. exclude: still applies. Ignored when src is not in a git repository.
+	Gitignore bool     `json:"gitignore,omitempty"`
+	Modes     []string `json:"modes,omitempty"`
+	Tiers     []string `json:"tiers,omitempty"`
 }
 
 // MaxBytes is the entry's size cap in bytes.

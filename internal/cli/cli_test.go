@@ -179,3 +179,54 @@ func TestParseRsyncStats(t *testing.T) {
 		t.Fatalf("no stats means zero: %d %d", f, b)
 	}
 }
+
+func TestClaudeFlagsOnUp(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"debian13"}, ""},
+		{[]string{"--claude", "debian13"}, "full"},
+		{[]string{"--claude=full", "debian13"}, "full"},
+		{[]string{"--claude=config", "debian13"}, "config"},
+	} {
+		a := &app{}
+		c := a.up()
+		if err := c.ParseFlags(tc.args); err != nil {
+			t.Fatalf("%v: %v", tc.args, err)
+		}
+		got, _ := c.Flags().GetString("claude")
+		if got != tc.want {
+			t.Errorf("%v: --claude = %q, want %q", tc.args, got, tc.want)
+		}
+	}
+	// a space before the value is a separate argument, as for any flag with an optional value: --claude config is --claude and the argument "config"
+	c := (&app{}).up()
+	if err := c.ParseFlags([]string{"--claude", "config"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := c.Flags().GetString("claude"); got != "full" || len(c.Flags().Args()) != 1 || c.Flags().Args()[0] != "config" {
+		t.Errorf("--claude config: flag %q args %v", got, c.Flags().Args())
+	}
+	for _, name := range []string{"claude-dir", "no-claude-pullback"} {
+		if c.Flags().Lookup(name) == nil {
+			t.Errorf("berth up has no --%s", name)
+		}
+	}
+	if (&app{}).runCmd().Flags().Lookup("claude") == nil {
+		t.Error("berth run has no --claude")
+	}
+}
+
+func TestClaudeCommandHasPull(t *testing.T) {
+	c := (&app{}).claudeCmd()
+	var found bool
+	for _, sub := range c.Commands() {
+		if sub.Name() == "pull" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("berth claude pull is missing")
+	}
+}

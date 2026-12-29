@@ -1,0 +1,56 @@
+package config
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// DefaultClaudeMax is the size cap of the Claude config pack (settings, skills, plugins...) when `claude: {max:}` is not set.
+const DefaultClaudeMax int64 = 300 << 20
+
+// ClaudeConfig is the `claude:` section: what `berth up --claude` brings to a lease. See docs/claude.md.
+type ClaudeConfig struct {
+	// Credentials says whether ~/.claude/.credentials.json is copied (a plain writable file, mode 0600). Default true. With a CLAUDE_CODE_OAUTH_TOKEN
+	// delegated through env: the token is used and no file is copied.
+	Credentials *bool `json:"credentials,omitempty"`
+	// Config lists the names under ~/.claude that make up the config pack (globs allowed); empty is the default list (claude.DefaultConfigNames).
+	Config []string `json:"config,omitempty"`
+	// Max caps the config pack ("300MB"); over it the pack is skipped with a message that names its largest parts.
+	Max string `json:"max,omitempty"`
+	// Version is the Claude Code version installed in the lease: auto (default: the version of the claude on your laptop), latest, or X.Y.Z.
+	Version string `json:"version,omitempty"`
+}
+
+// UseCredentials is Credentials with its default.
+func (c ClaudeConfig) UseCredentials() bool { return c.Credentials == nil || *c.Credentials }
+
+// MaxBytes is the pack's size cap in bytes.
+func (c ClaudeConfig) MaxBytes() (int64, error) {
+	if strings.TrimSpace(c.Max) == "" {
+		return DefaultClaudeMax, nil
+	}
+	return ParseSize(c.Max)
+}
+
+var claudeVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._-]+)?$`)
+
+// ValidClaudeVersion reports whether s is a version the installer accepts: stable, latest, or X.Y.Z (with an optional suffix).
+func ValidClaudeVersion(s string) bool {
+	return s == "stable" || s == "latest" || claudeVersion.MatchString(s)
+}
+
+// VersionSpec returns the version to install: "" for auto (the caller asks the laptop's claude), else a validated string.
+func (c ClaudeConfig) VersionSpec() (string, error) {
+	v := strings.TrimSpace(c.Version)
+	if v == "" || v == "auto" {
+		return "", nil
+	}
+	if !ValidClaudeVersion(v) {
+		return "", fmt.Errorf("version %q is not auto, latest, stable or like 2.1.358", c.Version)
+	}
+	return v, nil
+}
+
+// ClaudeModes are the values of --claude: "full" (config, login, code and sessions) and "config" (install, config and login only: for an agent).
+var ClaudeModes = []string{"full", "config"}

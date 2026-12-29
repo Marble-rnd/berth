@@ -29,6 +29,7 @@ func upFlags(c *cobra.Command, o *lease.UpOptions) {
 	c.Flags().Var(&initFlagValue{list: &o.Init, file: true}, "init-file", "run the script PATH from your laptop in the lease when it is ready (repeatable; like --init)")
 	c.Flags().BoolVar(&o.InitRequired, "init-required", false, "a failing --init or --init-file step stops the start (the lease is kept); default: a warning")
 	c.Flags().BoolVar(&o.NoInit, "no-init", false, "leave out the init: steps of your config (--init and --init-file steps still run)")
+	claudeFlags(c, o)
 }
 
 // initFlagValue collects --init (a command) and --init-file (a script path) into one list, in the order given.
