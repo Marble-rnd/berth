@@ -58,12 +58,14 @@ func (a *app) claudeCmd() *cobra.Command {
 			})(cmd, args)
 		},
 	}
-	c.AddCommand(&cobra.Command{
-		Use:   "pull [LEASE]",
+	var pullDir string
+	pull := &cobra.Command{
+		Use:   "pull [flags] [LEASE]",
 		Short: "bring the sessions made in a --claude lease back to your machine",
 		Long: "Copy the Claude sessions made in a lease started with --claude back into your machine's ~/.claude/projects folder for the project. It only ever adds or " +
 			"lengthens: a session you continued in the lease replaces your shorter copy; one that changed in both places is kept as yours and the lease's is saved next to it as " +
-			"ID.from-LEASE.jsonl. Nothing on your machine is deleted. With no LEASE, the only running lease.",
+			"ID.from-LEASE.jsonl. Nothing on your machine is deleted. With no LEASE, the only running lease.\n" +
+			"Where sessions go is the project folder this machine recorded when it started the lease. For a lease started elsewhere, name the folder with --claude-dir.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.run(func(ctx context.Context, m *lease.Manager) error {
@@ -71,9 +73,11 @@ func (a *app) claudeCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return m.ClaudePull(ctx, name, true)
+				return m.ClaudePull(ctx, name, true, pullDir)
 			})(cmd, args)
 		},
-	})
+	}
+	pull.Flags().StringVar(&pullDir, "claude-dir", "", "the project folder on this machine, for a lease this machine has no record of")
+	c.AddCommand(pull)
 	return c
 }

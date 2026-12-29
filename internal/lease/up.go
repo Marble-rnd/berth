@@ -334,6 +334,9 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 	if err := m.KC.OwnConfigMap(ctx, m.NS, "docker-"+o.Name, pod); err != nil {
 		return o.Name, err
 	}
+	if cplan != nil {
+		m.recordClaude(pod, cplan) // where the sessions come back to is kept on this machine, never read from the lease
+	}
 
 	m.logf("lease %s (%s, home: %s) in %s; waiting for dockerd...", o.Name, o.Tier, mode, m.NS)
 	if err := m.waitReady(ctx, o.Name); err != nil {

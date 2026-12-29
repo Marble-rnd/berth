@@ -271,38 +271,170 @@ func keys(m map[string]string) []string {
 	return k
 }
 
+const (
+	idNew      = "11111111-1111-4111-8111-111111111111"
+	idGrown    = "22222222-2222-4222-8222-222222222222"
+	idSame     = "33333333-3333-4333-8333-333333333333"
+	idShorter  = "44444444-4444-4444-8444-444444444444"
+	idDiverged = "55555555-5555-4555-8555-555555555555"
+	idLocal    = "66666666-6666-4666-8666-666666666666"
+)
+
 func TestMarker(t *testing.T) {
 	m := NewMarker("full", "/home/vladsp/work/vinny5", "/home/runner/work/vinny5", true)
 	if m.LocalKey != "-home-vladsp-work-vinny5" || m.LeaseKey != "-home-runner-work-vinny5" {
 		t.Fatalf("%+v", m)
 	}
-	back, err := ParseMarker(m.JSON())
+	back, err := ParseMarker(m.JSON(), "/home/runner")
 	if err != nil || back != m {
 		t.Fatalf("round trip: %+v %v", back, err)
 	}
-	for _, bad := range []string{`{}`, `{"version":1,"localDir":"/a","leaseKey":"../x","localKey":"k"}`, `nope`} {
-		if _, err := ParseMarker([]byte(bad)); err == nil {
-			t.Errorf("%s must be refused", bad)
+}
+
+// A marker comes out of a lease, which runs code nobody read: it is checked strictly, and in any case it never decides a place on the laptop.
+func TestParseMarkerRefusesHostileMarkers(t *testing.T) {
+	good := NewMarker("full", "/home/vladsp/work/p", "/home/runner/work/p", true)
+	mutate := func(f func(*Marker)) []byte {
+		m := good
+		f(&m)
+		return m.JSON()
+	}
+	for name, raw := range map[string][]byte{
+		"not json":              []byte("nope"),
+		"empty":                 []byte(`{}`),
+		"dotdot key":            mutate(func(m *Marker) { m.LocalKey = ".." }),
+		"dot key":               mutate(func(m *Marker) { m.LocalKey = "." }),
+		"climbing key":          mutate(func(m *Marker) { m.LocalKey = "../../x" }),
+		"absolute key":          mutate(func(m *Marker) { m.LocalKey = "/etc" }),
+		"key with slash":        mutate(func(m *Marker) { m.LeaseKey = "-a/b" }),
+		"key with newline":      mutate(func(m *Marker) { m.LeaseKey = "-a\nb" }),
+		"key with NUL":          mutate(func(m *Marker) { m.LeaseKey = "-a\u0000b" }),
+		"another project's key": mutate(func(m *Marker) { m.LocalKey = ProjectKey("/home/vladsp/work/other") }),
+		"lease dir outside":     mutate(func(m *Marker) { m.LeaseDir = "/etc"; m.LeaseKey = ProjectKey("/etc") }),
+		"lease dir climbs":      mutate(func(m *Marker) { m.LeaseDir = "/home/runner/../../etc"; m.LeaseKey = ProjectKey(m.LeaseDir) }),
+		"relative lease dir":    mutate(func(m *Marker) { m.LeaseDir = "work/p" }),
+		"bad version":           mutate(func(m *Marker) { m.Version = 2 }),
+		"bad mode":              mutate(func(m *Marker) { m.Mode = "everything" }),
+	} {
+		if _, err := ParseMarker(raw, "/home/runner"); err == nil {
+			t.Errorf("%s must be refused", name)
 		}
+	}
+}
+
+func TestValidSessionPath(t *testing.T) {
+	ok := []string{
+		idNew + ".jsonl",
+		"memory/MEMORY.md", "memory/project_overview.md", "memory/sub/note-1.md",
+		idNew + "/subagents/agent-abc123.jsonl", idNew + "/subagents/agent-abc123.meta.json", idNew + "/subagents/model-calls/calls.jsonl.record",
+		idNew + "/tool-results/toolu_01abc.txt", idNew + "/custom-title.json", idNew + "/tool-results/a name with spaces.png",
+	}
+	for _, p := range ok {
+		if !ValidSessionPath(p) {
+			t.Errorf("%q is a Claude session path and must be accepted", p)
+		}
+	}
+	bad := []string{
+		"", ".", "..", "../x", "../../etc/passwd", "/etc/passwd", "/" + idNew + ".jsonl", idNew + ".jsonl/", "./" + idNew + ".jsonl",
+		idNew + "/../../x", idNew + "/./a", idNew + "//a", "memory/../../x", "memory/..", "memory/.",
+		"x.jsonl", "sessions-index.json", "notes.txt", idNew + ".jsonl.bak", "UUID.jsonl", idNew[:35] + ".jsonl", idNew + "x.jsonl",
+		"other-dir/a.md", "connector-downloads/x", ".hidden/x", idNew + "/a\nb", idNew + "/a\x00b", "memory/a;b", "memory/$(x)", "memory/a`b`",
+		"memory/" + strings.Repeat("a", 201), "memory\\x", "a/b/c/d/e/f/g/h/i/j",
+	}
+	for _, p := range bad {
+		if ValidSessionPath(p) {
+			t.Errorf("%q must be refused", p)
+		}
+	}
+}
+
+func TestValidKeyAndLeaseName(t *testing.T) {
+	for _, k := range []string{"-home-runner-work-p", "-", ProjectKey("/home/ünï/🚀")} {
+		if !ValidKey(k) {
+			t.Errorf("%q is a key", k)
+		}
+	}
+	for _, k := range []string{"", ".", "..", "../x", "a-b", "-a/b", "-a b", "-a\nb", "-a\x00", strings.Repeat("-a", 300)} {
+		if ValidKey(k) {
+			t.Errorf("%q is not a key", k)
+		}
+	}
+	for _, n := range []string{"cl1", "vladsp-debian13-s8ns", "a"} {
+		if !ValidLeaseName(n) {
+			t.Errorf("%q is a lease name", n)
+		}
+	}
+	for _, n := range []string{"", "Cl1", "../x", "a/b", "a_b", "-a", "a-", strings.Repeat("a", 64)} {
+		if ValidLeaseName(n) {
+			t.Errorf("%q is not a lease name", n)
+		}
+	}
+}
+
+func TestStateIsKeptOnThisMachineAndChecked(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "cache")
+	uid := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	st := State{Version: 1, Namespace: "berth-vladsp", Lease: "cl1", PodUID: uid, Mode: "full", LocalDir: "/home/vladsp/work/p", LeaseDir: "/home/runner/work/p", Pullback: true, ClaudeHome: "/home/vladsp/.claude"}
+	if err := WriteState(dir, st); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := ReadState(dir, "berth-vladsp", "cl1", uid)
+	if err != nil || !ok || got != st {
+		t.Fatalf("round trip: %+v %v %v", got, ok, err)
+	}
+	p, _ := statePath(dir, "berth-vladsp", "cl1", uid)
+	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("state file mode: %v %v", fi, err)
+	}
+	if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("state dir mode: %v %v", fi, err)
+	}
+	// a new pod with the same name has another uid: no record
+	if _, ok, err := ReadState(dir, "berth-vladsp", "cl1", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"); ok || err != nil {
+		t.Errorf("another pod must find nothing: %v %v", ok, err)
+	}
+	// names that could climb out of the folder never become a path
+	for _, bad := range [][3]string{{"berth-x", "../cl1", uid}, {"berth-x", "cl1", "../../x"}, {"../x", "cl1", uid}, {"vladsp", "cl1", uid}, {"berth-x", "cl1/../y", uid}} {
+		if _, _, err := ReadState(dir, bad[0], bad[1], bad[2]); err == nil {
+			t.Errorf("%v must be refused", bad)
+		}
+	}
+	// a file edited into something else is refused, not trusted
+	for name, body := range map[string]string{
+		"relative dir": `{"version":1,"namespace":"berth-vladsp","lease":"cl1","podUID":"` + uid + `","mode":"full","localDir":"../x","leaseDir":"/home/runner/work/p","claudeHome":"/home/vladsp/.claude"}`,
+		"other lease":  `{"version":1,"namespace":"berth-vladsp","lease":"other","podUID":"` + uid + `","mode":"full","localDir":"/a","leaseDir":"/b","claudeHome":"/c"}`,
+		"bad mode":     `{"version":1,"namespace":"berth-vladsp","lease":"cl1","podUID":"` + uid + `","mode":"x","localDir":"/a","leaseDir":"/b","claudeHome":"/c"}`,
+		"not json":     `nope`,
+	} {
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := ReadState(dir, "berth-vladsp", "cl1", uid); ok || err == nil {
+			t.Errorf("%s must be refused: ok=%v err=%v", name, ok, err)
+		}
+	}
+	RemoveState(dir, "berth-vladsp", "cl1", uid)
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Error("RemoveState must remove the record")
 	}
 }
 
 func TestMergeTreeRules(t *testing.T) {
 	src, dst := t.TempDir(), t.TempDir()
 	// lease side
-	write(t, filepath.Join(src, "new.jsonl"), "n1\n")
-	write(t, filepath.Join(src, "grown.jsonl"), "a\nb\nc\n")
-	write(t, filepath.Join(src, "same.jsonl"), "s\n")
-	write(t, filepath.Join(src, "shorter.jsonl"), "x\n")
-	write(t, filepath.Join(src, "diverged.jsonl"), "lease\n")
-	write(t, filepath.Join(src, "sub", "agent-1.jsonl"), "sub\n")
+	write(t, filepath.Join(src, idNew+".jsonl"), "n1\n")
+	write(t, filepath.Join(src, idGrown+".jsonl"), "a\nb\nc\n")
+	write(t, filepath.Join(src, idSame+".jsonl"), "s\n")
+	write(t, filepath.Join(src, idShorter+".jsonl"), "x\n")
+	write(t, filepath.Join(src, idDiverged+".jsonl"), "lease\n")
+	write(t, filepath.Join(src, idGrown, "subagents", "agent-1.jsonl"), "sub\n")
 	write(t, filepath.Join(src, "memory", "m.md"), "from lease")
 	// local side
-	write(t, filepath.Join(dst, "grown.jsonl"), "a\nb\n")
-	write(t, filepath.Join(dst, "same.jsonl"), "s\n")
-	write(t, filepath.Join(dst, "shorter.jsonl"), "x\ny\n")
-	write(t, filepath.Join(dst, "diverged.jsonl"), "local\n")
-	write(t, filepath.Join(dst, "only-local.jsonl"), "keep me\n")
+	write(t, filepath.Join(dst, idGrown+".jsonl"), "a\nb\n")
+	write(t, filepath.Join(dst, idSame+".jsonl"), "s\n")
+	write(t, filepath.Join(dst, idShorter+".jsonl"), "x\ny\n")
+	write(t, filepath.Join(dst, idDiverged+".jsonl"), "local\n")
+	write(t, filepath.Join(dst, idLocal+".jsonl"), "keep me\n")
 	write(t, filepath.Join(dst, "memory", "m.md"), "local memory")
 
 	res, err := MergeTree(src, dst, "lease1")
@@ -310,37 +442,94 @@ func TestMergeTreeRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	read := func(p string) string { b, _ := os.ReadFile(filepath.Join(dst, p)); return string(b) }
-	if read("new.jsonl") != "n1\n" || read("sub/agent-1.jsonl") != "sub\n" {
+	if read(idNew+".jsonl") != "n1\n" || read(idGrown+"/subagents/agent-1.jsonl") != "sub\n" {
 		t.Error("new files must be copied, including in subfolders")
 	}
-	if read("grown.jsonl") != "a\nb\nc\n" {
-		t.Errorf("a file that the lease extended must be replaced: %q", read("grown.jsonl"))
+	if read(idGrown+".jsonl") != "a\nb\nc\n" {
+		t.Errorf("a file that the lease extended must be replaced: %q", read(idGrown+".jsonl"))
 	}
-	if read("shorter.jsonl") != "x\ny\n" || read("same.jsonl") != "s\n" {
+	if read(idShorter+".jsonl") != "x\ny\n" || read(idSame+".jsonl") != "s\n" {
 		t.Error("a local file that is longer or equal must stay")
 	}
-	if read("diverged.jsonl") != "local\n" || read("diverged.from-lease1.jsonl") != "lease\n" {
-		t.Errorf("diverged: local kept %q, lease saved %q", read("diverged.jsonl"), read("diverged.from-lease1.jsonl"))
+	if read(idDiverged+".jsonl") != "local\n" || read(idDiverged+".from-lease1.jsonl") != "lease\n" {
+		t.Errorf("diverged: local kept %q, lease saved %q", read(idDiverged+".jsonl"), read(idDiverged+".from-lease1.jsonl"))
 	}
 	if read("memory/m.md") != "local memory" || read("memory/m.from-lease1.md") != "from lease" {
 		t.Error("diverged non-jsonl files follow the same rule")
 	}
-	if read("only-local.jsonl") != "keep me\n" {
+	if read(idLocal+".jsonl") != "keep me\n" {
 		t.Error("nothing local may be deleted")
 	}
-	if len(res.New) != 2 || len(res.Extended) != 1 || len(res.Diverged) != 2 || res.Changed() != 5 {
+	if len(res.New) != 2 || len(res.Extended) != 1 || len(res.Diverged) != 2 || res.Changed() != 5 || len(res.Skipped) != 0 {
 		t.Errorf("result: %+v", res)
+	}
+	// new files are private
+	if fi, err := os.Stat(filepath.Join(dst, idNew+".jsonl")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("a file brought back must be 0600: %v %v", fi, err)
 	}
 	// a second pull of the same lease changes nothing and does not pile up copies
 	again, err := MergeTree(src, dst, "lease1")
 	if err != nil || again.Changed() != 0 {
 		t.Fatalf("second pull must be a no-op: %+v %v", again, err)
 	}
-	// leftovers of the atomic copy must not stay
 	ents, _ := os.ReadDir(dst)
 	for _, e := range ents {
 		if strings.HasPrefix(e.Name(), ".berth-pull-") {
 			t.Errorf("temporary file left behind: %s", e.Name())
 		}
+	}
+}
+
+// Whatever a lease puts in its archive, MergeTree writes only below the project's folder, only names Claude Code writes, and follows no link.
+func TestMergeTreeStaysInsideItsFolder(t *testing.T) {
+	base := t.TempDir()
+	dst := filepath.Join(base, "projects", "-key")
+	outside := filepath.Join(base, "outside")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(outside, "canary.txt"), "untouched")
+	write(t, filepath.Join(dst, idLocal+".jsonl"), "local\n")
+	// the local folder has a link out: memory -> outside, and a transcript that is a link
+	if err := os.Symlink(outside, filepath.Join(dst, "memory")); err != nil {
+		t.Skip("no symlinks")
+	}
+	if err := os.Symlink(filepath.Join(outside, "canary.txt"), filepath.Join(dst, idDiverged+".jsonl")); err != nil {
+		t.Fatal(err)
+	}
+
+	src := t.TempDir()
+	write(t, filepath.Join(src, "memory", "evil.md"), "through the link?")         // lands in memory/, which is a link out of the folder
+	write(t, filepath.Join(src, idDiverged+".jsonl"), "to a linked transcript?\n") // the local name is a link
+	write(t, filepath.Join(src, "notes.txt"), "not a session file")
+	write(t, filepath.Join(src, "sessions-index.json"), "{}")
+	write(t, filepath.Join(src, "weird;name.jsonl"), "x")
+	write(t, filepath.Join(src, idNew+".jsonl"), "legit\n")
+	if err := os.Symlink("/etc/passwd", filepath.Join(src, idGrown+".jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	res, err := MergeTree(src, dst, "cl1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(outside, "canary.txt")); string(b) != "untouched" {
+		t.Errorf("a file outside the project folder was changed: %q", b)
+	}
+	if ents, _ := os.ReadDir(outside); len(ents) != 1 {
+		t.Errorf("something was written outside the project folder: %v", ents)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dst, idNew+".jsonl")); string(got) != "legit\n" {
+		t.Errorf("the good file must still arrive: %q", got)
+	}
+	for _, bad := range []string{"notes.txt", "sessions-index.json", "weird;name.jsonl", idGrown + ".jsonl"} {
+		if _, err := os.Lstat(filepath.Join(dst, bad)); err == nil {
+			t.Errorf("%s must not be brought back", bad)
+		}
+	}
+	if len(res.Skipped) < 5 {
+		t.Errorf("the refused files must be counted as skipped: %+v", res)
+	}
+	if _, err := MergeTree(src, dst, "../evil"); err == nil {
+		t.Error("a lease name that is not a lease name must be refused")
 	}
 }

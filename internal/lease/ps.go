@@ -157,7 +157,7 @@ func (m *Manager) Down(ctx context.Context, names []string, volumes bool, confir
 	bg := metav1.DeletePropagationBackground
 	var failed, ended []string
 	for _, name := range names {
-		m.claudePullBeforeEnd(ctx, name) // a --claude lease hands its new sessions back before it is removed
+		uid := m.claudePullBeforeEnd(ctx, name) // a --claude lease hands its new sessions back before it is removed
 		if err := m.KC.CS.CoreV1().Pods(m.NS).Delete(ctx, name, metav1.DeleteOptions{PropagationPolicy: &bg}); err != nil {
 			if apierrors.IsNotFound(err) {
 				m.logf("no lease %s (see berth ps)", name)
@@ -167,6 +167,7 @@ func (m *Manager) Down(ctx context.Context, names []string, volumes bool, confir
 			failed = append(failed, name)
 			continue
 		}
+		m.forgetClaude(uid, name)
 		fmt.Fprintln(m.Out, name)
 		ended = append(ended, name)
 	}

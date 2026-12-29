@@ -314,3 +314,53 @@ func TestClaudeInfoLine(t *testing.T) {
 		t.Fatalf("token: %s", got)
 	}
 }
+
+// Where sessions come back to is this machine's record, never something read from the lease.
+func TestPullTargetUsesOnlyThisMachinesRecord(t *testing.T) {
+	cache, home := t.TempDir(), t.TempDir()
+	proj := filepath.Join(home, "work", "p")
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	real, _ := filepath.EvalSymlinks(proj)
+	m := claudeMgr(t, map[string]string{"HOME": home, "XDG_CACHE_HOME": cache})
+	uid := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "cl1", Namespace: testNS, UID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}}
+	_ = uid
+
+	// no record, no folder named: refused with the way out
+	if _, why, ok := m.pullTarget(pod, ""); ok || !strings.Contains(why, "no record") || !strings.Contains(why, "--claude-dir") {
+		t.Fatalf("without a record: %q %v", why, ok)
+	}
+	// no record, a folder named: the key is worked out here
+	st, why, ok := m.pullTarget(pod, proj)
+	if !ok || st.LocalDir != real || st.LeaseDir != "/home/runner/work/p" || st.ClaudeHome != filepath.Join(home, ".claude") {
+		t.Fatalf("with --claude-dir: %+v %q %v", st, why, ok)
+	}
+	if _, why, ok := m.pullTarget(pod, filepath.Join(home, "missing")); ok || !strings.Contains(why, "not a folder") {
+		t.Fatalf("a folder that is not there: %q %v", why, ok)
+	}
+	// a record: it is what counts, even when another folder is named
+	m.recordClaude(pod, &claudePlan{Mode: "full", LocalDir: real, LeaseDir: "/home/runner/work/p", Pullback: true, ClaudeHome: filepath.Join(home, ".claude")})
+	if _, err := os.Stat(filepath.Join(cache, "berth", "claude", testNS+"__cl1__"+string(pod.UID)+".json")); err != nil {
+		t.Fatalf("the record must be written under the cache folder: %v", err)
+	}
+	other := filepath.Join(home, "other")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	st, _, ok = m.pullTarget(pod, other)
+	if !ok || st.LocalDir != real {
+		t.Fatalf("the record must win over --claude-dir: %+v", st)
+	}
+	// another pod with the same name (a new lease) has another uid: no record again
+	pod2 := pod.DeepCopy()
+	pod2.UID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	if _, _, ok := m.pullTarget(pod2, ""); ok {
+		t.Fatal("a new pod must not inherit an old pod's record")
+	}
+	m.forgetClaude(string(pod.UID), "cl1")
+	if _, _, ok := m.pullTarget(pod, ""); ok {
+		t.Fatal("a forgotten record must be gone")
+	}
+}
