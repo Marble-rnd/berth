@@ -33,6 +33,11 @@ type UpOptions struct {
 	Shell       string // --shell: the login shell berth exec opens (bash, zsh, sh); beats BERTH_SHELL and `shell:` in the config (config.ResolveShell)
 	TTL         string // --ttl: how long the lease may live at the latest ("2h", "90m", "7200"); clamped to the policy's maximum
 	Quiet       bool   // no name on stdout and no "ready" hint: the caller (berth run) says what it needs to
+	// Init are the --init and --init-file flags in the order typed; they run after the config's init steps. InitRequired (--init-required) makes them
+	// required. NoInit (--no-init) leaves out the config's steps only.
+	Init         []InitFlag
+	InitRequired bool
+	NoInit       bool
 }
 
 // checkSudoRequest refuses --sudo before anything is created: it needs the overlay, and a class the policy allows it for. Admission checks the same
@@ -199,6 +204,10 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 	if o.Home {
 		mode = "home"
 	}
+	initSteps, initWarns, err := BuildInitSteps(d, mode, o.Tier, o)
+	if err != nil {
+		return "", err
+	}
 	if m.ImageEnvIgnored {
 		m.logf("note: BERTH_IMAGE is ignored on this cluster; the image comes from the policy")
 	}
@@ -325,6 +334,17 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 	m.initMessages(ctx, o.Name)
 	if len(d.Sync) > 0 {
 		m.syncAtStart(ctx, o.Name, d, mode, o.Tier)
+	}
+	for _, w := range initWarns {
+		m.logf("%s", w)
+	}
+	if len(initSteps) > 0 {
+		if err := m.runInit(ctx, o.Name, initSteps); err != nil {
+			if ctx.Err() != nil && !o.Quiet { // Ctrl-C: berth up keeps the lease (berth run, which owns its lease, removes it)
+				m.logf("interrupted during init: the lease %s is kept (berth exec %s; berth down %s removes it)", o.Name, o.Name, o.Name)
+			}
+			return o.Name, err
+		}
 	}
 	if !o.Quiet {
 		m.logf("ready: berth exec %s", o.Name)

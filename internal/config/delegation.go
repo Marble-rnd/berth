@@ -18,7 +18,9 @@ type Delegation struct {
 	Env   []EnvEntry  `json:"env,omitempty"`
 	Files []FileEntry `json:"files,omitempty"`
 	// Sync lists laptop folders copied into the lease when it starts (and again by `berth sync`). Files is for single small files.
-	Sync  []SyncEntry `json:"sync,omitempty"`
+	Sync []SyncEntry `json:"sync,omitempty"`
+	// Init lists commands and scripts run inside the lease when it is ready, after the folders are in place (see InitEntry).
+	Init  []InitEntry `json:"init,omitempty"`
 	Lease LeaseAsk    `json:"lease,omitempty"`
 	// Shell is the login shell `berth exec LEASE` opens, by name (bash, zsh, sh). Empty: bash when the lease has it, else sh. See ResolveShell.
 	Shell string `json:"shell,omitempty"`

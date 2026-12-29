@@ -388,6 +388,9 @@ func (m *Manager) Info(ctx context.Context, profile string, allowStatic bool) er
 			fmt.Fprintf(m.Out, "%-12s %s -> %s, up to %s, copied when a lease starts and by berth sync\n", label, e.Src, strings.TrimPrefix(dst, "~/"), config.FormatSize(limit))
 		}
 	}
+	if line := initLine(d); line != "" {
+		fmt.Fprintf(m.Out, "Init:        %s\n", line)
+	}
 	fmt.Fprintf(m.Out, "Policy:      %s\n", src)
 	a, err := m.ask(d)
 	if err != nil {
@@ -428,4 +431,27 @@ func (m *Manager) shellLine(p *config.Policy, class string, d *config.Delegation
 		line += fmt.Sprintf("; it is not one of your default tools, so the image must have it or add --tools +%s, else you get sh", name)
 	}
 	return line
+}
+
+// initLine says in one line which init steps the config has: how many, and their names (a step without a name is init entry N).
+func initLine(d *config.Delegation) string {
+	if d == nil || len(d.Init) == 0 {
+		return ""
+	}
+	var names []string
+	for i, e := range d.Init {
+		n := e.Name
+		if n == "" {
+			n = fmt.Sprintf("entry %d", i+1)
+		}
+		if e.Required {
+			n += " (required)"
+		}
+		names = append(names, n)
+	}
+	s := ""
+	if len(d.Init) != 1 {
+		s = "s"
+	}
+	return fmt.Sprintf("%d step%s run in a lease when it is ready: %s (berth up --no-init skips them)", len(d.Init), s, strings.Join(names, ", "))
 }

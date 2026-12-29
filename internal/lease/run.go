@@ -2,6 +2,7 @@ package lease
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -30,7 +31,10 @@ func (m *Manager) RunNew(ctx context.Context, o RunOptions, in *os.File, out, er
 	o.Up.Quiet = true
 	name, err := m.Up(ctx, o.Up)
 	if err != nil {
-		if name != "" { // it was created but never became ready: do not leave it behind
+		// it was created but never became ready: do not leave it behind. A required init step that failed is the exception: the lease is kept for the
+		// person to look at (the error says so)
+		var ie *InitError
+		if name != "" && !errors.As(err, &ie) {
 			m.removeLease(context.WithoutCancel(ctx), name)
 		}
 		return 1, err

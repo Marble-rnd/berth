@@ -126,6 +126,11 @@ aws:
 #   - { src: ~/.npmrc, env: NPM_CONFIG_USERCONFIG, link: ~/.npmrc }   # link: also symlink it into the lease's home (for tools that ignore env)
 # sync:                  # laptop FOLDERS copied into a lease when it starts (and again by berth sync); never stored in the cluster
 #   - { src: ~/.claude, dst: .claude, exclude: [projects, jobs, downloads, todos, statsig, shell-snapshots], max: 200MB }   # dst is below the lease's home; over max the folder is skipped, not copied
+# init:                  # commands run INSIDE a lease when it is ready (after files and sync, as the lease user; POSIX sh). A failing step is a warning unless required: true.
+#   - { name: claude, run: "curl -fsSL https://claude.ai/install.sh | bash", creates: ~/.local/bin/claude }   # creates: skip the step when this path exists in the lease
+#   - { run: "cd work/vinny5 && npm ci", timeout: 15m, required: false, modes: [ephemeral, home] }            # timeout: default 10m, at most 2h
+#   - { script: ~/bin/lease-init.sh }                                                                          # a script from your laptop (up to 256 KiB, never stored in the cluster)
+#                        # run: is stored in your config in the cluster: never put a secret in it; read delegated env variables instead
 # clipboard: auto        # text a lease copies (OSC 52, e.g. from Claude Code or vim) is put on your clipboard by berth too (wl-copy, xclip, pbcopy, clip.exe); off: leave it to your terminal
 # shell: zsh             # the shell berth exec opens: bash, zsh or sh (default: bash when the lease has it, else sh). berth up --shell NAME for one lease
 `

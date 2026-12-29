@@ -24,6 +24,36 @@ func upFlags(c *cobra.Command, o *lease.UpOptions) {
 	c.Flags().BoolVar(&o.NoAWS, "no-aws", false, "deliver no AWS credentials")
 	c.Flags().StringVar(&o.AWSProfile, "aws-profile", "", "use this AWS profile (else $AWS_PROFILE)")
 	c.Flags().BoolVar(&o.AllowStatic, "allow-static", false, "accept long-lived static AWS keys")
+	// --init and --init-file share one list, so the steps run in the order they were typed
+	c.Flags().Var(&initFlagValue{list: &o.Init}, "init", "run COMMAND in the lease when it is ready, after the init: steps of your config (repeatable; POSIX sh)")
+	c.Flags().Var(&initFlagValue{list: &o.Init, file: true}, "init-file", "run the script PATH from your laptop in the lease when it is ready (repeatable; like --init)")
+	c.Flags().BoolVar(&o.InitRequired, "init-required", false, "a failing --init or --init-file step stops the start (the lease is kept); default: a warning")
+	c.Flags().BoolVar(&o.NoInit, "no-init", false, "leave out the init: steps of your config (--init and --init-file steps still run)")
+}
+
+// initFlagValue collects --init (a command) and --init-file (a script path) into one list, in the order given.
+type initFlagValue struct {
+	list *[]lease.InitFlag
+	file bool
+}
+
+func (v *initFlagValue) String() string { return "" }
+func (v *initFlagValue) Type() string {
+	if v.file {
+		return "PATH"
+	}
+	return "COMMAND"
+}
+func (v *initFlagValue) Set(s string) error {
+	if strings.TrimSpace(s) == "" {
+		return errors.New("needs a value")
+	}
+	if v.file {
+		*v.list = append(*v.list, lease.InitFlag{File: s})
+	} else {
+		*v.list = append(*v.list, lease.InitFlag{Run: s})
+	}
+	return nil
 }
 
 // dropDash removes the "--" that a person types before a command, out of habit; cobra leaves it in when flags stop at the first argument.

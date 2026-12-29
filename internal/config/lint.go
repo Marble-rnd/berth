@@ -86,7 +86,7 @@ func LintDelegation(raw []byte) []string {
 		return []string{"not valid YAML: " + err.Error()}
 	}
 	var w []string
-	w = append(w, unknownKeys(top, "", "aws", "kube", "env", "lease", "files", "sync", "shell", "clipboard")...)
+	w = append(w, unknownKeys(top, "", "aws", "kube", "env", "lease", "files", "sync", "init", "shell", "clipboard")...)
 	if sh := top["shell"]; sh != nil { // "shell:" with no value is the default, not a mistake
 		if name, isStr := sh.(string); !isStr || (name != "" && !ValidShell(name)) {
 			w = append(w, fmt.Sprintf("shell '%v' is not one of %s (a name, not a path); the lease falls back to its default shell", sh, strings.Join(Shells, ", ")))
@@ -198,6 +198,47 @@ func LintDelegation(raw []byte) []string {
 		if mx, ok := m["max"]; ok && mx != nil {
 			if _, err := ParseSize(fmt.Sprint(mx)); err != nil {
 				w = append(w, fmt.Sprintf("sync %s: max: %s (the default %s applies)", src, err, FormatSize(DefaultSyncMax)))
+			}
+		}
+		checkTierNames(&w, strList(m["tiers"]))
+		checkNames(&w, strList(m["modes"]), Modes, "mode")
+	}
+
+	for i, e := range asList(top["init"]) {
+		m := asMap(e)
+		w = append(w, unknownKeys(m, "init", "name", "run", "script", "creates", "required", "timeout", "modes", "tiers")...)
+		run, _ := m["run"].(string)
+		script, _ := m["script"].(string)
+		label := fmt.Sprintf("init entry %d", i+1)
+		if n, _ := m["name"].(string); n != "" {
+			label = fmt.Sprintf("init %s", n)
+		}
+		switch {
+		case strings.TrimSpace(run) == "" && strings.TrimSpace(script) == "":
+			w = append(w, fmt.Sprintf("%s has neither run: nor script: (the step is skipped)", label))
+		case strings.TrimSpace(run) != "" && strings.TrimSpace(script) != "":
+			w = append(w, fmt.Sprintf("%s has both run: and script: (use one; the step is skipped)", label))
+		}
+		if script != "" {
+			if st, err := os.Stat(expandTilde(script)); err != nil {
+				w = append(w, fmt.Sprintf("%s: script %s does not exist on this machine (the step is skipped until it does)", label, script))
+			} else if st.IsDir() || st.Size() > 256*1024 {
+				w = append(w, fmt.Sprintf("%s: script %s must be a file of at most 256 KiB (the step is skipped)", label, script))
+			}
+		}
+		if v, present := m["creates"]; present {
+			if c, _ := v.(string); strings.TrimSpace(c) == "" {
+				w = append(w, fmt.Sprintf("%s: creates: is empty (it would never skip the step); name a path in the lease, like ~/.local/bin/claude", label))
+			}
+		}
+		if t, ok := m["timeout"]; ok && t != nil {
+			if _, err := ParseInitTimeout(fmt.Sprint(t)); err != nil {
+				w = append(w, fmt.Sprintf("%s: %s (the default %s applies)", label, err, DefaultInitTimeout))
+			}
+		}
+		if r, ok := m["required"]; ok {
+			if _, isBool := r.(bool); !isBool {
+				w = append(w, fmt.Sprintf("%s: required must be true or false", label))
 			}
 		}
 		checkTierNames(&w, strList(m["tiers"]))
