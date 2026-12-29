@@ -6,6 +6,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- **`init:` in `berth config`, and `berth up|run --init`, `--init-file`, `--init-required`, `--no-init`: steps that run inside a lease when it is ready**
+  (after the tools, files and `sync:` folders, before `ready:`). A step is a `run` command line or a `script` file from your laptop, with `name`, `creates`
+  (skip when a path exists in the lease), `required`, `timeout` (default 10 minutes, at most 2 hours), `modes` and `tiers`. Output is streamed with the step's
+  name; a failing step is a warning (with its last 20 lines) unless required, in which case the start stops and the lease is kept. A step runs as its own
+  process group through `berth-session` (so it counts as a session) and everything it started is ended at its timeout or on Ctrl-C. POSIX `sh` only; command
+  text and script content never appear in a program's arguments. `berth info` lists the steps and `berth config check` lints them.
 - Clipboard bridge: text a lease copies with OSC 52 (Claude Code, vim, tmux) is also put on your clipboard by berth, with `pbcopy`, `wl-copy`, `xclip`,
   `xsel` or `clip.exe`, for terminals that ignore OSC 52 (GNOME Terminal and ddterm). The sequence still reaches your terminal unchanged. A lease can set
   your clipboard but never read it. `clipboard: auto|off` in `berth config`, `BERTH_CLIPBOARD`, and a `Clipboard:` line in `berth info`.

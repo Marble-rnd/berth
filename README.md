@@ -109,6 +109,7 @@ berth speaks Docker's and Compose's words. A *lease* is the pod you work in; an 
 | `berth top LEASE` · `logs [-f] [--tail N] LEASE [JOB]` · `wait LEASE [JOB]` · `kill LEASE [JOB]` | jobs of a lease. With no JOB: the latest |
 | `berth cp [-x PATTERN] SRC DST` · `berth rsync ARGS` | copy and sync; the remote side is `LEASE:PATH` or `:PATH` |
 | `berth sync [--only DST] [--tar] [LEASE]` | copy the folders your config lists under `sync:` into a running lease again (rsync sends only changes) |
+| `berth up IMAGE --init 'cmd'` · `--init-file PATH` | run a command or a script inside the lease when it is ready (also `init:` in `berth config`; `--no-init`, `--init-required`) |
 | `berth image ls [--all] [--wide]` (`berth images`) · `image inspect NAME` | the images you may start: default tier, vetted tiers, platforms |
 | `berth tier ls [--all] [--wide]` · `tier inspect NAME` | the tiers: platform, CPU and memory per lease, where they run |
 | `berth info` | your class, whether sudo is allowed, when a lease ends, which AWS credentials a lease would get (no values) |

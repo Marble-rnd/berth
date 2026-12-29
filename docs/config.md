@@ -90,6 +90,42 @@ sync:
 - A folder listed under `files:` is skipped with a message that points here.
 - `berth info` lists the entries; `berth config check` lints them.
 
+## `init`
+
+Commands and scripts run **inside the lease**, as the lease user, when the lease is ready: after its tools, delegated files and `sync:` folders are in place and
+before `berth up` prints `ready:` (and before `berth run` runs its command). Use them for what every lease of yours needs: installing a tool, running
+`npm ci` in a synced repository, setting git up.
+
+```yaml
+init:
+  - { name: claude, run: "curl -fsSL https://claude.ai/install.sh | bash", creates: ~/.local/bin/claude }
+  - { run: "cd work/vinny5 && npm ci", timeout: 15m, modes: [ephemeral, home], tiers: [x86-4] }
+  - { script: ~/bin/lease-init.sh, required: true }
+```
+
+- **`run`** is a command line for `sh -c`, **`script`** a file on your laptop (up to 256 KiB). Exactly one of them. A script that starts with `#!` is run
+  directly; any other is run with `sh`. Only POSIX `sh` is certain: a lease image may have no bash. A script's content is read when you run `berth up`, sent
+  to the lease and removed afterwards; it is never stored in the cluster. Neither the script nor a command line is passed as a program argument (it would
+  show in `ps`).
+- **Where and how.** The working directory is the lease's home. `PATH` has the lease's tools (git, node through nvm, uv), `~/.local/bin` and what the image
+  has; the environment variables you delegate with `env:` are set. Standard input is empty. A step is a session: the lease is not ended while it runs.
+- **Output.** Each line is shown as it arrives, with the step's name in front (`claude: ...`; a step without a `name` is `init[N]`), and one line says how
+  it ended: `init: claude: ok (12s)`, `skipped (~/.local/bin/claude exists)`, or `failed (exit 3, 4s): continuing` with the last 20 lines of its output
+  again under it. With `BERTH_QUIET` only failures and their last lines are shown.
+- **A failing step is a warning.** The next step runs and the lease starts. With `required: true` a failure stops the start with a non-zero exit and **the
+  lease is kept**, so you can `berth exec LEASE` and look; `berth down LEASE` removes it.
+- **`creates`** is a path in the lease (`~` is its home, a relative path is relative to it). If it exists, the step is skipped. With `berth up --home` the
+  home survives between leases, so a step that installs something once costs nothing the second time.
+- **`timeout`** is `30s`, `5m` or `1h`; the default is 10 minutes, the longest 2 hours. When it runs out, the step and everything it started are ended and
+  the step counts as failed. A step cannot hold `berth up` for ever.
+- **`modes` and `tiers`** narrow which leases run the step, as for `env:` and `files:`.
+- **Ctrl-C** while a step runs ends the step in the lease. `berth up` keeps the lease and says so; `berth run`, which owns its lease, removes it.
+- **Secrets.** The text of `run:` is stored in your config in the cluster, like everything else in this file: never put a secret in it. Read a delegated
+  variable instead (`run: "npm config set //registry/:_authToken=$NPM_TOKEN"` with `NPM_TOKEN` under `env:`).
+- **On the command line:** `berth up IMAGE --init 'cmd'` and `--init-file PATH` (both repeatable, and run in the order you type them), `--init-required` (makes
+  those steps required) and `--no-init` (leaves out the steps of your config; the ones on the command line still run). The same flags work on `berth run`
+  (before the image). Steps from your config run first. `berth info` lists the config's steps, and `berth config check` lints them.
+
 ## `clipboard`
 
 ```yaml
