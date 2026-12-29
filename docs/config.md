@@ -90,6 +90,29 @@ sync:
 - A folder listed under `files:` is skipped with a message that points here.
 - `berth info` lists the entries; `berth config check` lints them.
 
+## `clipboard`
+
+```yaml
+clipboard: auto      # auto (default) | off.   BERTH_CLIPBOARD=auto|off in your environment wins over the file
+```
+
+A program in a lease copies text with the OSC 52 escape sequence: Claude Code ("sent 449 chars via OSC 52"), vim and tmux do. It only reaches your clipboard if
+your terminal acts on the sequence, and many do not: terminals built on VTE (GNOME Terminal, ddterm) ignore it, and iTerm2 asks first.
+
+With `auto`, an interactive `berth exec` (a shell, or any command with a terminal) also puts that text on your clipboard itself, with the tool of your machine:
+`pbcopy` on macOS, `wl-copy` on Wayland (`WAYLAND_DISPLAY` set), `xclip` or `xsel` on X11 (`DISPLAY` set), `clip.exe` on WSL. The sequence still goes on to
+your terminal unchanged, so a terminal that handles it (kitty, iTerm2 with its clipboard setting on) works as before, and the text may be copied twice.
+If berth finds no tool, it says so once and leaves the copy to your terminal. `berth info` shows what it will use.
+
+- **A lease can set your clipboard, never read it.** A read request (`ESC ] 52 ; c ; ?`) is passed to your terminal untouched and never answered by berth. Text
+  over 512 KiB, an empty copy, and anything that is not valid base64 are ignored (an empty copy never clears the clipboard). Nothing is logged.
+- **tmux inside a lease:** tmux sends a plain OSC 52 only with `set -g set-clipboard on` in the lease's `~/.tmux.conf`. berth does not unwrap tmux's DCS
+  passthrough, so with `set-clipboard off` and `allow-passthrough on` nothing reaches the clipboard.
+- **iTerm2:** its own setting (Settings, General, Selection: applications in the terminal may access the clipboard) still decides what the terminal does
+  with the pass-through; berth's copy does not depend on it.
+- **YAML note:** an unquoted `clipboard: off` is read by YAML as the boolean false. berth accepts it as `off` (and `true` as `auto`).
+- Turn it off with `clipboard: off` or `BERTH_CLIPBOARD=off` if you do not want leases to write to your clipboard.
+
 ## `lease`
 
 `grace`, `idle` and `ttl` as `30`, `30s`, `5m` or `8h`. The environment variables `BERTH_GRACE`, `BERTH_IDLE` and `BERTH_TTL` win over the config.

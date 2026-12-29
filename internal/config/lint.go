@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -85,10 +86,17 @@ func LintDelegation(raw []byte) []string {
 		return []string{"not valid YAML: " + err.Error()}
 	}
 	var w []string
-	w = append(w, unknownKeys(top, "", "aws", "kube", "env", "lease", "files", "sync", "shell")...)
+	w = append(w, unknownKeys(top, "", "aws", "kube", "env", "lease", "files", "sync", "shell", "clipboard")...)
 	if sh := top["shell"]; sh != nil { // "shell:" with no value is the default, not a mistake
 		if name, isStr := sh.(string); !isStr || (name != "" && !ValidShell(name)) {
 			w = append(w, fmt.Sprintf("shell '%v' is not one of %s (a name, not a path); the lease falls back to its default shell", sh, strings.Join(Shells, ", ")))
+		}
+	}
+	if cb := top["clipboard"]; cb != nil {
+		// an unquoted off is the boolean false in YAML 1.1 and means off; true means auto
+		v, isStr := cb.(string)
+		if _, isBool := cb.(bool); !isBool && (!isStr || v == "" || !slices.Contains(Clipboards, strings.ToLower(v))) {
+			w = append(w, fmt.Sprintf("clipboard '%v' is not one of %s; auto is used", cb, strings.Join(Clipboards, ", ")))
 		}
 	}
 	w = append(w, unknownKeys(asMap(top["lease"]), "lease", "grace", "idle", "ttl")...)

@@ -181,8 +181,14 @@ func TestTheLocalBinIsOnThePath(t *testing.T) {
 // ptyRun runs the berth binary on a pseudo-terminal, types the keys one by one and returns what it drew and the exit code.
 func ptyRun(t *testing.T, args []string, keys []string) (string, int) {
 	t.Helper()
+	return ptyRunEnv(t, nil, args, keys)
+}
+
+// ptyRunEnv is ptyRun with more environment variables (they come last, so they win).
+func ptyRunEnv(t *testing.T, env []string, args []string, keys []string) (string, int) {
+	t.Helper()
 	cmd := exec.Command(bin, args...)
-	cmd.Env = append(os.Environ(), "BERTH_CONTEXT="+kubeCtx, "BERTH_USER="+principal, "BERTH_GRACE=90", "TERM=xterm-256color")
+	cmd.Env = append(append(os.Environ(), "BERTH_CONTEXT="+kubeCtx, "BERTH_USER="+principal, "BERTH_GRACE=90", "TERM=xterm-256color"), env...)
 	f, err := pty.Start(cmd)
 	if err != nil {
 		t.Skip("no pty: ", err)

@@ -371,6 +371,7 @@ func (m *Manager) Info(ctx context.Context, profile string, allowStatic bool) er
 	if p.OverlayImage() != "" {
 		fmt.Fprintf(m.Out, "Shell:       %s\n", m.shellLine(p, pr.Class, d))
 	}
+	fmt.Fprintf(m.Out, "Clipboard:   %s\n", m.clipboardLine(d))
 	for i, e := range d.Sync {
 		label := ""
 		if i == 0 {

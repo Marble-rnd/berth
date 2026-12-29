@@ -85,6 +85,9 @@ func (m *Manager) Exec(ctx context.Context, lease string, cmd []string, in io.Re
 	var size *sizeQueue
 	if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
 		tty = true
+		var closeClip func()
+		out, closeClip = m.clipboardOut(ctx, out)
+		defer closeClip()
 		restore, err := rawMode(int(f.Fd()))
 		if err == nil {
 			defer restore()
@@ -127,6 +130,9 @@ func (m *Manager) Shell(ctx context.Context, lease string, in *os.File, out, err
 		tty := term.IsTerminal(int(in.Fd()))
 		var size *sizeQueue
 		if tty {
+			var closeClip func()
+			out, closeClip = m.clipboardOut(ctx, out)
+			defer closeClip()
 			if restore, err := rawMode(int(in.Fd())); err == nil {
 				defer restore()
 			}

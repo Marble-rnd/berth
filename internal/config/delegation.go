@@ -22,6 +22,8 @@ type Delegation struct {
 	Lease LeaseAsk    `json:"lease,omitempty"`
 	// Shell is the login shell `berth exec LEASE` opens, by name (bash, zsh, sh). Empty: bash when the lease has it, else sh. See ResolveShell.
 	Shell string `json:"shell,omitempty"`
+	// Clipboard is auto (default) or off: whether text a lease copies with OSC 52 is also put on your clipboard by berth. See ResolveClipboard.
+	Clipboard ClipboardSetting `json:"clipboard,omitempty"`
 }
 
 type AWS struct {

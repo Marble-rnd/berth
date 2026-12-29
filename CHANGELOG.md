@@ -6,6 +6,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- Clipboard bridge: text a lease copies with OSC 52 (Claude Code, vim, tmux) is also put on your clipboard by berth, with `pbcopy`, `wl-copy`, `xclip`,
+  `xsel` or `clip.exe`, for terminals that ignore OSC 52 (GNOME Terminal and ddterm). The sequence still reaches your terminal unchanged. A lease can set
+  your clipboard but never read it. `clipboard: auto|off` in `berth config`, `BERTH_CLIPBOARD`, and a `Clipboard:` line in `berth info`.
 
 - **`sync:` in `berth config`, and `berth sync`.** Laptop folders are copied into a lease when it starts (`src`, `dst` below the lease's home, `exclude`, a `max`
   size cap that skips an oversized folder with a message naming its largest parts, `modes`, `tiers`, `delete`). `berth sync [LEASE] [--only DST] [--tar]` copies
