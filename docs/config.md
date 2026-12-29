@@ -102,6 +102,8 @@ your terminal acts on the sequence, and many do not: terminals built on VTE (GNO
 With `auto`, an interactive `berth exec` (a shell, or any command with a terminal) also puts that text on your clipboard itself, with the tool of your machine:
 `pbcopy` on macOS, `wl-copy` on Wayland (`WAYLAND_DISPLAY` set), `xclip` or `xsel` on X11 (`DISPLAY` set), `clip.exe` on WSL. The sequence still goes on to
 your terminal unchanged, so a terminal that handles it (kitty, iTerm2 with its clipboard setting on) works as before, and the text may be copied twice.
+On Linux the text also goes to the **primary selection**, because VTE terminals (GNOME Terminal, ddterm) paste the clipboard with Ctrl+Shift+V but the primary
+selection with Shift+Insert and a middle click. (A copy therefore replaces what you had selected with the mouse.) macOS and `clip.exe` have only one clipboard.
 If berth finds no tool, it says so once and leaves the copy to your terminal. `berth info` shows what it will use.
 
 - **A lease can set your clipboard, never read it.** A read request (`ESC ] 52 ; c ; ?`) is passed to your terminal untouched and never answered by berth. Text

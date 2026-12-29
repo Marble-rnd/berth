@@ -20,7 +20,7 @@ func fakeXclip(t *testing.T) (textFile, argsFile string) {
 	t.Helper()
 	dir := t.TempDir()
 	textFile, argsFile = filepath.Join(dir, "text"), filepath.Join(dir, "args")
-	script := "#!/bin/sh\nprintf '%s' \"$*\" > '" + argsFile + "'\ncat > '" + textFile + "'\n"
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + argsFile + "'\ncat > '" + textFile + "'\n"
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "xclip"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -59,7 +59,8 @@ func TestAnInteractiveSessionCopiesWhatTheLeaseCopies(t *testing.T) {
 	if got, _ := os.ReadFile(textFile); string(got) != "copied from the lease ✓" {
 		t.Fatalf("clipboard got %q", got)
 	}
-	if a, _ := os.ReadFile(argsFile); string(a) != "-selection clipboard" {
+	// the clipboard first, then the primary selection (Shift+Insert and middle-click paste that one in VTE terminals)
+	if a, _ := os.ReadFile(argsFile); string(a) != "-selection clipboard\n-selection primary\n" {
 		t.Fatalf("xclip was run with %q", a)
 	}
 	if terminal.String() != stream {

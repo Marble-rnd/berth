@@ -83,6 +83,45 @@ func TestCopierPutsTheTextOnTheClipboard(t *testing.T) {
 	}
 }
 
+// On Linux the text goes to the primary selection as well (Shift+Insert and middle-click paste it in VTE terminals).
+func TestLinuxSinksAlsoSetThePrimarySelection(t *testing.T) {
+	all := []string{"wl-copy", "xclip", "xsel"}
+	for _, tc := range []struct {
+		name string
+		env  Env
+		want string
+	}{
+		{"wayland", fakeEnv("linux", map[string]string{"WAYLAND_DISPLAY": "wayland-0"}, all, ""), "wl-copy --primary"},
+		{"xclip", fakeEnv("linux", map[string]string{"DISPLAY": ":0"}, []string{"xclip"}, ""), "xclip -selection primary"},
+		{"xsel", fakeEnv("linux", map[string]string{"DISPLAY": ":0"}, []string{"xsel"}, ""), "xsel --primary --input"},
+	} {
+		s := Detect(tc.env)
+		if s == nil || len(s.Extra) != 1 || strings.Join(s.Extra[0], " ") != tc.want {
+			t.Fatalf("%s: extra = %+v, want %q", tc.name, s, tc.want)
+		}
+	}
+	for _, e := range []Env{fakeEnv("darwin", nil, []string{"pbcopy"}, ""), fakeEnv("linux", nil, []string{"clip.exe"}, "Linux microsoft")} {
+		if s := Detect(e); s == nil || len(s.Extra) != 0 {
+			t.Fatalf("a single-clipboard platform must have no extra run: %+v", s)
+		}
+	}
+}
+
+func TestEachRunOfASinkGetsTheText(t *testing.T) {
+	dir := t.TempDir()
+	out1, out2 := filepath.Join(dir, "one"), filepath.Join(dir, "two")
+	fakeTool(t, "fakeclip", out1, "")
+	fakeTool(t, "fakeprimary", out2, "")
+	c := NewCopier(&Sink{Name: "fakeclip", Argv: []string{"fakeclip"}, Extra: [][]string{{"fakeprimary"}}}, nil)
+	c.Copy([]byte("both"))
+	c.Close()
+	for _, f := range []string{out1, out2} {
+		if b, err := os.ReadFile(f); err != nil || string(b) != "both" {
+			t.Fatalf("%s got %q, %v", f, b, err)
+		}
+	}
+}
+
 func TestACopyNeverBlocksTheStream(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "clip")
 	fakeTool(t, "slowclip", out, "sleep 5\n")

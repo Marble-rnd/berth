@@ -14,6 +14,9 @@ import (
 type Sink struct {
 	Name string   // for people: wl-copy
 	Argv []string // Argv[0] is the program (found on PATH), no shell involved
+	// Extra are further runs for the same text: on Linux the PRIMARY selection too, because VTE terminals (GNOME Terminal, ddterm) paste the
+	// clipboard with Ctrl+Shift+V but the primary selection with Shift+Insert and a middle click. macOS and clip.exe have only one clipboard.
+	Extra [][]string
 }
 
 // Env is what Detect needs from the machine; tests give their own.
@@ -39,14 +42,14 @@ func Detect(e Env) *Sink {
 		return nil
 	}
 	if e.Getenv("WAYLAND_DISPLAY") != "" && have("wl-copy") {
-		return &Sink{Name: "wl-copy", Argv: []string{"wl-copy"}}
+		return &Sink{Name: "wl-copy", Argv: []string{"wl-copy"}, Extra: [][]string{{"wl-copy", "--primary"}}}
 	}
 	if e.Getenv("DISPLAY") != "" {
 		if have("xclip") {
-			return &Sink{Name: "xclip", Argv: []string{"xclip", "-selection", "clipboard"}}
+			return &Sink{Name: "xclip", Argv: []string{"xclip", "-selection", "clipboard"}, Extra: [][]string{{"xclip", "-selection", "primary"}}}
 		}
 		if have("xsel") {
-			return &Sink{Name: "xsel", Argv: []string{"xsel", "--clipboard", "--input"}}
+			return &Sink{Name: "xsel", Argv: []string{"xsel", "--clipboard", "--input"}, Extra: [][]string{{"xsel", "--primary", "--input"}}}
 		}
 	}
 	if e.GOOS == "linux" && e.ProcVersion != nil && strings.Contains(strings.ToLower(e.ProcVersion()), "microsoft") && have("clip.exe") {
@@ -109,11 +112,13 @@ func (c *Copier) Copy(text []byte) {
 func (c *Copier) run() {
 	defer close(c.done)
 	for text := range c.ch {
-		ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
-		cmd := exec.CommandContext(ctx, c.sink.Argv[0], c.sink.Argv[1:]...)
-		cmd.Stdin = bytes.NewReader(text)
-		_ = cmd.Run() // a failing tool is not worth interrupting a session for; the text is never logged
-		cancel()
+		for _, argv := range append([][]string{c.sink.Argv}, c.sink.Extra...) {
+			ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
+			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+			cmd.Stdin = bytes.NewReader(text)
+			_ = cmd.Run() // a failing tool is not worth interrupting a session for; the text is never logged
+			cancel()
+		}
 	}
 }
 
