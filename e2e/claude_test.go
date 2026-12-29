@@ -63,19 +63,19 @@ func TestClaudeInALease(t *testing.T) {
 	version := localClaudeVersion()
 
 	writeFiles(t, ch, map[string]string{
-		"settings.json":                        `{"theme":"dark","hooks":{"cmd":"` + home + `/.claude/hook.sh"}}`,
-		"CLAUDE.md":                            "# my instructions",
-		"skills/s1/SKILL.md":                   "skill one",
-		"plugins/installed_plugins.json":       `{"version":2,"plugins":{"p@m":[{"installPath":"` + home + `/.claude/plugins/cache/p"}]}}`,
-		"plugins/cache/p/plugin.txt":           "plugin content",
-		"history.jsonl":                        "private history",
-		"cache/c.txt":                          "cache",
-		".credentials.json":                    `{"claudeAiOauth":{"accessToken":"` + dummyToken + `"}}`,
-		"projects/" + key + "/s1.jsonl":        "line1\nline2\n",
-		"projects/" + key + "/s2.jsonl":        "s2 original\n",
-		"projects/" + key + "/s1/sub/a.jsonl":  "subagent\n",
-		"projects/" + key + "/memory/m.md":     "memory note",
-		"projects/-some-other-project/x.jsonl": "other project",
+		"settings.json":                  `{"theme":"dark","hooks":{"cmd":"` + home + `/.claude/hook.sh"}}`,
+		"CLAUDE.md":                      "# my instructions",
+		"skills/s1/SKILL.md":             "skill one",
+		"plugins/installed_plugins.json": `{"version":2,"plugins":{"p@m":[{"installPath":"` + home + `/.claude/plugins/cache/p"}]}}`,
+		"plugins/cache/p/plugin.txt":     "plugin content",
+		"history.jsonl":                  "private history",
+		"cache/c.txt":                    "cache",
+		".credentials.json":              `{"claudeAiOauth":{"accessToken":"` + dummyToken + `"}}`,
+		"projects/" + key + "/aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa.jsonl":       "line1\nline2\n",
+		"projects/" + key + "/bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb.jsonl":       "s2 original\n",
+		"projects/" + key + "/aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa/sub/a.jsonl": "subagent\n",
+		"projects/" + key + "/memory/m.md":                                      "memory note",
+		"projects/-some-other-project/x.jsonl":                                  "other project",
 	})
 	writeFiles(t, home, map[string]string{
 		".claude.json": `{"userID":"u-secret","oauthAccount":{"emailAddress":"a@b"},"theme":"light","cachedFeatureFlags":{"a":true},
@@ -164,7 +164,7 @@ func TestClaudeInALease(t *testing.T) {
 	if got := inLease("cl1", "stat -c %a ~/.claude/.credentials.json; cat ~/.claude/.credentials.json"); !strings.HasPrefix(got, "600\n") || !strings.Contains(got, dummyToken) {
 		t.Errorf("credentials file: %q", got)
 	}
-	if got := inLease("cl1", `for p in /proc/[0-9]*/cmdline; do tr '\0' ' ' < $p 2>/dev/null; echo; done | grep -c 'DUMMY-ACCESS-TOKE[N]'`); got != "0" {
+	if got := inLease("cl1", `for p in /proc/[0-9]*/cmdline; do tr '\0' ' ' < $p 2>/dev/null; echo; done | grep -c 'DUMMY-ACCESS-TOKE[N]' || true`); got != "0" {
 		t.Errorf("the credentials appeared in %s process command lines", got)
 	}
 	// the code: git's view of the folder, with .git
@@ -176,8 +176,8 @@ func TestClaudeInALease(t *testing.T) {
 		t.Errorf("ignored files must not be copied: %s", code)
 	}
 	// the sessions, under the lease's key, without the other project's
-	ls := inLease("cl1", "cd ~/.claude/projects && ls; cd "+leaseKey+" && find . -type f | sort | tr '\\n' ' '")
-	for _, want := range []string{leaseKey, "./s1.jsonl", "./s2.jsonl", "./s1/sub/a.jsonl", "./memory/m.md"} {
+	ls := inLease("cl1", "cd ~/.claude/projects && ls; cd ./"+leaseKey+" && find . -type f | sort | tr '\\n' ' '")
+	for _, want := range []string{leaseKey, "./aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa.jsonl", "./bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb.jsonl", "./aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa/sub/a.jsonl", "./memory/m.md"} {
 		contains(t, ls, want, "sessions in the lease")
 	}
 	if strings.Contains(ls, "-some-other-project") {
@@ -196,29 +196,29 @@ func TestClaudeInALease(t *testing.T) {
 
 	// --- pull-back when the last session closes: a new session, a continued one, a new memory file
 	r = must(t, berth(env, "", "exec", "cl1", "sh", "-c",
-		"cd ~/.claude/projects/"+leaseKey+" && echo new-session > s3.jsonl && echo line3 >> s1.jsonl && echo n > memory/n.md"), "exec that makes sessions")
+		"cd ~/.claude/projects/"+leaseKey+" && echo new-session > cccccccc-3333-4333-8333-cccccccccccc.jsonl && echo line3 >> aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa.jsonl && echo n > memory/n.md"), "exec that makes sessions")
 	contains(t, r.err, "claude: brought back 3 files from cl1", "pull-back message")
-	if got := readLocal(filepath.Join(sessions, "s3.jsonl")); got != "new-session\n" {
+	if got := readLocal(filepath.Join(sessions, "cccccccc-3333-4333-8333-cccccccccccc.jsonl")); got != "new-session\n" {
 		t.Errorf("a new session must come back, got %q", got)
 	}
-	if got := readLocal(filepath.Join(sessions, "s1.jsonl")); got != "line1\nline2\nline3\n" {
+	if got := readLocal(filepath.Join(sessions, "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa.jsonl")); got != "line1\nline2\nline3\n" {
 		t.Errorf("a continued session must replace the shorter local one, got %q", got)
 	}
 	if got := readLocal(filepath.Join(sessions, "memory", "n.md")); got != "n\n" {
 		t.Errorf("a new memory file must come back, got %q", got)
 	}
-	if got := readLocal(filepath.Join(sessions, "s2.jsonl")); got != "s2 original\n" {
+	if got := readLocal(filepath.Join(sessions, "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb.jsonl")); got != "s2 original\n" {
 		t.Errorf("an untouched session stays as it was, got %q", got)
 	}
 	// diverged: both sides changed s2; yours is kept, the lease's is saved next to it; nothing local is deleted
-	writeFiles(t, sessions, map[string]string{"s2.jsonl": "s2 original\nlocal change\n", "only-local.jsonl": "keep me\n"})
-	inLease("cl1", "cd ~/.claude/projects/"+leaseKey+" && printf 'lease rewrote this\\n' > s2.jsonl")
+	writeFiles(t, sessions, map[string]string{"bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb.jsonl": "s2 original\nlocal change\n", "only-local.jsonl": "keep me\n"})
+	inLease("cl1", "cd ~/.claude/projects/"+leaseKey+" && printf 'lease rewrote this\\n' > bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb.jsonl")
 	r = must(t, berth(env, "", "claude", "pull", "cl1"), "berth claude pull")
-	contains(t, r.err, "s2.jsonl changed here and in the lease", "diverged message")
-	if got := readLocal(filepath.Join(sessions, "s2.jsonl")); got != "s2 original\nlocal change\n" {
+	contains(t, r.err, "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb.jsonl changed here and in the lease", "diverged message")
+	if got := readLocal(filepath.Join(sessions, "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb.jsonl")); got != "s2 original\nlocal change\n" {
 		t.Errorf("the local file must be kept, got %q", got)
 	}
-	if got := readLocal(filepath.Join(sessions, "s2.from-cl1.jsonl")); got != "lease rewrote this\n" {
+	if got := readLocal(filepath.Join(sessions, "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb.from-cl1.jsonl")); got != "lease rewrote this\n" {
 		t.Errorf("the lease's version must be saved next to it, got %q", got)
 	}
 	if readLocal(filepath.Join(sessions, "only-local.jsonl")) != "keep me\n" {
@@ -232,14 +232,14 @@ func TestClaudeInALease(t *testing.T) {
 	contains(t, r.err, "tools: bash, curl added (--claude needs them)", "implied tools")
 	contains(t, inLease("cl2", "claude --version"), version, "claude --version on alpine")
 	contains(t, inLease("cl2", "ls ~/work/proj"), "a.go", "code on alpine")
-	before := readLocal(filepath.Join(sessions, "s1.jsonl"))
-	must(t, berth(env, "", "exec", "cl2", "sh", "-c", "echo from-cl2 >> ~/.claude/projects/"+leaseKey+"/s1.jsonl"), "exec on cl2")
-	if readLocal(filepath.Join(sessions, "s1.jsonl")) != before {
+	before := readLocal(filepath.Join(sessions, "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa.jsonl"))
+	must(t, berth(env, "", "exec", "cl2", "sh", "-c", "echo from-cl2 >> ~/.claude/projects/"+leaseKey+"/aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa.jsonl"), "exec on cl2")
+	if readLocal(filepath.Join(sessions, "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa.jsonl")) != before {
 		t.Error("--no-claude-pullback: nothing may come back by itself")
 	}
 	r = must(t, berth(env, "", "claude", "pull", "cl2"), "pull by hand")
 	contains(t, r.err, "brought back", "manual pull")
-	if got := readLocal(filepath.Join(sessions, "s1.jsonl")); !strings.HasSuffix(got, "line3\nfrom-cl2\n") {
+	if got := readLocal(filepath.Join(sessions, "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa.jsonl")); !strings.HasSuffix(got, "line3\nfrom-cl2\n") {
 		t.Errorf("the manual pull must bring the session back, got %q", got)
 	}
 
@@ -260,11 +260,13 @@ func TestClaudeInALease(t *testing.T) {
 		t.Errorf("pull on a missing lease must fail: %+v", r)
 	}
 
+	must(t, berth(env, "", "down", "cl3"), "down cl3 (the kind quota is three pods)")
+
 	// --- berth run --claude: the command runs in the project folder; sessions it makes come back before the lease is removed
 	r = must(t, berth(env, "", "run", "--claude", "--claude-dir", proj, "--name", "cl4", "debian13", "sh", "-c",
-		"pwd; echo from-run >> ~/.claude/projects/"+leaseKey+"/s1.jsonl"), "run --claude")
+		"pwd; echo from-run >> ~/.claude/projects/"+leaseKey+"/aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa.jsonl"), "run --claude")
 	contains(t, r.out, "/home/runner/work/proj", "run starts in the project folder")
-	if got := readLocal(filepath.Join(sessions, "s1.jsonl")); !strings.HasSuffix(got, "from-run\n") {
+	if got := readLocal(filepath.Join(sessions, "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa.jsonl")); !strings.HasSuffix(got, "from-run\n") {
 		t.Errorf("sessions made by berth run must come back before the lease goes, got %q", got)
 	}
 	if strings.Contains(must(t, berth(nil, "", "ps"), "ps").out, "cl4") {
@@ -285,10 +287,13 @@ func TestClaudeInALease(t *testing.T) {
 	canary := filepath.Join(home, "canary")
 	writeFiles(t, canary, map[string]string{"keep.txt": "untouched"})
 	inLease("cl1", `printf '{"version":1,"mode":"full","localDir":"`+canary+`","localKey":"..","leaseDir":"/home/runner/work/proj","leaseKey":"../../x","pullback":true}' > ~/.berth-claude.json`)
-	inLease("cl1", "cd ~/.claude/projects/"+leaseKey+` && echo after-tamper >> s1.jsonl && echo x > 'weird;name.jsonl' && echo y > notes.txt && mkdir -p memory/deep && echo z > memory/deep/ok.md`)
+	inLease("cl1", "cd ~/.claude/projects/"+leaseKey+` && echo after-tamper >> aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa.jsonl && echo x > 'weird;name.jsonl' && echo y > notes.txt && mkdir -p memory/deep && echo z > memory/deep/ok.md`)
 	r = must(t, berth(env, "", "exec", "cl1", "true"), "exec after the marker was tampered with")
 	contains(t, r.err, "did not look like Claude sessions", "names that are not sessions are reported")
-	if got := readLocal(filepath.Join(sessions, "s1.jsonl")); !strings.HasSuffix(got, "after-tamper\n") {
+	// the session comes back to the right folder: continued in place, or (other leases continued the same session here meanwhile, so the two diverged)
+	// saved next to the local one as <id>.from-cl1.jsonl
+	if got := readLocal(filepath.Join(sessions, "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa.jsonl")) +
+		readLocal(filepath.Join(sessions, "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa.from-cl1.jsonl")); !strings.Contains(got, "after-tamper\n") {
 		t.Errorf("the session must still come back to the right folder, got %q", got)
 	}
 	if got := readLocal(filepath.Join(sessions, "memory", "deep", "ok.md")); got != "z\n" {
@@ -313,20 +318,20 @@ func TestClaudeInALease(t *testing.T) {
 	}
 
 	// --- berth down hands back what is left (this machine has the record), and an ended lease says so plainly
-	must(t, berth(nil, "", "exec", "cl1", "sh", "-c", "echo last >> ~/.claude/projects/"+leaseKey+"/s3.jsonl"), "last edit (from a client with no record: nothing comes back)")
-	if strings.Contains(readLocal(filepath.Join(sessions, "s3.jsonl")), "last") {
+	must(t, berth(nil, "", "exec", "cl1", "sh", "-c", "echo last >> ~/.claude/projects/"+leaseKey+"/cccccccc-3333-4333-8333-cccccccccccc.jsonl"), "last edit (from a client with no record: nothing comes back)")
+	if strings.Contains(readLocal(filepath.Join(sessions, "cccccccc-3333-4333-8333-cccccccccccc.jsonl")), "last") {
 		t.Error("a client that has no record of the lease must not bring sessions back by itself")
 	}
 	r = must(t, berth(env, "", "down", "cl1"), "down")
 	contains(t, r.err, "brought back", "berth down brings sessions back")
-	if got := readLocal(filepath.Join(sessions, "s3.jsonl")); !strings.HasSuffix(got, "last\n") {
+	if got := readLocal(filepath.Join(sessions, "cccccccc-3333-4333-8333-cccccccccccc.jsonl")); !strings.HasSuffix(got, "last\n") {
 		t.Errorf("berth down must hand back the last session before the lease goes, got %q", got)
 	}
 	if r := berth(env, "", "claude", "pull", "cl1"); r.code == 0 || !strings.Contains(r.err, "there is no lease cl1") {
 		t.Errorf("pull after down: %+v", r)
 	}
 	// the record of an ended lease is forgotten
-	if ents, _ := os.ReadDir(filepath.Join(home, ".cache", "berth", "claude")); len(ents) != 2 { // cl2 and cl3 are still up (cl3 has a config-only record); cl1 and cl4 are gone
+	if ents, _ := os.ReadDir(filepath.Join(home, ".cache", "berth", "claude")); len(ents) != 1 { // only cl2 is still up; cl1, cl3 and cl4 are gone
 		var n []string
 		for _, e := range ents {
 			n = append(n, e.Name())

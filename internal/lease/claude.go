@@ -218,6 +218,25 @@ func (m *Manager) claudeAtStart(ctx context.Context, lease string, p *claudePlan
 	quiet := m.Getenv("BERTH_QUIET") != ""
 	var parts []string
 
+	// The marker comes first: its modification time is the lease's start for the pull-back (find -newer; busybox compares whole seconds), so everything made
+	// in the lease after this point counts as new.
+	markerWritten := time.Now()
+	if p.Mode == "full" {
+		mk := claude.NewMarker(p.Mode, p.LocalDir, p.LeaseDir, p.Pullback)
+		if err := m.putFile(ctx, lease, "~/"+claude.MarkerFile, mk.JSON(), false); err != nil {
+			m.logf("claude: cannot record the project in the lease (%v): sessions will not come back by themselves", err)
+		}
+		defer func() {
+			// a session continued within the same second as the marker would not be "newer": hand the lease over at least two seconds after it
+			if wait := 2*time.Second - time.Since(markerWritten); wait > 0 {
+				select {
+				case <-time.After(wait):
+				case <-ctx.Done():
+				}
+			}
+		}()
+	}
+
 	// 1. Claude Code itself, by the official installer
 	st := InitStep{Label: "claude", Content: []byte(claudeInstallScript(p.Version)), Timeout: 10 * time.Minute}
 	if err := m.runInit(ctx, lease, []InitStep{st}); err != nil {
@@ -244,10 +263,6 @@ func (m *Manager) claudeAtStart(ctx context.Context, lease string, p *claudePlan
 		}
 		if sz, ok := m.claudeCode(ctx, lease, p, quiet); ok {
 			parts = append(parts, fmt.Sprintf("code %s -> %s", config.FormatSize(sz), strings.TrimPrefix(leaseTilde(p.LeaseDir), "~/")))
-		}
-		mk := claude.NewMarker(p.Mode, p.LocalDir, p.LeaseDir, p.Pullback)
-		if err := m.putFile(ctx, lease, "~/"+claude.MarkerFile, mk.JSON(), false); err != nil {
-			m.logf("claude: cannot record the project in the lease (%v): sessions will not come back by themselves", err)
 		}
 	}
 	if len(parts) > 0 {
@@ -473,11 +488,12 @@ const readMarkerScript = `cat "$HOME/` + claude.MarkerFile + `" 2>/dev/null`
 // pullScript prints, as a tar stream, the files of the project's session folder that are newer than the marker (the lease's start): the sessions made or
 // continued in the lease. An empty stream when there are none. $1 is the folder's key, computed here from the project's folder in the lease.
 const pullScript = `d="$HOME/.claude/projects/$1"; m="$HOME/` + claude.MarkerFile + `"
-[ -d "$d" ] && [ -f "$m" ] || { tar -cf - -T /dev/null; exit 0; }
+empty() { dd if=/dev/zero bs=1024 count=1 2>/dev/null; }  # two zero blocks: a valid empty archive (busybox tar refuses to make one)
+[ -d "$d" ] && [ -f "$m" ] || { empty; exit 0; }
 cd "$d" || exit 1
 l=$(mktemp) || exit 1
 find . -type f -newer "$m" > "$l"
-if [ -s "$l" ]; then tar -cf - -T "$l"; else tar -cf - -T /dev/null; fi
+if [ -s "$l" ]; then tar -cf - -T "$l"; else empty; fi
 r=$?; rm -f "$l"; exit $r`
 
 // leaseMarker reads the lease's marker and checks it strictly. It says which folder of the lease is the project, nothing more. ok is false when the lease was
