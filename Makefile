@@ -61,7 +61,7 @@ check-kind:
 	kind load docker-image berth-tools:$(DEVTAG) berth-toolbox:$(DEVTAG) --name $(patsubst kind-%,%,$(BERTH_CONTEXT))
 	$(MAKE) toolbox-test
 	TOOLS=berth-tools:$(DEVTAG) TOOLBOX=berth-toolbox:$(DEVTAG) overlay/test/run.sh $(BERTH_CONTEXT)
-	BERTH_TOOLS=berth-tools:$(DEVTAG) BERTH_TOOLBOX=berth-toolbox:$(DEVTAG) BERTH_CONTEXT=$(BERTH_CONTEXT) $(GO) test -tags e2e ./e2e/ -run 'TestImagesAndTiersInOverlayMode|TestToolsInOverlayMode|TestClipboardBridge|TestInitSteps|TestInitCtrlC|TestALeaseWithoutBash|TestTheLocalBinIsOnThePath|TestEditorsOnAPty|TestShellChoice|TestSyncFolders' -v -timeout 45m
+	BERTH_TOOLS=berth-tools:$(DEVTAG) BERTH_TOOLBOX=berth-toolbox:$(DEVTAG) BERTH_CONTEXT=$(BERTH_CONTEXT) $(GO) test -tags e2e ./e2e/ -run 'TestImagesAndTiersInOverlayMode|TestToolsInOverlayMode|TestClipboardBridge|TestInitSteps|TestInitCtrlC|TestALeaseWithoutBash|TestTheLocalBinIsOnThePath|TestEditorsOnAPty|TestShellChoice|TestSyncFolders|TestClaudeInALease' -v -timeout 45m
 
 dev-tag:
 	@hack/devtag.sh

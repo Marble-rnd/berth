@@ -51,6 +51,9 @@ $ berth down work
   terminals that ignore that sequence (ddterm, GNOME Terminal). A lease can write to your clipboard, never read it; turn it off with `clipboard: off`
   (see [docs/config.md](docs/config.md#clipboard)).
 - **Copy and sync**: `berth cp` (scp-style, always recursive, with a progress line on a slow copy) and `berth rsync` (real rsync). To have a folder in every lease, list it under `sync:` in `berth config` (for example `~/.claude`, with the big parts excluded and a size cap): `berth up` copies it when the lease starts and `berth sync` sends the changes later. See [docs/config.md](docs/config.md#sync).
+- **Claude Code in a lease.** `berth up IMAGE --claude`, run in a project folder, installs Claude Code (the official installer, your version), logs it in, copies your
+  Claude config, the folder's code (git-ignored files stay home) and its sessions, and brings new sessions back when your last shell closes. `--claude=config`
+  is the light mode for an agent. A lease is not trusted: nothing it sends back decides a place on your machine (see [docs/claude.md](docs/claude.md)).
 - **Ephemeral by default.** `--home` gives you a persistent home (one at a time); the work directory and Docker's storage are always local and
   ephemeral. `berth exec LEASE` (a shell) prints what survives and what does not.
 - **One binary, no dependencies.** Linux and macOS, Intel and Apple Silicon. It talks to the Kubernetes API itself and reads AWS credentials with
@@ -108,6 +111,7 @@ berth speaks Docker's and Compose's words. A *lease* is the pod you work in; an 
 | `berth down [-v] LEASE...` | end leases. `-v` also deletes your persistent home, after asking |
 | `berth top LEASE` · `logs [-f] [--tail N] LEASE [JOB]` · `wait LEASE [JOB]` · `kill LEASE [JOB]` | jobs of a lease. With no JOB: the latest |
 | `berth cp [-x PATTERN] SRC DST` · `berth rsync ARGS` | copy and sync; the remote side is `LEASE:PATH` or `:PATH` |
+| `berth up IMAGE --claude[=config] [--claude-dir DIR]` · `berth claude [LEASE] [-- ARGS]` · `berth claude pull [LEASE]` | Claude Code in a lease: install, login, config, code and sessions; open it in the project folder; bring sessions back |
 | `berth sync [--only DST] [--tar] [LEASE]` | copy the folders your config lists under `sync:` into a running lease again (rsync sends only changes) |
 | `berth up IMAGE --init 'cmd'` · `--init-file PATH` | run a command or a script inside the lease when it is ready (also `init:` in `berth config`; `--no-init`, `--init-required`) |
 | `berth image ls [--all] [--wide]` (`berth images`) · `image inspect NAME` | the images you may start: default tier, vetted tiers, platforms |

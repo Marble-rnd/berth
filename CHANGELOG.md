@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- **`berth up|run IMAGE --claude`: Claude Code in a lease**, with `--claude=config` (install, login and config only, for an agent), `--claude-dir DIR` and
+  `--no-claude-pullback`; `berth claude [LEASE] [-- ARGS]` opens claude in the lease's copy of the project folder, and `berth claude pull [LEASE] [--claude-dir DIR]`
+  brings sessions back by hand. The lease gets the official installer's Claude Code in your version (`claude: {version: auto|latest|X.Y.Z}`), your login as a private
+  copy (or `CLAUDE_CODE_OAUTH_TOKEN` from `env:`; `claude: {credentials: false}` to skip), a config pack from `~/.claude` (settings, CLAUDE.md, skills, agents, commands,
+  rules, plugins; your home path rewritten for the lease inside JSON files) and a trimmed `~/.claude.json` with the project folder trusted, then the folder's code (what
+  git does not ignore, plus `.git`) and its sessions, renamed to the lease folder's key. New sessions come back when the last shell closes, on `berth down` and after
+  `berth run`, merged so that nothing on your machine is deleted or shortened. **A lease is not trusted**: where sessions return to is recorded on your machine
+  when the lease starts (never read from the lease), and what comes back is limited to the file shapes Claude Code writes, with size caps, private modes and writes
+  through an `os.Root`. See docs/claude.md.
+- **`gitignore: true` on `sync:` entries**: send only the files git does not ignore.
 - **`init:` in `berth config`, and `berth up|run --init`, `--init-file`, `--init-required`, `--no-init`: steps that run inside a lease when it is ready**
   (after the tools, files and `sync:` folders, before `ready:`). A step is a `run` command line or a `script` file from your laptop, with `name`, `creates`
   (skip when a path exists in the lease), `required`, `timeout` (default 10 minutes, at most 2 hours), `modes` and `tiers`. Output is streamed with the step's

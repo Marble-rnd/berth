@@ -18,6 +18,7 @@ files:                          # laptop files, delivered read-only to /run/bert
   - { src: ~/.npmrc, env: NPM_CONFIG_USERCONFIG, link: ~/.npmrc }
 sync:                           # laptop FOLDERS, copied into the lease when it starts (and again by berth sync)
   - { src: ~/.claude, dst: .claude, exclude: [projects, jobs, downloads], max: 200MB }
+  - { src: ~/work/vinny5, dst: work/vinny5, gitignore: true }   # only the files git does not ignore
 lease:                          # ask for less than the policy maximum, never more
   ttl: 4h
 shell: zsh                      # the login shell berth exec opens: bash, zsh or sh (default: bash when the lease has it, else sh)
@@ -68,6 +69,7 @@ sync:
     exclude: [projects, jobs, downloads, todos, statsig, shell-snapshots]   # names or globs, matched at any depth, like tar --exclude
     max: 200MB                      # size cap (KB, MB, GB; default 100MB): over it the entry is skipped, not copied
     delete: false                   # true: berth sync (with rsync) also removes lease files that are gone from your machine
+    gitignore: false                # true: only the files git does not ignore (tracked, and untracked but not in .gitignore); ignored when src is not a git repository
     modes: [ephemeral, home]        # which leases get it, like env and files
     tiers: [x86-4]
 ```
@@ -82,6 +84,9 @@ sync:
 - **It is a merge.** Files that are in the archive are written (replacing the lease's copy); files that exist only in the lease are never removed, so
   edits made inside a lease survive a later `berth sync`, and so does a persistent home (`--home`) between leases. Only `delete: true` removes files, and
   only when rsync does the copy. A single file replaces the file at `dst`.
+- **`gitignore: true`** sends what `git ls-files --cached --others --exclude-standard` lists: no `node_modules`, `dist` or logs, without a list of excludes. `exclude:`
+  still applies on top, `.git` itself is not sent, and `delete:` does not apply (the list limits what rsync may remove). Outside a git work tree the option has no effect
+  and the whole folder is copied, with a note.
 - **The cap protects the start.** An entry over `max` (counted after `exclude`) is skipped with a message that names its largest top-level parts, for example
   `sync: ~/.claude is 1.7 GB, over the 200 MB cap; skipped. Largest: projects 710 MB, jobs 456 MB, security 283 MB.` The lease starts anyway. Any other problem
   (a missing `src`, a bad `dst`) is also a warning, never a failed start; `berth sync` exits non-zero when an entry fails.
@@ -89,6 +94,19 @@ sync:
   warning (berth delivers AWS and kube access itself). File names are never printed beyond the entry's own `src`.
 - A folder listed under `files:` is skipped with a message that points here.
 - `berth info` lists the entries; `berth config check` lints them.
+
+## `claude`
+
+What `berth up IMAGE --claude` brings to a lease: login, config pack, version and size cap. See [claude.md](claude.md) for what moves, what does not, and how sessions
+come back.
+
+```yaml
+claude:
+  credentials: true      # copy ~/.claude/.credentials.json (mode 0600); false: log in inside the lease. A CLAUDE_CODE_OAUTH_TOKEN under env: is used instead
+  max: 300MB             # cap for the config pack, the code and the sessions, each
+  version: auto          # auto (the claude on your machine) | latest | stable | 2.1.358
+  config: [settings.json, CLAUDE.md, skills, agents, commands, rules, keybindings.json, "statusline*.sh", plugins]   # names under ~/.claude; the default list
+```
 
 ## `init`
 
