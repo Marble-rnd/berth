@@ -406,6 +406,8 @@ X_TOOLS=git,jq,uv opod tiny berth-ann 0 | admit "${ANN[@]}"; check "tools: a hum
 X_TOOLS=git,curl opod 4cores berth-carol 0 | admit --kubeconfig="$CAROL"; check "tools: an agent's lease with git and curl is admitted" ok ${PIPESTATUS[1]}
 opod tiny berth-ann 0 | admit "${ANN[@]}"; check "tools: a lease with no tools at all is admitted" ok ${PIPESTATUS[1]}
 X_TOOLS=bash,zsh,micro,nano,vim opod tiny berth-ann 0 | admit "${ANN[@]}"; check "tools: a lease with the shells and editors mounted (bash, zsh, micro, nano, vim) is admitted" ok ${PIPESTATUS[1]}
+X_TOOLS=htop opod tiny berth-ann 0 | admit "${ANN[@]}"; check "tools: htop is admitted for a human's lease" ok ${PIPESTATUS[1]}
+X_TOOLS=htop opod 4cores berth-carol 0 | denies_with "tool htop is not allowed for class" --kubeconfig="$CAROL"; check "refused by admission (tool not allowed for the class): htop for an agent" ok ${PIPESTATUS[1]}
 X_TOOLS=vim opod 4cores berth-carol 0 | denies_with "tool vim is not allowed for class" --kubeconfig="$CAROL"; check "refused by admission (tool not allowed for the class): vim for an agent" ok ${PIPESTATUS[1]}
 X_TOOLS=emacs opod tiny berth-ann 0 | denies_with "tool emacs is not allowed for class" "${ANN[@]}"; check "refused by admission (unknown tool): emacs is not in the toolbox" ok ${PIPESTATUS[1]}
 X_TOOLS=git,uv opod 4cores berth-carol 0 | denies_with "tool uv is not allowed for class \"agent\" (allowed: curl, git" --kubeconfig="$CAROL"; check "refused by admission (tool not allowed for the class): uv for an agent" ok ${PIPESTATUS[1]}

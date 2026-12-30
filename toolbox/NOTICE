@@ -26,6 +26,8 @@ zsh   5.9 (Alpine package zsh 5.9-r5)   MIT-like (the Zsh licence)
     https://www.zsh.org/pub/ (zsh-5.9); Alpine: https://git.alpinelinux.org/aports/tree/main/zsh
 nano   8.4 (Alpine packages nano 8.4-r0 and nano-syntax 8.4-r0)   GPL-3.0-or-later (the syntax files: GPL-3.0-or-later)
     https://www.nano-editor.org/dist/v8/ (nano-8.4); Alpine: https://git.alpinelinux.org/aports/tree/main/nano
+htop   3.4.1 (Alpine package htop 3.4.1-r1), with ncurses   GPL-2.0-or-later
+    https://github.com/htop-dev/htop (tag 3.4.1); Alpine: https://git.alpinelinux.org/aports/tree/main/htop
 vim   9.1.1566 (Alpine packages vim and vim-common 9.1.1566-r0)   the Vim licence (charityware; share/licenses/vim-license.txt inside the tool)
     https://github.com/vim/vim (tag v9.1.1566); Alpine: https://git.alpinelinux.org/aports/tree/main/vim
 ncurses terminfo entries (a short list, copied from Alpine package ncurses-terminfo 6.5_p20250503-r0)   X11 licence (MIT-like)

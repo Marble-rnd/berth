@@ -99,6 +99,7 @@ if [ -n "${TOOLSET:-}" ]; then
   has micro && t "tools: micro runs" sh -c 'micro -version | grep -q "Version: 2"'
   has nano && t "tools: nano runs and has its syntax files" sh -c 'nano --version | grep -q "GNU nano" && ls /opt/berth-tools/nano/share/nano/*.nanorc | grep -q sh.nanorc'
   has vim && t "tools: vim, vi and view run and find their runtime files" sh -c 'vim --version | grep -q IMproved && vi --version | grep -q IMproved && view --version | grep -q IMproved && vim -es -c "redir! > /tmp/vrt.txt" -c "echo findfile(\"syntax/python.vim\", &rtp)" -c "redir END" -c q && grep -q "/opt/berth-tools/vim/share/vim/.*/syntax/python.vim" /tmp/vrt.txt'
+  has htop && t "tools: htop runs and has its terminal descriptions" sh -c 'htop --version | grep -q "htop 3" && ls /opt/berth-tools/htop/share/terminfo/x/xterm-256color >/dev/null'
   has nano && has vim && lt "tools: EDITOR is the first of nano, micro, vim that the lease has (login shells, when the person set none)" 'test "$EDITOR" = nano'
   has uv && t "tools: uv python install, venv and pip install" sh -c 'cd /tmp && rm -rf uvt && mkdir uvt && cd uvt && uv python install 3.12 -q && uv venv -q --python 3.12 v && uv pip install -q --python v/bin/python six && v/bin/python -c "import six"'
   if command -v script >/dev/null 2>&1 && has nvm; then

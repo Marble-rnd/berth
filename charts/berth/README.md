@@ -96,7 +96,7 @@ Kubernetes 1.31 or newer, and `mode: volume` needs 1.33 or newer. See [docs/over
 
 ## The toolbox
 
-`toolbox.enabled: true` lets a lease mount tools (git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim, gh, kubectl) from the `berth-toolbox` image: `berth up IMAGE --tools ...`, so the
+`toolbox.enabled: true` lets a lease mount tools (git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim, htop, gh, kubectl) from the `berth-toolbox` image: `berth up IMAGE --tools ...`, so the
 base images can stay bare (debian, alpine). `toolbox.image` defaults to `ghcr.io/marble-rnd/berth-toolbox:<appVersion>`; pin it by digest like `overlay.image`.
 It needs `overlay.enabled` and `overlay.mode: volume`, and is **off by default** (a lease then has what its image has). Which tools a class may ask for, and which it gets
 by default, is `policy.defaults.tools` and `policy.classes.<class>.tools` (`{allowed: [...], default: [...]}`; absent means every tool allowed and the default set

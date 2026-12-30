@@ -33,12 +33,13 @@ var Tools = []ToolDef{
 	{Name: "micro", Description: "micro, a small editor with familiar keys (Ctrl-S saves, Ctrl-Q quits)", Version: "2.0.15"},
 	{Name: "nano", Description: "nano, with syntax colours", Version: "8.4"},
 	{Name: "vim", Description: "vim, with its runtime files and syntax colours; also vi, view and ex", Version: "9.1.1566"},
+	{Name: "htop", Description: "htop, an interactive process viewer (it shows the processes of your lease)", Version: "3.4.1"},
 	{Name: "gh", Description: "GitHub CLI", Version: "2.108.0"},
 	{Name: "kubectl", Description: "kubectl", Version: "1.38.0"},
 }
 
 // DefaultTools are on in a lease that does not ask for others, unless the policy changes it (tools.default).
-var DefaultTools = []string{"git", "curl", "ssh", "rsync", "jq", "yq", "nvm", "uv", "bash", "zsh", "micro", "nano", "vim"}
+var DefaultTools = []string{"git", "curl", "ssh", "rsync", "jq", "yq", "nvm", "uv", "bash", "zsh", "micro", "nano", "vim", "htop"}
 
 // ToolName is what a tool may be called (the names are fixed by the image, so this only guards against junk in a policy).
 var ToolName = TierName

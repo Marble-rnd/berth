@@ -6,6 +6,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- `htop` in the toolbox, on by default with the other tools: an interactive process viewer (htop 3.4, the Alpine build made relocatable like the shells and editors, with its
+  terminal descriptions). In a lease it lists the lease's own processes; its CPU and memory bars show the whole node, not the lease's limit. Needs a new `berth-toolbox` image
+  (the toolbox grew from 253 MB to 255 MB).
 - **The git engine for the code of `--claude`**: for a repository whose remote is on GitHub, the lease clones the **base commit** from GitHub (datacenter to datacenter) and
   only your own work crosses the slow link: the files that differ from the base (changed, new, committed after it) and the removal of files you deleted or `.berthignore`
   leaves out. A private repository uses `GITHUB_TOKEN` or `GH_TOKEN` from your `env:` (read inside the lease, given to git through a credential helper, in no command line and

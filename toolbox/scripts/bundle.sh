@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs in the Alpine builder. Copies git, curl, ssh, rsync, bash, zsh, nano and vim out of Alpine with the libraries they need and the musl loader, and makes every ELF file
+# Runs in the Alpine builder. Copies git, curl, ssh, rsync, bash, zsh, nano, vim and htop out of Alpine with the libraries they need and the musl loader, and makes every ELF file
 # relocatable: its interpreter is the loader *inside the same tool directory* at the fixed path the pod mounts it at (/opt/berth-tools/<tool>/lib/ld-musl-*),
 # and its rpath is $ORIGIN-relative. So a tool runs on any image (glibc or musl, any distribution) without touching the image's own libc.
 #   bundle.sh   (no arguments; writes /out/<tool>/...)
@@ -111,6 +111,10 @@ for f in "/usr/share/vim/$vv"/*; do
 done
 cp "/usr/share/vim/$vv/doc/uganda.txt" "$OUT/vim/share/licenses/vim-license.txt"
 terminfo vim
+
+# --- htop: one binary and ncurses; it reads /proc (in a lease: the lease's own processes), and needs a terminal description
+put htop /usr/bin/htop libexec/htop
+terminfo htop
 
 # a loader and libstdc++/libgcc for node: the unofficial musl builds of Node (what nvm installs on Alpine) link them dynamically and Alpine's base has neither
 mkdir -p "$OUT/nvm/lib"

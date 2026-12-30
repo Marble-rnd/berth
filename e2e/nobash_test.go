@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -179,6 +180,9 @@ func TestTheLocalBinIsOnThePath(t *testing.T) {
 }
 
 // ptyRun runs the berth binary on a pseudo-terminal, types the keys one by one and returns what it drew and the exit code.
+// ansiCodes matches the colour and cursor codes a full-screen program draws with, so its screen can be read as words.
+var ansiCodes = regexp.MustCompile(`\x1b\[[0-9;?]*[a-zA-Z]|\x1b\(B|\x1b[=>]`)
+
 func ptyRun(t *testing.T, args []string, keys []string) (string, int) {
 	t.Helper()
 	return ptyRunEnv(t, nil, args, keys)
@@ -217,7 +221,7 @@ func ptyRunEnv(t *testing.T, env []string, args []string, keys []string) (string
 	return buf.String(), code
 }
 
-// The editors on a real terminal through berth exec: type, save, quit, and the file in the lease holds the text. nano, vim, vi and micro, on a bare Debian and a bare Alpine.
+// The editors and htop on a real terminal through berth exec: type, save, quit, and the file in the lease holds the text (nano, vim, vi, micro); htop draws and quits on q. On a bare Debian and a bare Alpine.
 func TestEditorsOnAPty(t *testing.T) {
 	tools, toolbox := os.Getenv("BERTH_TOOLS"), os.Getenv("BERTH_TOOLBOX")
 	if tools == "" || toolbox == "" {
@@ -248,6 +252,18 @@ func TestEditorsOnAPty(t *testing.T) {
 				}
 				got := must(t, berth(nil, "", "exec", name, "cat", c.cmd[1]), "cat "+c.cmd[1]).out
 				contains(t, got, "typed-in-"+strings.TrimSuffix(strings.TrimPrefix(c.cmd[1], "e-"), ".txt"), c.cmd[0]+" saved the text")
+			}
+			// htop on a pty: it draws its screen (the PID and CPU columns), lists the lease's own processes, and quits on q with exit code 0
+			hout, hcode := ptyRun(t, []string{"exec", name, "htop"}, []string{"q"})
+			if hcode != 0 {
+				t.Errorf("htop exited %d:\n%s", hcode, hout)
+			}
+			screen := ansiCodes.ReplaceAllString(hout, "")
+			for _, want := range []string{"PID", "USER", "CPU%", "Command", "Tasks:"} {
+				contains(t, screen, want, "htop's screen")
+			}
+			if strings.Contains(strings.ToLower(hout), "error opening terminal") || strings.Contains(strings.ToLower(hout), "unknown terminal") {
+				t.Errorf("htop: a terminal complaint:\n%s", hout)
 			}
 			// and the shells on a pty: bash and zsh, a login shell each, as `berth exec LEASE bash -l` starts them
 			for _, sh := range []string{"bash", "zsh"} {

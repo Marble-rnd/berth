@@ -1,0 +1,7 @@
+#!/bin/sh
+# berth tool: htop. The real binary is libexec/htop. It needs a terminal description, as the shells and editors do: the image's own directories first, then the
+# ones bundled with this tool. htop shows the processes of the lease only (a lease has its own process view), and keeps its settings in ~/.config/htop (the
+# person's home; the tool's own directory is read-only).
+T=/opt/berth-tools/htop
+TERMINFO_DIRS=${TERMINFO_DIRS:+$TERMINFO_DIRS:}/etc/terminfo:/lib/terminfo:/usr/share/terminfo:$T/share/terminfo; export TERMINFO_DIRS
+exec "$T/libexec/htop" "$@"

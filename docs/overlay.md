@@ -34,7 +34,7 @@ Everything is static. Sizes are for amd64; the arm64 image has the same files.
 licence and source of every component, and the licence texts.
 
 What it does **not** have: `git`, `curl`, `ssh`, `rsync`, `jq`, `yq`, `gh`, `kubectl`, `aws`, compilers, or any language runtime. Those come from your image,
-or from the **toolbox** (`--tools`, see [toolbox.md](toolbox.md)): git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim, gh and kubectl, mounted into the lease on request.
+or from the **toolbox** (`--tools`, see [toolbox.md](toolbox.md)): git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim, htop, gh and kubectl, mounted into the lease on request.
 
 ## The pod
 

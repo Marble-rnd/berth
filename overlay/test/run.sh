@@ -44,7 +44,7 @@ run_one() { # name image sudo mode
 }
 
 for mode in $MODES; do for e in $IMAGES; do run_one "${e%%=*}-$mode" "${e#*=}" 0 "$mode"; done; done
-for n in $TOOL_CASES; do TOOLSET=${TOOLSET:-git,curl,ssh,rsync,jq,yq,nvm,uv,bash,zsh,micro,nano,vim} run_one "$n-volume-tools" "$(image_of "$n")" 0 volume; done
+for n in $TOOL_CASES; do TOOLSET=${TOOLSET:-git,curl,ssh,rsync,jq,yq,nvm,uv,bash,zsh,micro,nano,vim,htop} run_one "$n-volume-tools" "$(image_of "$n")" 0 volume; done
 # The login shell (docs/overlay.md): SHELL_CASES entries are "name:image:TOOLSET:CHOICE:PASSWD_RE:ZERO_RE[:NOTE_RE]", volume mode. TOOLSET and CHOICE may be empty.
 # The pod is checked for the passwd entry berth-prepare wrote and for the shell berth-session opens on a pty; no Docker suite runs in these.
 shell_one() { # name image toolset choice passwd_re zero_re [note_re]
@@ -64,7 +64,7 @@ shell_one() { # name image toolset choice passwd_re zero_re [note_re]
   total=$((total+$(printf '%s\n' "$out" | grep -c '^\(PASS\|FAIL\)'))); failed=$((failed+rc))
   $K delete pod "$n" --wait=false >/dev/null 2>&1
 }
-ALL=git,curl,ssh,rsync,jq,yq,nvm,uv,bash,zsh,micro,nano,vim
+ALL=git,curl,ssh,rsync,jq,yq,nvm,uv,bash,zsh,micro,nano,vim,htop
 SHELL_CASES=${SHELL_CASES-"\
 deb13:deb13:::^/bin/bash$:^bash$ \
 deb13:deb13:$ALL::^/bin/bash$:^bash$ \

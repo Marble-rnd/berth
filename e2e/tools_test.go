@@ -51,13 +51,13 @@ classes:
 	// the defaults: nvm and uv are on, with git, curl, ssh, rsync, jq, yq, the shells bash and zsh, and the editors micro, nano and vim
 	up := must(t, berth(nil, "", "up", "debian13", "--name", "tl1", "--no-aws"), "up debian13 with the default tools")
 	t.Cleanup(func() { berth(nil, "", "down", "tl1") })
-	contains(t, up.err, "tools: bash, curl, git, jq, micro, nano, nvm, rsync, ssh, uv, vim, yq, zsh", "up says which tools the lease has")
-	if got := annotation(principal, "tl1"); got != "bash,curl,git,jq,micro,nano,nvm,rsync,ssh,uv,vim,yq,zsh" {
+	contains(t, up.err, "tools: bash, curl, git, htop, jq, micro, nano, nvm, rsync, ssh, uv, vim, yq, zsh", "up says which tools the lease has")
+	if got := annotation(principal, "tl1"); got != "bash,curl,git,htop,jq,micro,nano,nvm,rsync,ssh,uv,vim,yq,zsh" {
 		t.Errorf("berth/tools = %q", got)
 	}
 	r := must(t, berth(nil, "", "exec", "tl1", "git", "--version"), "berth exec git")
 	contains(t, r.out, "git version 2.", "git from the toolbox, in a Debian that has none")
-	contains(t, must(t, berth(nil, "", "exec", "tl1", "sh", "-c", "for c in git curl ssh rsync jq yq nvm uv bash zsh micro nano vim vi; do command -v $c; done | wc -l"), "all default tools resolve").out, "14", "every default tool on PATH")
+	contains(t, must(t, berth(nil, "", "exec", "tl1", "sh", "-c", "for c in git curl ssh rsync jq yq nvm uv bash zsh micro nano vim vi htop; do command -v $c; done | wc -l"), "all default tools resolve").out, "15", "every default tool on PATH")
 	if r := berth(nil, "", "exec", "tl1", "sh", "-c", "command -v kubectl && command -v gh"); r.code == 0 {
 		t.Errorf("tools that were not asked for must not be there: %+v", r)
 	}
@@ -99,7 +99,7 @@ classes:
 	must(t, berth(nil, "", "down", "tl2", "tl3"), "down")
 	must(t, berth(nil, "", "up", "debian13", "--name", "tl4", "--tools", "+kubectl,-nvm,-uv", "--no-aws"), "up --tools +kubectl,-nvm,-uv")
 	t.Cleanup(func() { berth(nil, "", "down", "tl4") })
-	if got := annotation(principal, "tl4"); got != "bash,curl,git,jq,kubectl,micro,nano,rsync,ssh,vim,yq,zsh" {
+	if got := annotation(principal, "tl4"); got != "bash,curl,git,htop,jq,kubectl,micro,nano,rsync,ssh,vim,yq,zsh" {
 		t.Errorf("+kubectl,-nvm,-uv: %q", got)
 	}
 	contains(t, must(t, berth(nil, "", "exec", "tl4", "kubectl", "version", "--client"), "kubectl").out, "Client Version", "kubectl")
@@ -133,7 +133,7 @@ classes:
 		contains(t, tl, w, "tool ls")
 	}
 	contains(t, must(t, berth(nil, "", "tool", "inspect", "nvm"), "tool inspect").out, "Needs:         curl", "tool inspect nvm")
-	contains(t, must(t, berth(nil, "", "info"), "info").out, "Tools:       bash, curl, git, jq, micro, nano, nvm, rsync, ssh, uv, vim, yq, zsh by default", "info lists the default tools")
+	contains(t, must(t, berth(nil, "", "info"), "info").out, "Tools:       bash, curl, git, htop, jq, micro, nano, nvm, rsync, ssh, uv, vim, yq, zsh by default", "info lists the default tools")
 
 	// a class with fewer tools: an agent gets git by default, may ask for curl, and is refused the rest
 	agent := principal + "tagent"

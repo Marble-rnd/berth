@@ -1,12 +1,12 @@
 # The toolbox: berth-toolbox
 
 A lease runs **your image**, and the image can be bare: `debian:13`, `alpine:3.22`, `ubuntu:24.04`. The programs people reach for first (`git`, `curl`, `ssh`,
-`rsync`, `jq`, `yq`, Node through `nvm`, Python through `uv`, the shells `bash` and `zsh`, the editors `micro`, `nano` and `vim`) come from the **toolbox**, an image called `berth-toolbox`
+`rsync`, `jq`, `yq`, Node through `nvm`, Python through `uv`, the shells `bash` and `zsh`, the editors `micro`, `nano` and `vim`, and the process viewer `htop`) come from the **toolbox**, an image called `berth-toolbox`
 (`ghcr.io/marble-rnd/berth-toolbox`, public, versioned with berth), and are mounted into the lease when it starts. Nothing is installed into your image,
 and a lease sees only the tools it asked for.
 
 ```console
-$ berth up debian13                      # the default tools: git curl ssh rsync jq yq nvm uv bash zsh micro nano vim
+$ berth up debian13                      # the default tools: git curl ssh rsync jq yq nvm uv bash zsh micro nano vim htop
 $ berth up alpine322 --tools git,uv      # exactly these
 $ berth up debian13 --tools +gh,-nvm     # the defaults, with gh added and nvm taken away
 $ berth up debian13 --tools none         # the image alone
@@ -31,27 +31,28 @@ $ berth exec work uv python install 3.12
 | `micro` | micro 2.0 | a small editor with familiar keys: Ctrl-S saves, Ctrl-Q quits |
 | `nano` | nano 8.4 | with its syntax files |
 | `vim` | vim 9.1 | with its runtime files (syntax, indent, file types); `vi`, `view` and `ex` are the same program |
+| `htop` | htop 3.4 | an interactive process viewer. It lists the processes **of your lease** only (a lease has its own process view); its CPU and memory bars show the whole node, not your lease's limit. Settings are kept in `~/.config/htop` |
 | `gh`, `kubectl` | gh 2.108, kubectl 1.38 | static Go programs, off by default |
 
 Not in the toolbox yet: the `aws` CLI (AWS CLI v2 ships only a glibc build: a lease on a musl image could not run it).
 
-**On by default:** git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim. The policy changes that per class (below).
+**On by default:** git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim, htop. The policy changes that per class (below).
 
 ## One build for every image: the libc strategy
 
 A lease image can be glibc (Debian, Ubuntu) or musl (Alpine), and a tool must run on both without using the image's own libraries. Three kinds of tool:
 
 - **static programs**: `jq`, `yq`, `uv`, `gh`, `kubectl`, `micro` (Go and Rust releases linked statically) and the shell scripts (`nvm`). They run anywhere.
-- **programs that need libraries** (`git`, `curl`, `ssh`, `rsync`, `bash`, `zsh`, `nano`, `vim`): the **Alpine (musl) build, copied out with every library it links and the musl loader, and made
+- **programs that need libraries** (`git`, `curl`, `ssh`, `rsync`, `bash`, `zsh`, `nano`, `vim`, `htop`): the **Alpine (musl) build, copied out with every library it links and the musl loader, and made
   relocatable** (`toolbox/scripts/bundle.sh`). Each ELF file gets `patchelf --set-interpreter /opt/berth-tools/<tool>/lib/ld-musl-<arch>.so.1` and an `$ORIGIN`
   rpath, so it runs under *its own* loader and libraries, on a glibc kernel userland as well as a musl one. The loader's path is fixed because the pod mounts
   each tool at exactly `/opt/berth-tools/<tool>`. musl also does DNS and `/etc/passwd` lookups itself, so none of glibc's NSS plug-ins is needed.
 - **a small wrapper** where a program needs to be told where it lives: `git` (exec path, templates, CA bundle), `curl` (CA bundle), `scp` and `sftp` (where `ssh` is),
-  and `bash`, `zsh`, `nano` and `vim` (where the terminal descriptions and their runtime files are).
+  and `bash`, `zsh`, `nano`, `vim` and `htop` (where the terminal descriptions and their runtime files are).
   The wrappers are plain `sh` scripts that `exec` the real binary.
 
 The alternative, separate glibc and musl builds of each tool, would have doubled the image and the test matrix. The cost of the chosen one is that every
-tool carries its own copy of the libraries it needs (the image is about 250 MB: most of it `kubectl`, `uv` and `gh`, which are single large static files, then `micro`, `vim` with its
+tool carries its own copy of the libraries it needs (the image is about 255 MB: most of it `kubectl`, `uv` and `gh`, which are single large static files, then `micro`, `vim` with its
 runtime files and `git`).
 
 Node itself is not in the toolbox: `nvm` downloads it. On **glibc** images the official build runs, once a glibc `libatomic` is there (a bare Debian lacks it, and the
@@ -95,7 +96,7 @@ about 40 MB).
 
 ## Shells and editors
 
-- **Terminal descriptions.** A bare Alpine has no terminfo database, so a shell or editor on it would fall back to a dumb terminal. `bash`, `zsh`, `nano` and `vim` each
+- **Terminal descriptions.** A bare Alpine has no terminfo database, so a shell or editor on it would fall back to a dumb terminal. `bash`, `zsh`, `nano`, `vim` and `htop` each
   carry a small terminfo directory (`xterm`, `xterm-256color`, `screen`, `tmux`, `tmux-256color`, `linux`, `vt100`, `rxvt`, `alacritty`, `kitty`, `foot`, `wezterm` and a few more)
   and their wrappers add it to `TERMINFO_DIRS` after the image's own directories. A terminal that is in none of those still needs the image's database
   (`ncurses-term` on Debian). `micro` needs none.
@@ -137,13 +138,13 @@ Only a login shell is changed: `berth exec LEASE CMD` runs `CMD` as you typed it
 overlay: {image: ghcr.io/marble-rnd/berth-tools:0.2.0, mode: volume}
 toolbox: {image: ghcr.io/marble-rnd/berth-toolbox:0.2.0}     # the chart writes both from values
 defaults:
-  tools: {allowed: [git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim, gh, kubectl], default: [git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim]}
+  tools: {allowed: [git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim, htop, gh, kubectl], default: [git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim, htop]}
 classes:
   agent:
     tools: {allowed: [git, curl, jq], default: [git]}        # a class's list replaces the one in defaults, each of the two separately
 ```
 
-- `allowed` is what a class may ask for; absent means every tool. `default` is what a lease gets with no `--tools`; absent means git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim.
+- `allowed` is what a class may ask for; absent means every tool. `default` is what a lease gets with no `--tools`; absent means git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim, htop.
   A default the class may not ask for is left out. `berth admin policy check` warns about unknown names, a default outside `allowed`, and a `tools:` block with no
   `toolbox:` section.
 - `--tools SPEC`: `all` (everything the class may ask for), `none`, `a,b,c` (exactly these), or `+x,-y` (the defaults, changed). A bare `--tools` and a mix of

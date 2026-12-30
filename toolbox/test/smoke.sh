@@ -41,6 +41,19 @@ ptyedit() {
   else failed=$((failed+1)); echo "FAIL  [$BASEN] $label (rc=$rc, file: $(head -c 80 "$W/edit/$file" 2>&1 | tr '\n' '|'))"; fi
 }
 
+# ptyshow LABEL TERM KEYS CMD...: run CMD (a full-screen program that draws and then quits on a key) on a pseudo-terminal in the container, type KEYS, and see that it
+# exits 0, drew the words in WANT (a grep -E pattern) and no terminfo complaint appeared on the screen.
+ptyshow() {
+  local label=$1 term=$2 want=$3 keys=$4; shift 4
+  local out; out=$(python3 "$(dirname "$0")/pty-run.py" "$keys" docker run --rm -it --platform "$PLAT" --user 1001:1001 -e HOME=/tmp/h -e TERM="$term" -v "$W/passwd.$BASEN:/etc/passwd:ro" \
+    "${mounts[@]}" "$BASE" /bin/sh -c "$ENVSETUP exec $*" 2>&1); local rc=$?
+  total=$((total+1))
+  # what the screen says in words: the colour and cursor codes between the words are taken out, the lines joined
+  local plain; plain=$(printf '%s' "$out" | sed -E 's/\x1b\[[0-9;?]*[a-zA-Z]//g; s/\x1b\(B//g; s/\x1b[=>]//g' | tr '\r\n' '  ')
+  if [ $rc -eq 0 ] && printf '%s' "$plain" | grep -a -q -E -- "$want" && ! printf '%s' "$out" | grep -a -q -i -E 'error opening terminal|unknown terminal|cannot find terminfo|error: '; then echo "PASS  [$BASEN] $label"
+  else failed=$((failed+1)); echo "FAIL  [$BASEN] $label (rc=$rc, screen: $(printf '%s' "$plain" | tr -c '[:print:]' ' ' | tr -s ' ' | tail -c 330))"; fi
+}
+
 # the environment a lease gives: every enabled tool's bin on PATH and its env.sh sourced (what berth-session does)
 ENVSETUP='for t in /opt/berth-tools/*; do [ -d "$t/bin" ] && PATH="$t/bin:$PATH"; [ -r "$t/env.sh" ] && . "$t/env.sh"; done; export PATH; mkdir -p $HOME;'
 for BASE in $BASES; do
@@ -74,6 +87,8 @@ b: 2' | yq '{\"b\": .b}'"
   check "micro version"      "Version: 2"    "$ENVSETUP micro -version | head -1"
   check "nano version"       "GNU nano"      "$ENVSETUP nano --version | head -1"
   check "vim version"        "IMproved 9"    "$ENVSETUP vim --version | head -1"
+  check "htop version"       "htop 3.4"      "$ENVSETUP htop --version | head -1"
+  check "htop terminfo"      "ok"            "$ENVSETUP ls /opt/berth-tools/htop/share/terminfo/x/xterm-256color >/dev/null && echo ok"
   check "vi, view, ex"       "IMproved"      "$ENVSETUP vi --version | head -1; view --version | head -1; ex --version | head -1"
   check "vim runtime files"  "/opt/berth-tools/vim/share/vim/" "$ENVSETUP vim -es -c 'redir! > /tmp/vrt' -c 'echo findfile(\"syntax/python.vim\", &rtp)' -c 'redir END' -c q; cat /tmp/vrt"
   check "nano syntax files"  "sh.nanorc"     "$ENVSETUP ls /opt/berth-tools/nano/share/nano/"
@@ -84,6 +99,10 @@ b: 2' | yq '{\"b\": .b}'"
     ptyedit "nano edits and saves (tmux-256color)"   tmux-256color  'hello' '["hello", "\u000f", "\r", "\u0018"]' nano /edit/f.txt
     ptyedit "vim edits and saves"                    xterm-256color  'hello' '["ihello", "\u001b", ":wq\r"]' vim /edit/f.txt
     ptyedit "vi edits and saves"                     xterm-256color  'hello' '["ihello", "\u001b", ":wq\r"]' vi /edit/f.txt
+    ptyshow "htop draws its screen (PID and CPU columns) and quits with q (xterm-256color)" xterm-256color 'PID.*CPU' '["q"]' htop
+    ptyshow "htop on tmux-256color"                  tmux-256color  'PID.*CPU' '["q"]' htop
+    # in a container the list holds the container's own processes only: the first, PID 1, is htop itself (its command is cut at 80 columns: /opt/berth-to...)
+    ptyshow "htop lists the container's own processes (PID 1 is htop itself)" xterm-256color 'PID USER.* 1 +(runner|1001) .*/opt/berth-to' '["q"]' htop
     ptyedit "micro edits and saves"                  xterm-256color  'hello' '["hello", "\u0013", "\u0011"]' micro /edit/f.txt
     PTY_RESULT=f.txt ptyedit "vim has syntax colouring for a .py file" xterm-256color '1/python' '["ihello", "\u001b", ":w\r", ":redir! > /edit/f.txt | echo exists(\"g:syntax_on\") . \"/\" . &filetype | redir END\r", ":q\r"]' vim /edit/s.py
   else
