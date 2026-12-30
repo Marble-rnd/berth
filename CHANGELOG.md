@@ -6,6 +6,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- **`.berthignore`**: a file with exactly the syntax and semantics of `.gitignore`, applied after it, in the folder, below it and above it up to the git top level. It leaves out
+  more (`docs/`, `*.mp4`) and brings back what `.gitignore` ignores (`!.env.local`, `!dist/`). It applies wherever `gitignore: true` does: `sync:` entries, `berth sync` and
+  the `--claude` code copy; outside a git repository it works alone. A `!` rule that brings back a file that looks like a secret prints one warning. The matcher agrees with
+  `git check-ignore` on 47 cases.
+- **`berth sync --dry-run` and `--list`**: what each sync entry would send (files, size, about how much after gzip, the cap, what `.berthignore` changed, the largest parts; every file
+  with `--list`), without copying, with or without a lease.
+- **rsync updates are compressed (`-az`) and the start copy uses rsync** for a `sync:` entry whose destination folder already exists in the lease (a persistent home), when both sides have it.
 - **Big uploads go over several connections at once** (`BERTH_STREAMS=1..8`, default 4 for copies of 4 MB or more): one exec connection is capped at about 0.8 MB/s over a
   VPN and four of them carry about four times as much (measured on the real cluster: 0.79, 1.66, 3.78, 3.73 MB/s aggregate for 1, 2, 4, 8 streams). The files are split into
   groups of about the same size, each group is its own gzip tar on its own connection into the same folder; the destination is made or refused once up front; one failing

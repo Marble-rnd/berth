@@ -84,9 +84,34 @@ sync:
 - **It is a merge.** Files that are in the archive are written (replacing the lease's copy); files that exist only in the lease are never removed, so
   edits made inside a lease survive a later `berth sync`, and so does a persistent home (`--home`) between leases. Only `delete: true` removes files, and
   only when rsync does the copy. A single file replaces the file at `dst`.
-- **`gitignore: true`** sends what `git ls-files --cached --others --exclude-standard` lists: no `node_modules`, `dist` or logs, without a list of excludes. `exclude:`
-  still applies on top, `.git` itself is not sent, and `delete:` does not apply (the list limits what rsync may remove). Outside a git work tree the option has no effect
-  and the whole folder is copied, with a note.
+- **`gitignore: true`** sends what git would not ignore: tracked files and untracked ones that are not in `.gitignore` (no `node_modules`, `dist` or logs, without a list of
+  excludes), adjusted by **`.berthignore`** (next paragraph). `exclude:` still applies on top, `.git` itself is not sent, and `delete:` does not apply (the list limits
+  what rsync may remove). Outside a git work tree the option works with `.berthignore` alone; with neither it has no effect and the whole folder is copied, with a note.
+- **`.berthignore`** is a file in the folder you copy, with **exactly the syntax and semantics of `.gitignore`** (comments, `!` to bring back, a trailing `/` for folders only,
+  a `/` at the start or in the middle to anchor, `*`, `?`, `[...]`, `**`, `\` escapes; the matcher is checked against `git check-ignore` on 47 cases). It is applied **after**
+  `.gitignore`, so in a folder that has both, `.berthignore` wins. It can be in the folder, in any folder below it (deeper files override shallower ones, as with `.gitignore`)
+  and in the folders above it up to the git top level, so a `.berthignore` at the root of a repository applies when you copy a package inside it. Two things it does that
+  `exclude:` cannot, and that travel with the repository:
+  ```
+  # .berthignore
+  docs/            # tracked, but a lease does not need it
+  *.mp4
+  !.env.local      # .gitignore ignores .env*, but this lease needs this one
+  !dist/           # bring a whole ignored folder back
+  ```
+  As in git, a file inside an excluded folder cannot be brought back unless the folder itself is (`!dist/`, not `!dist/app.js`); a folder that a `!` rule brings back sends all of
+  it except what a rule excludes. When a `!` rule brings back a file that looks like a secret (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `*.p12`, `credentials*`), berth prints one
+  warning line naming up to five of them (it does not stop the copy: the files go to your own lease). The cap counts what is left after `.berthignore`. `berth sync --dry-run`
+  shows the effect before you copy:
+  ```
+  berth sync --dry-run           # every entry: files, size (and about how much after gzip), the cap, what .berthignore changed, the ten largest parts
+  berth sync --list              # the same, and every file, marked when .berthignore brought it back
+  berth sync --dry-run LEASE     # only the entries that apply to that lease
+  ```
+  It copies nothing and does not need a running lease. The same selection is used by the `--claude` code copy.
+- **rsync for updates.** `berth sync` sends only what changed and compresses what it sends (`rsync -az`). The copy a lease makes when it starts also uses rsync, when the
+  destination folder is already there (a lease with a persistent home that was synced before) and this machine and the lease both have rsync; a first copy is a tar stream,
+  which can use several connections.
 - **The cap protects the start.** An entry over `max` (counted after `exclude`) is skipped with a message that names its largest top-level parts, for example
   `sync: ~/.claude is 1.7 GB, over the 200 MB cap; skipped. Largest: projects 710 MB, jobs 456 MB, security 283 MB.` The lease starts anyway. Any other problem
   (a missing `src`, a bad `dst`) is also a warning, never a failed start; `berth sync` exits non-zero when an entry fails.

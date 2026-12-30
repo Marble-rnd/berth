@@ -351,6 +351,8 @@ type SyncHook func(ctx context.Context, lease string, e config.SyncEntry, src, d
 type SyncOptions struct {
 	Only string   // sync only the entry whose dst is this ("" = all)
 	Hook SyncHook // nil: tar for everything
+	// AtStart is the copy a lease makes when it starts: rsync takes an entry whose destination folder is already there (a persistent home synced before), tar does the rest.
+	AtStart bool
 }
 
 // SyncEntries copies the config's sync entries that apply to a lease of this mode and tier into the lease, and returns what went wrong: one entry never
@@ -358,6 +360,9 @@ type SyncOptions struct {
 func (m *Manager) SyncEntries(ctx context.Context, lease string, d *config.Delegation, mode, tier string, o SyncOptions) []string {
 	var problems []string
 	matched := false
+	if o.Hook == nil && o.AtStart {
+		o.Hook = m.RsyncHook(true)
+	}
 	for _, e := range d.Sync {
 		if !e.SyncApplies(mode, tier) {
 			continue
@@ -399,14 +404,12 @@ func (m *Manager) syncOne(ctx context.Context, lease string, e config.SyncEntry,
 		var meas tarx.Measurement
 		var err error
 		if e.Gitignore {
-			gf, ok, gerr := tarx.GitFiles(src)
-			if gerr == nil && ok {
-				if gf == nil {
-					gf = []string{}
-				}
-				gitFiles = gf
+			sel, gerr := tarx.ProjectFiles(src)
+			if gerr == nil && sel.OK() {
+				gitFiles = sel.Files
+				m.reportSelection("sync: "+e.Src, sel)
 			} else {
-				m.logf("sync: %s: gitignore: is not a git work tree (or git failed): every file is copied", e.Src)
+				m.logf("sync: %s: gitignore: is not a git work tree and has no .berthignore (or git failed): every file is copied", e.Src)
 			}
 		}
 		if gitFiles != nil {
@@ -466,7 +469,7 @@ func plural(n int) string {
 
 // syncAtStart copies the sync entries into a lease that has just become ready. Problems are warnings: the lease is already there.
 func (m *Manager) syncAtStart(ctx context.Context, lease string, d *config.Delegation, mode, tier string) {
-	for _, p := range m.SyncEntries(ctx, lease, d, mode, tier, SyncOptions{}) {
+	for _, p := range m.SyncEntries(ctx, lease, d, mode, tier, SyncOptions{AtStart: true}) {
 		m.logf("%s", p)
 	}
 }

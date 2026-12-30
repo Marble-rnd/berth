@@ -42,8 +42,8 @@ equals sign: `--claude config` is the flag `--claude` followed by the argument `
      history and the statistics of every other folder. Your MCP servers can hold tokens in their `env`: they go to your own lease, like `settings.json`.
 4. **The code** (full mode) goes to `work/<folder name>` in the lease (`BERTH_WORKDIR` if you set it). In a git repository that is the files git does not ignore
    (tracked files and untracked ones that are not in `.gitignore`: no `node_modules`, `dist`, logs) plus `.git`, so git works in the lease; `.git` is left out, with
-   a message, when with it the code would pass `max`. A folder that is not a git repository is copied whole except `node_modules`. The same `gitignore: true`
-   option is available on any `sync:` entry.
+   a message, when with it the code would pass `max`. A folder that is not a git repository is copied whole except `node_modules`. A **`.berthignore`** (the syntax of `.gitignore`, applied after it) in the project
+   leaves out more and can bring back files `.gitignore` ignores (`!.env.local`): see [config.md](config.md#sync). The same `gitignore: true` option is available on any `sync:` entry.
 5. **The sessions** (full mode) of the folder, `~/.claude/projects/<key>/` on your machine, go to the key of the lease folder: the transcripts, each session's
    `<id>/` folder (subagent transcripts, tool results) and `memory/`. Nothing in a transcript is changed. Claude Code keys sessions by the working directory, which is the
    absolute path with every character that is not a letter or a digit replaced by `-`: `/home/you/work/vinny5` is `-home-you-work-vinny5`, and the lease's copy

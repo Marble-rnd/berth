@@ -2,8 +2,10 @@ package tarx
 
 import (
 	"archive/tar"
+	"compress/gzip"
 	"io"
 	"io/fs"
+	"os"
 	"sort"
 	"time"
 )
@@ -117,4 +119,44 @@ func Group(entries []Entry, n int) [][]Entry {
 		out = append(out, g)
 	}
 	return out
+}
+
+// EstimateGzip estimates what the regular files among the entries would weigh after gzip, by compressing the start of up to 64 of them (spread evenly over the
+// list, at most 256 KiB each) and applying that ratio to the whole: cheap, and good enough to tell "10 MB" from "40 MB".
+func EstimateGzip(entries []Entry) int64 {
+	var files []Entry
+	var total int64
+	for _, e := range entries {
+		if e.Regular && e.Size > 0 && e.Path != "" {
+			files = append(files, e)
+			total += e.Size
+		}
+	}
+	if total == 0 {
+		return 0
+	}
+	step := len(files)/64 + 1
+	var raw, comp int64
+	buf := make([]byte, 256<<10)
+	for i := 0; i < len(files); i += step {
+		f, err := os.Open(files[i].Path)
+		if err != nil {
+			continue
+		}
+		n, _ := io.ReadFull(f, buf)
+		f.Close()
+		if n == 0 {
+			continue
+		}
+		cw := &CountWriter{}
+		gz, _ := gzip.NewWriterLevel(cw, GzipLevel)
+		gz.Write(buf[:n])
+		gz.Close()
+		raw += int64(n)
+		comp += cw.N()
+	}
+	if raw == 0 {
+		return total
+	}
+	return int64(float64(total) * float64(comp) / float64(raw))
 }

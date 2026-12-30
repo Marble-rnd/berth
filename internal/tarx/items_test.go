@@ -90,7 +90,7 @@ func TestPackItemsRefusesNamesThatClimb(t *testing.T) {
 	}
 }
 
-func TestGitFilesHonoursGitignore(t *testing.T) {
+func TestProjectFilesHonoursGitignore(t *testing.T) {
 	d := t.TempDir()
 	run := func(args ...string) {
 		t.Helper()
@@ -104,16 +104,17 @@ func TestGitFilesHonoursGitignore(t *testing.T) {
 	put(t, filepath.Join(d, "node_modules", "x", "i.js"), "i")
 	put(t, filepath.Join(d, "debug.log"), "l")
 	put(t, filepath.Join(d, "new.txt"), "untracked but not ignored")
-	files, ok, err := GitFiles(d)
-	if err != nil || !ok {
-		t.Fatalf("ok=%v err=%v", ok, err)
+	sel, err := ProjectFiles(d)
+	if err != nil || !sel.OK() || !sel.Git || sel.Berth {
+		t.Fatalf("%+v err=%v", sel, err)
 	}
+	files := append([]string(nil), sel.Files...)
 	sort.Strings(files)
 	if strings.Join(files, ",") != ".gitignore,new.txt,src/main.go" {
 		t.Fatalf("files = %v", files)
 	}
-	_, ok, err = GitFiles(t.TempDir())
-	if ok || err != nil {
-		t.Fatalf("a folder outside git: ok=%v err=%v", ok, err)
+	sel, err = ProjectFiles(t.TempDir())
+	if sel.OK() || err != nil {
+		t.Fatalf("a folder outside git and with no .berthignore is not a selection: %+v err=%v", sel, err)
 	}
 }

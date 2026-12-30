@@ -374,18 +374,20 @@ func (m *Manager) claudeCode(ctx context.Context, lease string, p *claudePlan, q
 	if limit == 0 {
 		limit = config.DefaultClaudeMax
 	}
-	files, isGit, err := tarx.GitFiles(p.LocalDir)
+	sel, err := tarx.ProjectFiles(p.LocalDir)
 	if err != nil {
 		m.logf("claude: code: git: %v; copying without it", err)
-		isGit = false
+		sel = &tarx.FileSet{}
 	}
+	isGit, files := sel.Git, sel.Files
 	items := []tarx.Item{{Name: "", Src: p.LocalDir}}
-	if isGit {
+	if sel.OK() {
 		if files == nil {
 			files = []string{} // a repository with no files: send none, not everything
 		}
 		items[0].Files = files
 		items[0].Exclude = []string{".DS_Store"}
+		m.reportSelection("claude: code", sel)
 	} else {
 		items[0].Exclude = codeExcludes
 		m.logf("claude: %s is not a git repository: everything except node_modules is copied", p.LocalDir)
