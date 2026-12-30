@@ -51,11 +51,17 @@ func principal() string {
 // checkContext decides whether berth may act on a cluster. A cluster you named (--context, or BERTH_CONTEXT) is always fine: that is a choice. With
 // none named, the current context of your kubeconfig is used only when it is a kind cluster. Any other cluster that is only the current context is
 // refused, because it is easy to be in the wrong one (staging, production) and `berth up` creates a namespace and a pod.
+// contextRefusal is the refusal to act on a cluster nobody named: the kubeconfig's current context is not a kind cluster. Commands that only need local state
+// (berth git plan) catch it and go on without a cluster.
+type contextRefusal struct{ msg string }
+
+func (e *contextRefusal) Error() string { return e.msg }
+
 func checkContext(ctx string, explicit bool) error {
 	if ctx == "" || strings.HasPrefix(ctx, "kind-") || explicit {
 		return nil
 	}
-	return fmt.Errorf("your current kubectl context is '%s', which is not a kind cluster. Name the cluster you mean with --context '%s' (or -c), or set BERTH_CONTEXT='%s'", ctx, ctx, ctx)
+	return &contextRefusal{fmt.Sprintf("your current kubectl context is '%s', which is not a kind cluster. Name the cluster you mean with --context '%s' (or -c), or set BERTH_CONTEXT='%s'", ctx, ctx, ctx)}
 }
 
 // manager connects to the cluster.

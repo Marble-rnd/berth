@@ -37,6 +37,10 @@ type Manager struct {
 	// SessionCount and Now exist so tests can stand in for a running lease and for the clock
 	SessionCount func(ctx context.Context, lease string) int
 	Now          func() time.Time
+	// PoolUsage stands in for reading a Karpenter node pool's CPU use and limit (tests); nil reads the cluster
+	PoolUsage func(ctx context.Context, pool string) (used, limit string, ok bool)
+
+	notes // the memory of what an unscheduled lease is waiting for (waitnote.go)
 }
 
 func NewManager(kc *kube.Client, user string, out, errw io.Writer) *Manager {

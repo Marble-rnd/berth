@@ -129,6 +129,16 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Login shells lost berth's tools: in overlay mode `berth shell` starts `bash -l`, and a stock image's `/etc/profile` resets PATH, so `docker: command not found` in an interactive shell (`berth exec`, not a login shell, worked, which is why the tests missed it). `berth-prepare` now writes `/etc/profile.d/zz-berth.sh`, mounted read-only, which puts berth's `bin` (and `DOCKER_HOST`) back in every login shell: `berth shell`, `bash -lc`, `su -l`. Admission allows exactly that mount and nothing else at `/etc`, `/etc/profile.d` or under it. Needs the new berth-tools image: with an older one nothing breaks, but the PATH is not fixed, and on Ubuntu a login shell prints one `is a directory` line.
 
 ### Changed
+- `berth up` ends with `ready in 9.4s: berth exec NAME`: the whole time of the start. A start of 15 s or more also says where it went, for the phases of 2 s or more:
+  `ready in 56s (waiting for a node 41s, copying 9s, init 4s): berth exec NAME`. The lease's name alone on stdout is printed only when stdout is not a terminal (`L=$(berth up IMAGE)`,
+  a pipe), where a script needs it; on a terminal the ready line has the name.
+- A lease that cannot be created because your quota is used up says so in plain words: `your quota allows 16 CPU and 32Gi; your leases use 16 CPU, 32Gi: t-16 (x86-16). This one asks
+  for 16 CPU, 32Gi. End a lease with berth down NAME, or pick a smaller tier (berth tier ls).` (the API server's `exceeded quota: ...` text is no longer shown).
+- While a lease waits to be scheduled, berth says what it waits for in plain words and says it again when that changes: a node being started, a home volume that ties the lease to its zone
+  (`in zone us-east-2c (your home volume lives there)`), no node with the CPU free, the lease pool at its CPU limit (from Karpenter's events on the pod, with the pool's numbers when you may read
+  them), or no node type that can hold the tier. Taints and selectors are never mentioned. The scheduler's own text appears after 3 minutes (it was 90 s) and in the error when berth gives up.
+- `berth git plan` works when your kubeconfig points at a cluster you did not name: it uses the built-in settings and says `cluster config not read (name a cluster with --context to
+  include your settings)`. Every command that acts on a cluster still refuses an unnamed non-kind cluster.
 - `berth up` says what it is doing while it waits for a node, in plain words ("waiting for a node: a new one is being started for this lease (usually about a minute)", "getting the new node ready"), not the scheduler's raw message. The raw reason appears only if the wait runs past 90 seconds, or if `up` gives up.
 
 ## [0.1.0-rc.7] - 2026-12-25

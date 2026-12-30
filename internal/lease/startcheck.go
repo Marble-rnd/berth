@@ -38,7 +38,11 @@ type startProblem struct {
 	Key, Detail string
 	// Note is what a person reads while it waits, in plain words, for a wait that is normal: a node being added, a node getting ready. Detail is the
 	// raw reason (the scheduler's own message), shown only if the wait drags on or `up` gives up. Empty Note: Detail is shown.
-	Note  string
+	Note string
+	// NoteKey names the situation the Note describes (without the numbers in it): the note is said again when it changes. Empty: it never changes.
+	NoteKey string
+	// Why is the cause in a few plain words, for the error when the wait is given up; empty when there is no better wording than Detail.
+	Why   string
 	Grace time.Duration // how long this problem may last before `up` gives up; zero is startGrace
 }
 
@@ -58,8 +62,8 @@ func (m *Manager) findStartProblem(ctx context.Context, p *corev1.Pod, now time.
 	}
 	for _, c := range p.Status.Conditions {
 		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse {
-			return &startProblem{Key: "unscheduled/" + c.Reason, Grace: scheduleGrace,
-				Note:   "waiting for a node: a new one is being started for this lease (usually about a minute)",
+			note, key, why := m.unscheduledNote(ctx, p, c.Message)
+			return &startProblem{Key: "unscheduled/" + c.Reason, Grace: scheduleGrace, Note: note, NoteKey: key, Why: why,
 				Detail: fmt.Sprintf("not scheduled: %s: %s", c.Reason, oneLine(c.Message))}
 		}
 	}

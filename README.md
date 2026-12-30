@@ -16,8 +16,7 @@ class human, image debian13, tier x86-4; ends 30s after your last session closes
 tools: curl, git, jq, nvm, rsync, ssh, uv, yq
 aws: delivering profile dev (--aws-profile), expires 2026-12-17T21:05:00Z
 lease work (x86-4, home: ephemeral) in berth-alice; waiting for dockerd...
-ready: berth exec work
-work
+ready in 9.4s: berth exec work
 
 $ berth exec work
 ── berth lease work · x86-4 (4 CPU / 8Gi) · home: ephemeral
@@ -89,7 +88,7 @@ $ make build
 $ export BERTH_CONTEXT=kind-berth BERTH_IMAGE=<your image>
 $ bin/berth admin policy apply examples/policy.yaml   # optional: images, tiers and limits per class
 $ bin/berth image ls                                  # what you may start
-$ bin/berth up IMAGE                                  # prints the lease's name; with no images in the policy, just `bin/berth up`
+$ bin/berth up IMAGE                                  # says when it is ready; with no images in the policy, just `bin/berth up`
 $ bin/berth exec LEASE                                # a shell in it
 $ bin/berth down LEASE
 ```
@@ -104,7 +103,7 @@ berth speaks Docker's and Compose's words. A *lease* is the pod you work in; an 
 
 | Command | What it does |
 |---|---|
-| `berth up IMAGE [--name N] [--tier T] [--home] [--sudo] [--ttl D]` | start a lease and print its name. Always detached. With no `--name` it is called `<you>-<image>-<4 characters>` |
+| `berth up IMAGE [--name N] [--tier T] [--home] [--sudo] [--ttl D]` | start a lease and say when it is ready (`ready in 9.4s: berth exec NAME`; the name alone on stdout when captured). Always detached. With no `--name` it is called `<you>-<image>-<4 characters>` |
 | `berth run [-d] [--keep S] IMAGE COMMAND...` | a new lease, one command, output streamed, exit code kept, then the lease is removed. `-d` runs it as a job and returns |
 | `berth exec [-d] [-e K=V] [-w DIR] LEASE [COMMAND...]` | run a command in a lease; with no command, open a shell. `-d` starts a job and prints its number |
 | `berth ps [-a] [-q]` | list your leases: image, tier, platform, status, age, when it ends at the latest |

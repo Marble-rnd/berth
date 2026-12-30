@@ -85,9 +85,11 @@ sync:
 		"sync: " + proj + " -> synced/proj (",
 		"over the 10 KB cap; skipped. Largest: a 20 KB, b 10 KB, c 4 B.",
 		"sync: " + src + "/missing does not exist; skipped",
-		"ready: berth exec sy1",
 	} {
 		contains(t, r.err, want, "up output")
+	}
+	if readyAt(r.err, "sy1") < 0 {
+		t.Errorf("up output has no ready line for sy1:\n%s", r.err)
 	}
 	if got, ok := catIn("sy1", "synced/proj/settings.json"); !ok || got != "v1" {
 		t.Fatalf("settings.json in the lease: %q %v", got, ok)

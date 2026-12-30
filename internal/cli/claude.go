@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 
 	"github.com/spf13/cobra"
 
@@ -141,13 +142,24 @@ func (a *app) gitCmd() *cobra.Command {
 			if dir == "" {
 				dir = "."
 			}
-			return a.run(func(ctx context.Context, m *lease.Manager) error {
-				d, _, err := m.Delegation(ctx)
-				if err != nil {
+			// the plan reads your repository; your stored settings (claude: {code, code_paths}) only refine it. With no cluster named and a kubeconfig that
+			// points at a real one, it goes on with the built-in settings instead of refusing
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+			defer stop()
+			m, err := a.manager()
+			if err != nil {
+				var refusal *contextRefusal
+				if !errors.As(err, &refusal) {
 					return err
 				}
-				return m.PlanCode(ctx, d, dir, m.Out)
-			})(cmd, args)
+				fmt.Fprintln(cmd.ErrOrStderr(), "berth: cluster config not read (name a cluster with --context to include your settings)")
+				return lease.PlanCodeOffline(ctx, dir, cmd.OutOrStdout(), cmd.ErrOrStderr())
+			}
+			d, _, err := m.Delegation(ctx)
+			if err != nil {
+				return err
+			}
+			return m.PlanCode(ctx, d, dir, m.Out)
 		},
 	}
 	c.AddCommand(fetch, plan)

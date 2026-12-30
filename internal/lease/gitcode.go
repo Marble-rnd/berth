@@ -645,6 +645,12 @@ func (m *Manager) GitFetch(ctx context.Context, lease string) error {
 
 // PlanCode prints what the git engine would do for the project folder dir: the repository, the base the lease would clone from GitHub, the commits that would
 // travel as a bundle, the files that differ, and what would be removed. It reads the laptop's repository only; no lease is involved and nothing is sent.
+// PlanCodeOffline is PlanCode with the built-in settings and no cluster: for a person whose kubeconfig points at a cluster they did not name.
+func PlanCodeOffline(ctx context.Context, dir string, w, errw io.Writer) error {
+	m := &Manager{Out: w, Err: errw, Getenv: os.Getenv}
+	return m.PlanCode(ctx, &config.Delegation{}, dir, w)
+}
+
 func (m *Manager) PlanCode(ctx context.Context, d *config.Delegation, dir string, w io.Writer) error {
 	abs, err := filepath.Abs(expandHome(dir))
 	if err != nil {

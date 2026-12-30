@@ -48,7 +48,7 @@ func (m *Manager) RunNew(ctx context.Context, o RunOptions, in *os.File, out, er
 			var id string
 			if id, err = m.RunJob(ctx, name, o.Dir, o.Keep, cmd); err == nil {
 				m.logf("job %s started in %s (berth logs -f %s)", id, name, name)
-				fmt.Fprintln(m.Out, name)
+				m.printName(name)
 				return 0, nil
 			}
 		}

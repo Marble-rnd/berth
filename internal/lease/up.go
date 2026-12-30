@@ -103,12 +103,14 @@ type shellValue struct{ name, value string }
 func (m *Manager) Up(ctx context.Context, o UpOptions) (string, error) {
 	name, err := m.up(ctx, o)
 	if err == nil && !o.Quiet {
-		fmt.Fprintln(m.Out, name)
+		m.printName(name)
 	}
 	return name, err
 }
 
 func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
+	start := m.now()
+	var ph phases
 	pr, err := m.Setup(ctx)
 	if err != nil {
 		return "", err
@@ -319,7 +321,7 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 	}
 	pod, err = m.KC.CS.CoreV1().Pods(m.NS).Create(ctx, pod, metav1.CreateOptions{})
 	if err != nil {
-		return "", fmt.Errorf("create lease: %w", err)
+		return "", m.createError(ctx, err)
 	}
 	created = true
 	if homeLocked {
@@ -341,6 +343,7 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 	}
 
 	m.logf("lease %s (%s, home: %s) in %s; waiting for dockerd...", o.Name, o.Tier, mode, m.NS)
+	waitStart := m.now()
 	if err := m.waitReady(ctx, o.Name); err != nil {
 		if isStartError(err) {
 			// a pod that cannot start would sit there holding its name and, with --home, the home lock
@@ -350,18 +353,24 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 		}
 		return o.Name, err
 	}
+	m.splitWait(ctx, o.Name, m.now().Sub(waitStart), &ph)
 	m.initMessages(ctx, o.Name)
+	copyStart := m.now()
 	if len(d.Sync) > 0 {
 		m.syncAtStart(ctx, o.Name, d, mode, o.Tier)
 	}
 	if cplan != nil {
 		m.claudeAtStart(ctx, o.Name, cplan, d, mode, o.Tier)
 	}
+	ph.add("copying", m.now().Sub(copyStart))
 	for _, w := range initWarns {
 		m.logf("%s", w)
 	}
 	if len(initSteps) > 0 {
-		if err := m.runInit(ctx, o.Name, initSteps); err != nil {
+		initStart := m.now()
+		err := m.runInit(ctx, o.Name, initSteps)
+		ph.add("init", m.now().Sub(initStart))
+		if err != nil {
 			if ctx.Err() != nil && !o.Quiet { // Ctrl-C: berth up keeps the lease (berth run, which owns its lease, removes it)
 				m.logf("interrupted during init: the lease %s is kept (berth exec %s; berth down %s removes it)", o.Name, o.Name, o.Name)
 			}
@@ -369,7 +378,7 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 		}
 	}
 	if !o.Quiet {
-		m.logf("ready: berth exec %s", o.Name)
+		m.logf("%s", readyLine(o.Name, m.now().Sub(start), &ph))
 	}
 	return o.Name, nil
 }
@@ -382,6 +391,7 @@ const readyTimeout = 10 * time.Minute
 func (m *Manager) waitReady(ctx context.Context, name string) error {
 	var problem *startProblem
 	var since time.Time
+	var notedKey string
 	var noted, detailed bool
 	phase := corev1.PodPending
 	err := wait.PollUntilContextTimeout(ctx, time.Second, readyTimeout, true, func(ctx context.Context) (bool, error) {
@@ -403,6 +413,7 @@ func (m *Manager) waitReady(ctx context.Context, name string) error {
 			if problem == nil || problem.Key != pr.Key {
 				since = now
 				noted, detailed = false, false
+				notedKey = ""
 			}
 			problem = pr
 			grace := pr.Grace
@@ -410,21 +421,26 @@ func (m *Manager) waitReady(ctx context.Context, name string) error {
 				grace = startGrace
 			}
 			// say what it is waiting for once, so a slow start is not silent (a node being added can take minutes)
-			if !noted && now.Sub(since) >= 5*time.Second {
+			// (and again when what it waits for changes: a node that was being started, then a pool at its limit)
+			if now.Sub(since) >= 5*time.Second && (!noted || (pr.NoteKey != "" && pr.NoteKey != notedKey)) {
 				if pr.Note != "" {
 					m.logf("%s", pr.Note)
 				} else {
 					m.logf("waiting: %s", pr.Detail)
 				}
-				noted = true
+				noted, notedKey = true, pr.NoteKey
 			}
-			// a normal wait that is taking long: now the raw reason is useful
-			if pr.Note != "" && !detailed && now.Sub(since) >= 90*time.Second {
+			// a normal wait that is taking long: now the scheduler's own words are useful
+			if pr.Note != "" && !detailed && now.Sub(since) >= 3*time.Minute {
 				m.logf("still waiting (%s)", pr.Detail)
 				detailed = true
 			}
 			if now.Sub(since) >= grace {
-				return false, &StartError{Detail: pr.Detail, Waited: now.Sub(p.CreationTimestamp.Time)}
+				detail := pr.Detail
+				if pr.Why != "" {
+					detail = pr.Why + "; the scheduler said: " + pr.Detail
+				}
+				return false, &StartError{Detail: detail, Waited: now.Sub(p.CreationTimestamp.Time)}
 			}
 			return false, nil
 		}

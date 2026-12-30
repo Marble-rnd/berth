@@ -127,8 +127,11 @@ func TestClaudeInALease(t *testing.T) {
 
 	// --- cl1: full, on debian13 (pull-back on)
 	r := must(t, berth(env, "", "up", "debian13", "--name", "cl1", "--no-aws", "--claude", "--claude-dir", proj), "up --claude")
-	for _, want := range []string{"claude: logged in with your credentials", "claude: config ", "2 sessions", "code ", "-> work/proj", "ready: berth exec cl1", "come back to"} {
+	for _, want := range []string{"claude: logged in with your credentials", "claude: config ", "2 sessions", "code ", "-> work/proj", "come back to"} {
 		contains(t, r.err, want, "up --claude messages")
+	}
+	if readyAt(r.err, "cl1") < 0 {
+		t.Errorf("up --claude has no ready line for cl1:\n%s", r.err)
 	}
 	if strings.Contains(r.err+r.out, dummyToken) {
 		t.Errorf("the credentials must never be printed:\n%s", r.err)

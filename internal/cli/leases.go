@@ -70,8 +70,8 @@ func (a *app) up() *cobra.Command {
 	var detach bool
 	c := &cobra.Command{
 		Use:   "up [flags] IMAGE",
-		Short: "start a lease from an image and print its name",
-		Long: "Start a lease: a pod that runs IMAGE with its own Docker, and wait until it is ready. berth up is always detached: it prints the lease's name and returns.\n" +
+		Short: "start a lease from an image, wait until it is ready",
+		Long: "Start a lease: a pod that runs IMAGE with its own Docker, and wait until it is ready. berth up is always detached: it says how long it took (`ready in 9.4s: berth exec NAME`) and returns. When its output is captured (`L=$(berth up IMAGE)`, a pipe) it prints the lease's name alone on stdout.\n" +
 			"Work in it with berth exec LEASE, end it with berth down LEASE. The images and tiers you may use: berth image ls, berth tier ls.",
 		Example: "  berth up node26\n  berth up node26 --tier arm-4 --name my-build\n  berth exec my-build",
 		Args: func(cmd *cobra.Command, args []string) error {

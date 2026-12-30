@@ -84,7 +84,7 @@ init:
 	if strings.Contains(r.err, "SHOULD-NOT-RUN") {
 		t.Errorf("a step whose creates path exists must be skipped:\n%s", r.err)
 	}
-	iSync, iHello, iRun, iReady := strings.Index(r.err, "sync: "+proj), strings.Index(r.err, "hello: hello-from-init"), strings.Index(r.err, "run-me: ran-because-missing"), strings.Index(r.err, "ready: berth exec in1")
+	iSync, iHello, iRun, iReady := strings.Index(r.err, "sync: "+proj), strings.Index(r.err, "hello: hello-from-init"), strings.Index(r.err, "run-me: ran-because-missing"), readyAt(r.err, "in1")
 	if !(iSync >= 0 && iSync < iHello && iHello < iRun && iRun < iReady) {
 		t.Errorf("order must be sync, the steps in order, then ready (%d %d %d %d):\n%s", iSync, iHello, iRun, iReady, r.err)
 	}
@@ -115,7 +115,9 @@ init:
 	contains(t, r.err, "): continuing", "failure warning continues")
 	contains(t, r.err, "init: init[1]: last lines of its output:", "tail heading")
 	contains(t, r.err, "  reason-it-failed", "tail lines")
-	contains(t, r.err, "ready: berth exec in3", "the lease is ready anyway")
+	if readyAt(r.err, "in3") < 0 {
+		t.Errorf("the lease is ready anyway, so the ready line must be there:\n%s", r.err)
+	}
 	must(t, berth(nil, "", "exec", "in3", "true"), "the lease is usable after a failed step")
 	berth(nil, "", "down", "in3")
 
@@ -126,7 +128,7 @@ init:
 	}
 	contains(t, r.err, "it is required, so the start stops", "required message")
 	contains(t, r.err, "the lease in4 is kept: berth exec in4", "kept message")
-	if strings.Contains(r.err, "ready: berth exec in4") {
+	if readyAt(r.err, "in4") >= 0 {
 		t.Errorf("ready must not be printed:\n%s", r.err)
 	}
 	must(t, berth(nil, "", "exec", "in4", "true"), "the kept lease can be entered")
@@ -259,7 +261,7 @@ func TestInitCtrlC(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	out := seen.String()
 	contains(t, out, "interrupted during init: the lease ctrlc is kept", "kept message")
-	if strings.Contains(out, "ready: berth exec ctrlc") || strings.Contains(out, "SHOULD-NOT-PRINT") {
+	if readyAt(out, "ctrlc") >= 0 || strings.Contains(out, "SHOULD-NOT-PRINT") {
 		t.Errorf("an interrupted up must not go on:\n%s", out)
 	}
 	must(t, berth(nil, "", "exec", "ctrlc", "true"), "the interrupted lease is kept and usable")

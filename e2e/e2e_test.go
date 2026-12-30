@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -528,4 +529,14 @@ func TestNonKindContextIsRefusedUnlessNamed(t *testing.T) {
 	if out := run([]string{"BERTH_ALLOW_REMOTE=1"}); !strings.Contains(out, "not a kind cluster") {
 		t.Errorf("BERTH_ALLOW_REMOTE is gone and must not confirm anything: %s", out)
 	}
+}
+
+// readyAt is where the ready line of lease name starts in berth up's messages (-1 when there is none). The line is `ready in 9.4s: berth exec NAME`, and
+// after a slow start `ready in 56s (waiting for a node 41s, copying 9s): berth exec NAME`.
+func readyAt(msgs, name string) int {
+	re := regexp.MustCompile(`ready in [0-9.]+(?:s|m[0-9]{2}s)(?: \([^)\n]*\))?: berth exec ` + regexp.QuoteMeta(name) + `\b`)
+	if loc := re.FindStringIndex(msgs); loc != nil {
+		return loc[0]
+	}
+	return -1
 }
