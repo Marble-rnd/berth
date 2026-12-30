@@ -254,7 +254,7 @@ func lintClaude(m map[string]any) []string {
 	if m == nil {
 		return nil
 	}
-	w := unknownKeys(m, "claude", "credentials", "config", "max", "sessions", "sessions_max", "version")
+	w := unknownKeys(m, "claude", "credentials", "config", "max", "sessions", "sessions_max", "version", "code", "git_depth")
 	if v, ok := m["credentials"]; ok && v != nil {
 		if _, isBool := v.(bool); !isBool {
 			w = append(w, "claude: credentials must be true or false")
@@ -278,6 +278,16 @@ func lintClaude(m map[string]any) []string {
 	if mx, ok := m["sessions_max"]; ok && mx != nil {
 		if _, err := ParseSize(fmt.Sprint(mx)); err != nil {
 			w = append(w, fmt.Sprintf("claude: sessions_max: %s (the default %s applies)", err, FormatSize(DefaultSessionsMax)))
+		}
+	}
+	if v, ok := m["code"]; ok && v != nil {
+		if _, err := CodeEngine(fmt.Sprint(v)); err != nil {
+			w = append(w, fmt.Sprintf("claude: %s (auto is used)", err))
+		}
+	}
+	if v, ok := m["git_depth"]; ok && v != nil {
+		if n, isNum := asNumber(v); !isNum || n < 1 || n != float64(int(n)) {
+			w = append(w, "claude: git_depth must be a whole number of commits, 1 or more (leave it out for the full history)")
 		}
 	}
 	if v, ok := m["version"]; ok && v != nil {
@@ -423,4 +433,17 @@ func LintPolicy(raw []byte) []string {
 		}
 	}
 	return w
+}
+
+// asNumber reads a YAML/JSON number as a float.
+func asNumber(v any) (float64, bool) {
+	switch n := v.(type) {
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case float64:
+		return n, true
+	}
+	return 0, false
 }

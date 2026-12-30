@@ -40,10 +40,16 @@ equals sign: `--claude config` is the flag `--claude` followed by the argument `
      for the lease's project folder, with the decisions you made for the folder on your machine (`allowedTools`, enabled MCP servers) and the folder trusted, so
      the first start does not stop at the trust question. It drops the account (`oauthAccount`, `userID`, `machineID`), feature-flag and usage caches, tips
      history and the statistics of every other folder. Your MCP servers can hold tokens in their `env`: they go to your own lease, like `settings.json`.
-4. **The code** (full mode) goes to `work/<folder name>` in the lease (`BERTH_WORKDIR` if you set it). In a git repository that is the files git does not ignore
-   (tracked files and untracked ones that are not in `.gitignore`: no `node_modules`, `dist`, logs) plus `.git`, so git works in the lease; `.git` is left out, with
-   a message, when with it the code would pass `max`. A folder that is not a git repository is copied whole except `node_modules`. A **`.berthignore`** (the syntax of `.gitignore`, applied after it) in the project
-   leaves out more and can bring back files `.gitignore` ignores (`!.env.local`): see [config.md](config.md#sync). The same `gitignore: true` option is available on any `sync:` entry.
+4. **The code** (full mode) goes to `work/<folder name>` in the lease (`BERTH_WORKDIR` if you set it), by one of two engines (`claude: {code: auto|git|copy}`, flag
+   `--claude-code`; the default `auto` picks the first that applies):
+   - **git** (a GitHub repository): the lease gets the **base commit** from GitHub itself, datacenter to datacenter, and only your own work crosses the slow link to the
+     cluster: the files that differ from that base (changed, new, committed after it) and the removal of files you deleted. See [The git engine](#the-git-engine) below.
+   - **copy** (anything else, or when the git engine does not apply and says why): the files git does not ignore (tracked files and untracked ones that are not in
+     `.gitignore`: no `node_modules`, `dist`, logs) plus `.git`, so git works in the lease; `.git` is left out, with a message, when with it the code would pass `max`.
+     A folder that is not a git repository is copied whole except `node_modules`.
+
+   A **`.berthignore`** (the syntax of `.gitignore`, applied after it) in the project leaves out more and can bring back files `.gitignore` ignores (`!.env.local`):
+   see [config.md](config.md#sync). It applies to both engines. The same `gitignore: true` option is available on any `sync:` entry.
 5. **The sessions** (full mode) of the folder, `~/.claude/projects/<key>/` on your machine, go to the key of the lease folder: the transcripts, each session's
    `<id>/` folder (subagent transcripts, tool results) and `memory/`. Nothing in a transcript is changed. Claude Code keys sessions by the working directory, which is the
    absolute path with every character that is not a letter or a digit replaced by `-`: `/home/you/work/vinny5` is `-home-you-work-vinny5`, and the lease's copy
@@ -57,9 +63,8 @@ equals sign: `--claude config` is the flag `--claude` followed by the argument `
    the cap with a warning; `sessions: none` (or `--claude-sessions none`) sends no sessions. `memory/` always goes along and counts in the cap.
 
 **A second start with a persistent home (`--home`) sends only what changed.** The config pack and the sessions are compared with what the lease already holds (size and
-modification time of each file, from one listing command) and only the files that are missing or differ are sent. The **code is not**: it goes to `/home/runner/work/<folder>`
-(`BERTH_WORKDIR`), and that is a volume of its own that every lease gets empty, even with `--home`, so there is nothing to compare with and the code is always a full copy
-(compressed, and over several connections when it is big). Keeping the code on the persistent home instead would make it a delta too; that is a decision about where code lives, not made here.
+modification time of each file, from one listing command) and only the files that are missing or differ are sent. The **code is not** (it goes to `/home/runner/work/<folder>`, a volume of its own that every lease gets empty, even with `--home`: the home stays small on purpose, so
+code and build output never go on it). What makes the code fast is the git engine below, which sends only your own work.
 Files berth rewrites on the way are compared by size and time too; files berth rewrites on the way (plugin paths in JSON) are
 compared by the size they will have and the time of the file they come from, and the few files made in memory are sent every time. The lines say it:
 `claude: config: 90 MB checked, 0 changed (nothing sent)`, `claude: sessions: 64 MB checked, 1 changed (1 file, 40 KB sent)`. See [config.md](config.md#sync).
@@ -102,6 +107,35 @@ rules above give the same result in either order.
 - **Not covered:** a real login, `claude --resume` listing the copied sessions, and arm64 leases are not tested here (the e2e tests start Claude only with
   `--version`).
 
+## The git engine
+
+For a repository whose remote is on GitHub, the lease does not need your files, it needs your **commit**. berth looks at your repository (read-only git commands) and
+works out a **base**: the newest commit of your branch's history that GitHub has, as far as your remote-tracking branches (`origin/main`, your branch's upstream...) know.
+Then:
+
+1. The lease **clones the repository from GitHub** (a partial clone: all the history, file contents fetched when they are checked out; `claude: {git_depth: N}` makes it a
+   shallow clone instead) and checks the base out. Nothing of this crosses the link from your laptop.
+2. berth compares your **working tree** with the base and sends only the difference over the usual compressed, parallel transfer: files you changed, files you added
+   (staged or not) or committed after the base, untracked files, and files `.berthignore` brings back although git ignores them. Files you deleted or renamed away are
+   removed in the lease; files `.berthignore` leaves out are removed too and marked `skip-worktree`, so `git status` in the lease does not call them deleted.
+3. It tells you what it did in one line:
+   `claude: code: base 3f2a1c9 (origin/main) from GitHub in 14s; 5 changed files (210 KB) sent in 3s -> work/vinny5` or `... nothing to send: your tree is at origin/main`.
+
+Where it stops: your **commits that are not on GitHub** are part of the files sent (the lease has your tree, with the base as its `HEAD`; the commits themselves are not
+there), and the **staged state** is not reproduced (the lease sees the same changed paths, as unstaged changes). `claude: {max: ...}` caps the bytes that cross the link,
+not the repository's size.
+
+**Private repositories** need a token the lease can use: add `GITHUB_TOKEN` (or `GH_TOKEN`) under `env:` in `berth config` and give it a value with `berth secret create
+GITHUB_TOKEN` or by exporting it in your shell. It is read inside the lease and given to git through a credential helper that reads the variable when git asks: it is in
+no command line and no file (the helper is also stored in the lease's repository config, without the token, so later fetches work). `berth info` says whether a token is
+delegated. A public repository needs none.
+
+**When the engine does not apply it says why and copies the files**, never stops the start: `code: git engine skipped (the repository has no remote): copying the files`.
+The reasons: the folder is not the repository's top level, a shallow clone, submodules, Git LFS, no commits, no remote or a remote that is not on github.com, no
+remote-tracking branch to take a base from (run `git fetch`), the lease has no git (`--tools +git`), the lease could not clone it (a private repository without a token, no
+network), GitHub does not have the base commit (push your branch), or the project folder in the lease already has other files in it. `--claude-code copy` always copies;
+`--claude-code git` is `auto` that also says it could not.
+
 ## Config
 
 ```yaml
@@ -110,6 +144,8 @@ claude:
   max: 300MB             # cap for the config pack and the code, each
   sessions: recent       # recent (the newest that fit under sessions_max) | all (ignore the cap) | none. Flag: --claude-sessions
   sessions_max: 150MB    # cap for the sessions in recent mode
+  code: auto             # auto | git | copy: how the code gets there (the git engine clones the base from GitHub in the lease). Flag: --claude-code
+  # git_depth: 1         # a shallow clone in the lease instead of a partial one with the full history
   version: auto          # auto | latest | stable | 2.1.358
   config: [settings.json, CLAUDE.md, skills, agents, commands, rules, keybindings.json, "statusline*.sh", plugins]   # the default list
 ```

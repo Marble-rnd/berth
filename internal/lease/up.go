@@ -43,6 +43,7 @@ type UpOptions struct {
 	Claude           string
 	ClaudeDir        string
 	ClaudeSessions   string // --claude-sessions: recent, all or none ("" = the config's, else recent)
+	ClaudeCode       string // --claude-code: auto, git or copy ("" = the config's, else auto)
 	NoClaudePullback bool
 }
 

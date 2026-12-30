@@ -40,6 +40,8 @@ type claudePlan struct {
 	ClaudeHome string // ~/.claude on the laptop (CLAUDE_CONFIG_DIR when set)
 	ClaudeJSON string // ~/.claude.json on the laptop
 	Version    string // what to install: "" is the installer's default
+	CodeEngine string // "auto", "git" or "copy": how the code reaches the lease (full only)
+	GitDepth   int    // shallow clone depth for the git engine; 0 is a partial clone with the full history
 	Pullback   bool
 	Cfg        config.ClaudeConfig
 }
@@ -91,7 +93,18 @@ func (m *Manager) planClaude(o UpOptions, d *config.Delegation) (*claudePlan, er
 		}
 		m.logf("claude: %v; using recent", serr)
 	}
-	p := &claudePlan{Mode: o.Claude, Sessions: sessMode, LocalHome: m.homeDir(), LeaseHome: config.LeaseHome, Pullback: o.Claude == "full" && !o.NoClaudePullback, Cfg: d.Claude}
+	code := o.ClaudeCode
+	if code == "" {
+		code = d.Claude.Code
+	}
+	engine, cerr := config.CodeEngine(code)
+	if cerr != nil {
+		if o.ClaudeCode != "" {
+			return nil, fmt.Errorf("--claude-code: %v", cerr)
+		}
+		m.logf("claude: %v; using auto", cerr)
+	}
+	p := &claudePlan{Mode: o.Claude, Sessions: sessMode, CodeEngine: engine, GitDepth: d.Claude.GitDepth, LocalHome: m.homeDir(), LeaseHome: config.LeaseHome, Pullback: o.Claude == "full" && !o.NoClaudePullback, Cfg: d.Claude}
 	if p.LocalHome == "" {
 		return nil, fmt.Errorf("--claude: cannot find your home directory")
 	}
@@ -374,6 +387,13 @@ var codeExcludes = []string{"node_modules", ".DS_Store"}
 // claudeCode copies the project folder to its place in the lease: the files git does not ignore, plus .git when it fits, so git works in the lease. A folder
 // that is not a git repository is copied whole except node_modules.
 func (m *Manager) claudeCode(ctx context.Context, lease string, p *claudePlan, quiet bool) (int64, bool) {
+	if p.CodeEngine != "copy" {
+		done, reason := m.claudeCodeGit(ctx, lease, p, quiet)
+		if done {
+			return 0, false // the git engine printed its own account of what it did
+		}
+		m.logf("%s", codeEngineNote(p.CodeEngine, reason))
+	}
 	limit, _ := p.Cfg.MaxBytes()
 	if limit == 0 {
 		limit = config.DefaultClaudeMax

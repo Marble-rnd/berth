@@ -23,6 +23,12 @@ type ClaudeConfig struct {
 	Sessions string `json:"sessions,omitempty"`
 	// SessionsMax caps the sessions sent in recent mode ("150MB"): transcripts are big, so it is smaller than Max.
 	SessionsMax string `json:"sessions_max,omitempty"`
+	// Code says how the project's code reaches the lease: auto (default: git when the folder is a GitHub repository the lease can clone, else a copy), git (like
+	// auto, and it says why when it cannot) or copy (always copy the files).
+	Code string `json:"code,omitempty"`
+	// GitDepth, when above zero, makes the lease's clone shallow (git clone --depth N) instead of a partial clone with the full history and the blobs fetched on
+	// demand.
+	GitDepth int `json:"git_depth,omitempty"`
 	// Version is the Claude Code version installed in the lease: auto (default: the version of the claude on your laptop), latest, or X.Y.Z.
 	Version string `json:"version,omitempty"`
 }
@@ -64,6 +70,23 @@ func (c ClaudeConfig) SessionsMaxBytes() (int64, error) {
 		return DefaultSessionsMax, nil
 	}
 	return ParseSize(c.SessionsMax)
+}
+
+// CodeModes are the values of `claude: {code:}` and --claude-code.
+var CodeModes = []string{"auto", "git", "copy"}
+
+// CodeEngine is the code mode with its default (auto); an unknown value is an error (auto is returned with it).
+func CodeEngine(v string) (string, error) {
+	v = strings.ToLower(strings.TrimSpace(v))
+	if v == "" {
+		return "auto", nil
+	}
+	for _, m := range CodeModes {
+		if v == m {
+			return v, nil
+		}
+	}
+	return "auto", fmt.Errorf("code %q is not auto, git or copy", v)
 }
 
 var claudeVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._-]+)?$`)

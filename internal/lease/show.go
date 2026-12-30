@@ -478,5 +478,16 @@ func claudeLine(d *config.Delegation) string {
 	if v, err := c.VersionSpec(); err == nil && v != "" {
 		ver = v
 	}
-	return fmt.Sprintf("berth up IMAGE --claude: %s, config pack up to %s, version %s", login, config.FormatSize(limit), ver)
+	engine, _ := config.CodeEngine(c.Code)
+	return fmt.Sprintf("berth up IMAGE --claude: %s, config pack up to %s, version %s, code by %s (%s)", login, config.FormatSize(limit), ver, engine, githubTokenNote(d))
+}
+
+// githubTokenNote says whether the lease gets a GitHub token, which is what lets the git engine clone a private repository.
+func githubTokenNote(d *config.Delegation) string {
+	for _, e := range d.Env {
+		if e.Name == "GITHUB_TOKEN" || e.Name == "GH_TOKEN" {
+			return e.Name + " is delegated: private GitHub repositories can be cloned in the lease"
+		}
+	}
+	return "no GITHUB_TOKEN under env:, so only public GitHub repositories can be cloned in the lease"
 }

@@ -17,6 +17,7 @@ func claudeFlags(c *cobra.Command, o *lease.UpOptions) {
 	c.Flags().Lookup("claude").NoOptDefVal = "full"
 	c.Flags().StringVar(&o.ClaudeDir, "claude-dir", "", "the project folder for --claude (default: the current directory)")
 	c.Flags().StringVar(&o.ClaudeSessions, "claude-sessions", "", "with --claude: which of the folder's sessions to send: recent (default: the newest that fit under claude: {sessions_max}), all, or none")
+	c.Flags().StringVar(&o.ClaudeCode, "claude-code", "", "with --claude: how the code gets there: auto (default: the lease clones the base commit from GitHub and only your own work is sent, else the files are copied), git, or copy")
 	c.Flags().BoolVar(&o.NoClaudePullback, "no-claude-pullback", false, "with --claude: leave the sessions made in the lease there (default: they come back to your machine when your last shell closes)")
 }
 

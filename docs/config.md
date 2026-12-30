@@ -136,8 +136,13 @@ claude:
   sessions: recent       # recent (the newest sessions that fit under sessions_max) | all (send everything, ignoring the cap) | none. Flag: --claude-sessions
   sessions_max: 150MB    # cap for the sessions in recent mode: transcripts are big
   version: auto          # auto (the claude on your machine) | latest | stable | 2.1.358
+  code: auto             # auto | git | copy: how the code gets there. git: the lease clones the base commit from GitHub, only your own work is sent. Flag: --claude-code
+  # git_depth: 1         # a shallow clone in the lease instead of a partial one with the full history
   config: [settings.json, CLAUDE.md, skills, agents, commands, rules, keybindings.json, "statusline*.sh", plugins]   # names under ~/.claude; the default list
 ```
+
+The code of a GitHub repository does not travel from your laptop: the lease clones it from GitHub and berth sends only the difference (see [claude.md](claude.md#the-git-engine)).
+A private repository needs `GITHUB_TOKEN` (or `GH_TOKEN`) under `env:`.
 
 ## Transfers: compression and warnings
 
