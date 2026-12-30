@@ -12,9 +12,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   `git check-ignore` on 47 cases.
 - **`berth sync --dry-run` and `--list`**: what each sync entry would send (files, size, about how much after gzip, the cap, what `.berthignore` changed, the largest parts; every file
   with `--list`), without copying, with or without a lease.
-- **A second start with a persistent home sends only what changed**, for `sync:` entries and the `--claude` config pack, code and sessions: berth lists the destination in the
+- **A second start with a persistent home sends only what changed**, for `sync:` entries and the `--claude` config pack and sessions: berth lists the destination in the
   lease with one small `find`/`stat` command (no rsync needed, under a second for 20,000 files), compares size and modification time with what it is about to send, and sends only
-  the files that are missing or differ: `claude: code: 115 MB checked, 3 changed (3 files, 210 KB sent)`. Nothing is removed in the lease; a first start is the full copy; if the
+  the files that are missing or differ: `claude: config: 90 MB checked, 0 changed (nothing sent)`. The `--claude` code copy is not part of it: it goes to the per-lease work volume, which is empty at every start. Nothing is removed in the lease; a first start is the full copy; if the
   listing cannot be had the copy is the full one; `BERTH_DELTA=off`. `berth sync` sends rsync `-az` (compressed).
 - **Big uploads go over several connections at once** (`BERTH_STREAMS=1..8`, default 4 for copies of 4 MB or more): one exec connection is capped at about 0.8 MB/s over a
   VPN and four of them carry about four times as much (measured on the real cluster: 0.79, 1.66, 3.78, 3.73 MB/s aggregate for 1, 2, 4, 8 streams). The files are split into

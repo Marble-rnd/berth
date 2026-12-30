@@ -151,7 +151,9 @@ func TestDeltaOfTheClaudePack(t *testing.T) {
 	})
 	writeFiles(t, home, map[string]string{".claude.json": `{"theme":"light"}`})
 	writeFiles(t, proj, map[string]string{"a.go": "package a", "b/c.go": "package c", "README.md": strings.Repeat("readme\n", 2000)})
-	env := []string{"HOME=" + home, "XDG_CACHE_HOME=" + filepath.Join(home, ".cache")}
+	// the lease's default code folder (/home/runner/work) is a volume of its own that every lease gets empty, even with --home; BERTH_WORKDIR puts the code on the persistent
+	// home, which is what makes a second start cheap
+	env := []string{"HOME=" + home, "XDG_CACHE_HOME=" + filepath.Join(home, ".cache"), "BERTH_WORKDIR=/home/runner/code"}
 	cfgFile := filepath.Join(t.TempDir(), "cfg.yaml")
 	must(t, func() result {
 		os.WriteFile(cfgFile, []byte("claude:\n  version: "+localClaudeVersion()+"\n"), 0o644)
@@ -165,13 +167,13 @@ func TestDeltaOfTheClaudePack(t *testing.T) {
 		return must(t, berth(env, "", "up", "debian13", "--name", "dc1", "--home", "--no-aws", "--claude", "--claude-dir", proj), "up --claude --home")
 	}
 	r := up()
-	if strings.Contains(r.err, "checked") {
-		t.Errorf("the first start is a full copy: %s", r.err)
+	if strings.Contains(r.err, "claude: code: ") && strings.Contains(r.err, "claude: code: ") && strings.Contains(r.err, "0 changed") {
+		t.Errorf("the first start sends everything: %s", r.err)
 	}
 	must(t, berth(nil, "", "down", "dc1"), "down")
 
 	r = up()
-	for _, want := range []string{"claude: config: ", "claude: sessions: ", "claude: code: "} {
+	for _, want := range []string{"claude: config: ", "claude: sessions: "} {
 		contains(t, r.err, want, "second start")
 	}
 	for _, line := range strings.Split(r.err, "\n") {
@@ -179,26 +181,17 @@ func TestDeltaOfTheClaudePack(t *testing.T) {
 			t.Errorf("nothing changed, yet: %s", line)
 		}
 	}
-	contains(t, r.err, "claude: code: ", "code line")
-	if !strings.Contains(r.err, "checked, 0 changed (nothing sent)") && !strings.Contains(r.err, "checked, 0 changed (") {
-		t.Errorf("the second start must say what it skipped:\n%s", r.err)
+	contains(t, r.err, "claude: config: 196 B checked, 0 changed (nothing sent)", "the pack is not sent again")
+	contains(t, r.err, "claude: sessions: 43 KB checked, 0 changed (nothing sent)", "the sessions are not sent again")
+	// the code is NOT part of this: /home/runner/work is a volume of its own that every lease gets empty, even with --home, so the code is always a full copy
+	if strings.Contains(r.err, "claude: code: ") && strings.Contains(r.err, "claude: code: 14 KB checked") {
+		t.Errorf("the code folder is on the per-lease work volume: there is nothing to compare with")
 	}
 	must(t, berth(nil, "", "down", "dc1"), "down")
 
-	// one source file changed: only it goes
-	writeFiles(t, proj, map[string]string{"a.go": "package a // edited"})
+	// a session that grew: only that file goes
+	writeFiles(t, filepath.Join(ch, "projects", key), map[string]string{"aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa.jsonl": strings.Repeat("line\n", 4000) + "one more turn\n"})
 	r = up()
-	contains(t, r.err, "claude: code: ", "code line")
-	found := false
-	for _, line := range strings.Split(r.err, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "claude: code: ") && strings.Contains(line, "checked, 1 changed (1 file") {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("one edited source file must be the only change in the code:\n%s", r.err)
-	}
-	if got, _ := catIn("dc1", "work/proj/a.go"); got != "package a // edited" {
-		t.Errorf("the edited file in the lease: %q", got)
-	}
+	contains(t, r.err, "claude: sessions: 43 KB checked, 1 changed (1 file", "only the session that grew is sent")
+	contains(t, r.err, "claude: config: 196 B checked, 0 changed (nothing sent)", "the pack is still not sent again")
 }

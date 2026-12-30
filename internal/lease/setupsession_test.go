@@ -60,6 +60,8 @@ func TestEverySessionCallSiteIsClassified(t *testing.T) {
 		"leaseMarker":    "claude: the marker read",
 		"pullInto":       "claude: pull-back of transcripts",
 		"rsh":            "berth rsync's transport (internal/cli)",
+		"remoteTree":     "delta copies: the listing of what the destination holds",
+		"sendEntries":    "delta copies: the one stream of what differs (every call goes through AsSetup)",
 		"execSetup":      "parallel copies: where to unpack, the commit and the abort (every call goes through AsSetup)",
 		"uploadParallel": "parallel copies: one extract per stream, each through AsSetup",
 	}

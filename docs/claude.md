@@ -56,10 +56,13 @@ equals sign: `--claude config` is the flag `--claude` followed by the argument `
    When not even the newest fits it sends none, and names the three largest (size, id and date). `sessions: all` (or `--claude-sessions all`) sends everything and ignores
    the cap with a warning; `sessions: none` (or `--claude-sessions none`) sends no sessions. `memory/` always goes along and counts in the cap.
 
-**A second start with a persistent home (`--home`) sends only what changed.** The config pack, the code and the sessions are compared with what the lease already holds (size and
-modification time of each file, from one listing command) and only the files that are missing or differ are sent; files berth rewrites on the way (plugin paths in JSON) are
+**A second start with a persistent home (`--home`) sends only what changed.** The config pack and the sessions are compared with what the lease already holds (size and
+modification time of each file, from one listing command) and only the files that are missing or differ are sent. The **code is not**: it goes to `/home/runner/work/<folder>`
+(`BERTH_WORKDIR`), and that is a volume of its own that every lease gets empty, even with `--home`, so there is nothing to compare with and the code is always a full copy
+(compressed, and over several connections when it is big). Keeping the code on the persistent home instead would make it a delta too; that is a decision about where code lives, not made here.
+Files berth rewrites on the way are compared by size and time too; files berth rewrites on the way (plugin paths in JSON) are
 compared by the size they will have and the time of the file they come from, and the few files made in memory are sent every time. The lines say it:
-`claude: config: 90 MB checked, 0 changed (4 files, 38 KB sent)`, `claude: code: 115 MB checked, 3 changed (3 files, 210 KB sent)`. See [config.md](config.md#sync).
+`claude: config: 90 MB checked, 0 changed (nothing sent)`, `claude: sessions: 64 MB checked, 1 changed (1 file, 40 KB sent)`. See [config.md](config.md#sync).
 
 The start prints one line when it is done, like `claude: config 12 MB, 4 sessions (3 MB), code 38 MB -> work/vinny5`.
 
