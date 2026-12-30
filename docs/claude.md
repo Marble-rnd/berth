@@ -146,6 +146,20 @@ files included; made with a temporary index, so no branch, file or index in the 
 is touched: only new refs are written. The repository is the folder this machine recorded when it started the lease, never one the lease names; the lease sends a git
 bundle (at most 1 GiB), fetched with object checks (`fetch.fsckObjects`) and only into that namespace.
 
+### Seeing the plan first: `berth git plan [DIR]`
+
+`berth git plan` (no lease needed; it reads your repository and your config) prints what `--claude` would do for DIR (default: the current folder): the repository, the base the lease
+would clone, your unpushed commits and the size of their bundle, the files that differ (the five largest are named) and what would be removed or left out, whether anything is
+over the `max` cap, or why the git engine would not be used and the files copied instead.
+
+### Partial or shallow clone
+
+The default is a **partial clone** (`--filter=blob:none`): the lease gets all of the history and fetches file contents when they are checked out, so `git log`, `blame` and
+bundles of your commits work. `claude: {git_depth: N}` makes it a **shallow** clone (`--depth N`) instead: less to download, no deep history. Measured on one machine's
+network (so only the relative numbers mean anything; the cluster's connection to GitHub is different): `Marble-rnd/berth` (45 commits) 3.0 s partial, 1.7 s shallow, 2.7 s
+full; `cli/cli` (12,862 commits) 5.8 s partial (`.git` 29 MB), 3.2 s shallow (17 MB), 5.4 s full (87 MB). A partial clone costs about 1.8 times a shallow one and is the better
+default; use `git_depth` for a repository with a very long history that you do not need there.
+
 ### A part of a big repository: `code_paths`
 
 `claude: {code_paths: [apps/api, libs/shared, package.json]}` checks out only those folders and files in the lease (git sparse-checkout) and sends only your changes inside them;

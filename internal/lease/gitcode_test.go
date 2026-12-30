@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Marble-rnd/berth/internal/config"
 	"github.com/Marble-rnd/berth/internal/gitcode"
 )
 
@@ -653,5 +654,53 @@ func TestPrepareChecksOutOnlyTheCodePaths(t *testing.T) {
 	}
 	if st := gitOK(t, d, "status", "--porcelain"); st != "" {
 		t.Errorf("files outside the code paths do not show as deleted: %q", st)
+	}
+}
+
+func TestPlanCodeSaysWhatTheEngineWouldDo(t *testing.T) {
+	needGitSh(t)
+	url, first, _ := bareWithTwoCommits(t)
+	repo := filepath.Join(t.TempDir(), "proj")
+	gitOK(t, filepath.Dir(repo), "clone", "-q", url, repo)
+	gitOK(t, repo, "remote", "set-url", "origin", "git@github.com:o/r.git")
+	_ = first
+	if err := os.WriteFile(filepath.Join(repo, "c.txt"), []byte("committed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitOK(t, repo, "add", "-A")
+	gitOK(t, repo, "commit", "-q", "-m", "mine")
+	if err := os.WriteFile(filepath.Join(repo, "wip.txt"), []byte("not committed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(repo, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	m := newMgr(t, nil)
+	var out bytes.Buffer
+	if err := m.PlanCode(t.Context(), &config.Delegation{}, repo, &out); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	for _, want := range []string{"repository:  https://github.com/o/r", "base:", "origin/main", "1 unpushed commit, a bundle of", "your changes: 1 file", "wip.txt", "removed:     1 file", "engine:      auto"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the plan lacks %q:\n%s", want, got)
+		}
+	}
+	// a folder the engine does not apply to says why and what happens instead
+	plain := t.TempDir()
+	out.Reset()
+	if err := m.PlanCode(t.Context(), &config.Delegation{}, plain, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "not used: the folder is not a git repository") || !strings.Contains(out.String(), "copied instead") {
+		t.Errorf("%s", out.String())
+	}
+	// the config can say copy
+	out.Reset()
+	if err := m.PlanCode(t.Context(), &config.Delegation{Claude: config.ClaudeConfig{Code: "copy"}}, repo, &out); err != nil || !strings.Contains(out.String(), "as the config says") {
+		t.Errorf("%v %s", err, out.String())
+	}
+	if err := m.PlanCode(t.Context(), &config.Delegation{}, filepath.Join(plain, "nope"), &out); err == nil {
+		t.Error("a missing folder is an error")
 	}
 }

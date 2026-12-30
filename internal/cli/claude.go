@@ -129,6 +129,27 @@ func (a *app) gitCmd() *cobra.Command {
 			})(cmd, args)
 		},
 	}
-	c.AddCommand(fetch)
+	plan := &cobra.Command{
+		Use:   "plan [DIR]",
+		Short: "show what the git engine would do for a project folder, without a lease",
+		Long: "Show how berth up --claude would get the code of DIR (default: the current folder) into a lease: the repository, the base commit the lease would clone from " +
+			"GitHub, your unpushed commits, the files that differ, and what would be removed. It reads your repository only and sends nothing. When the git engine would " +
+			"not be used it says why.",
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dir := first(args)
+			if dir == "" {
+				dir = "."
+			}
+			return a.run(func(ctx context.Context, m *lease.Manager) error {
+				d, _, err := m.Delegation(ctx)
+				if err != nil {
+					return err
+				}
+				return m.PlanCode(ctx, d, dir, m.Out)
+			})(cmd, args)
+		},
+	}
+	c.AddCommand(fetch, plan)
 	return c
 }

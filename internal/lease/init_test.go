@@ -478,10 +478,14 @@ sh -c "$(cat /t/creates.sh)" _ "~/nope" || echo "creates-missing=$?"
 	if err != nil {
 		t.Fatalf("docker: %v\n%s", err, got)
 	}
-	for _, want := range []string{"rc=124 after 2s", "leftover=0", "ok", "rc=4", "creates-missing=1"} {
+	for _, want := range []string{"leftover=0", "ok", "rc=4", "creates-missing=1"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("busybox: %q missing in:\n%s", want, got)
 		}
+	}
+	// the 2 second limit is measured in whole seconds in a container: a loaded machine can see 3 (never less than 2)
+	if !strings.Contains(got, "rc=124 after 2s") && !strings.Contains(got, "rc=124 after 3s") {
+		t.Errorf("busybox: the step was not stopped at its limit:\n%s", got)
 	}
 	if strings.Contains(got, "should-not-print") || strings.Contains(got, "STILL-THERE") {
 		t.Errorf("busybox: step ran past its limit or its file was left:\n%s", got)

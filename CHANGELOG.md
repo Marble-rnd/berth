@@ -15,6 +15,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Work done in a `--claude` lease is not lost silently**: when a session ends and on `berth down`, berth warns about commits and changed files that exist only in the lease,
   and **`berth git fetch [LEASE]`** brings them to your repository as `refs/remotes/LEASE/*` (branches, `lease-head`, and `berth-wip`, a snapshot commit of the working tree made
   without touching the lease). `claude: {code_paths: [...]}` checks out only part of a big repository in the lease.
+- **`berth git plan [DIR]`** shows, without a lease, what the git engine would do for a folder: base, bundle, changed files and their size, removals.
 - **`berth claude push [LEASE]`** sends the changes you made since the last time to a `--claude` lease: only what changed, files you reverted are put back, and work done
   in the lease is never discarded (a move that would overwrite it is refused with a message).
 - **`.berthignore`**: a file with exactly the syntax and semantics of `.gitignore`, applied after it, in the folder, below it and above it up to the git top level. It leaves out

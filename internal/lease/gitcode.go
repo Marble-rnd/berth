@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -639,5 +640,103 @@ func (m *Manager) GitFetch(ctx context.Context, lease string) error {
 	}
 	m.logf("claude: git: brought home from lease %s: %s (in %s). See them with git log %s...; the snapshot of uncommitted work, if any, is %s",
 		lease, strings.Join(names, ", "), local, pod.Name+"/lease-head", pod.Name+"/berth-wip")
+	return nil
+}
+
+// PlanCode prints what the git engine would do for the project folder dir: the repository, the base the lease would clone from GitHub, the commits that would
+// travel as a bundle, the files that differ, and what would be removed. It reads the laptop's repository only; no lease is involved and nothing is sent.
+func (m *Manager) PlanCode(ctx context.Context, d *config.Delegation, dir string, w io.Writer) error {
+	abs, err := filepath.Abs(expandHome(dir))
+	if err != nil {
+		return err
+	}
+	if real, e := filepath.EvalSymlinks(abs); e == nil {
+		abs = real
+	}
+	if fi, e := os.Stat(abs); e != nil || !fi.IsDir() {
+		return fmt.Errorf("%s is not a folder", dir)
+	}
+	limit, _ := d.Claude.MaxBytes()
+	if limit == 0 {
+		limit = config.DefaultClaudeMax
+	}
+	engine, _ := config.CodeEngine(d.Claude.Code)
+	fmt.Fprintf(w, "folder:      %s\n", abs)
+	fmt.Fprintf(w, "engine:      %s (claude: {code: ...} or --claude-code)\n", engine)
+	if engine == "copy" {
+		fmt.Fprintln(w, "the files would be copied, as the config says; try berth sync --dry-run for the file set")
+		return nil
+	}
+	repo, err := gitcode.Analyze(ctx, abs)
+	if err != nil {
+		if s, ok := err.(*gitcode.Skip); ok {
+			fmt.Fprintf(w, "git engine:  not used: %s\nthe files would be copied instead\n", s.Reason)
+			return nil
+		}
+		return err
+	}
+	sel, err := tarx.ProjectFiles(abs)
+	if err != nil {
+		return err
+	}
+	scope := validCodePaths(m, d.Claude.CodePaths)
+	fmt.Fprintf(w, "repository:  %s\n", strings.TrimSuffix(repo.URL, ".git"))
+	branch := repo.Branch
+	if branch == "" {
+		branch = "(detached HEAD)"
+	}
+	fmt.Fprintf(w, "your HEAD:   %s on %s\n", shortSHA(repo.Head), branch)
+	fmt.Fprintf(w, "base:        %s (%s): the lease clones the repository from GitHub and checks this out\n", shortSHA(repo.Base), repo.BaseRef)
+	target := repo.Base
+	if repo.Ahead > 0 {
+		if b, berr := gitcode.Bundle(ctx, repo.Top, repo.Base, repo.Head, limit); berr == nil {
+			fmt.Fprintf(w, "commits:     %d unpushed commit%s, a bundle of %s\n", repo.Ahead, plural(repo.Ahead), config.FormatSize(int64(len(b))))
+			target = repo.Head
+		} else {
+			fmt.Fprintf(w, "commits:     %d unpushed commit%s; no bundle (%s): their changes would go as files\n", repo.Ahead, plural(repo.Ahead), shortWhy(berr))
+		}
+	} else {
+		fmt.Fprintf(w, "commits:     none: your HEAD is on GitHub\n")
+	}
+	if len(scope) > 0 {
+		fmt.Fprintf(w, "paths:       only %s would be checked out\n", strings.Join(scope, ", "))
+	}
+	delta, err := gitcode.ComputeDeltaScoped(ctx, repo.Top, target, sel.Files, sel.Reincluded, scope)
+	if err != nil {
+		return err
+	}
+	var total int64
+	type sized struct {
+		name string
+		n    int64
+	}
+	var big []sized
+	for _, f := range delta.Send {
+		if fi, e := os.Lstat(filepath.Join(repo.Top, filepath.FromSlash(f))); e == nil {
+			total += fi.Size()
+			big = append(big, sized{f, fi.Size()})
+		}
+	}
+	sort.Slice(big, func(i, j int) bool { return big[i].n > big[j].n })
+	fmt.Fprintf(w, "your changes: %d file%s, %s to send", len(delta.Send), plural(len(delta.Send)), config.FormatSize(total))
+	if total > limit {
+		fmt.Fprintf(w, " (over the %s cap: they would NOT be sent; claude: {max: ...})", config.FormatSize(limit))
+	}
+	fmt.Fprintln(w)
+	for i, b := range big {
+		if i == 5 {
+			break
+		}
+		fmt.Fprintf(w, "             %s  %s\n", config.FormatSize(b.n), b.name)
+	}
+	if n := len(delta.Gone); n > 0 {
+		fmt.Fprintf(w, "removed:     %d file%s deleted or renamed away on your side\n", n, plural(n))
+	}
+	if n := len(delta.Hidden); n > 0 {
+		fmt.Fprintf(w, "left out:    %d file%s that .berthignore keeps out of the lease\n", n, plural(n))
+	}
+	if len(delta.Send)+len(delta.Gone)+len(delta.Hidden) == 0 {
+		fmt.Fprintln(w, "nothing to send beyond the base")
+	}
 	return nil
 }
