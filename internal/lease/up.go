@@ -115,6 +115,7 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	m.PruneOrphanSecrets(ctx) // credentials of ended leases that nothing will collect
 	// the image and tier are the policy's: the names are checked once the policy is read
 	ch, err := m.Choose(pr, o.Image, o.Tier)
 	if err != nil {
@@ -179,6 +180,18 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 			return "", err
 		}
 	}
+
+	// a start that fails before the pod exists (quota, admission, a Ctrl-C) must not leave its Secrets behind: they hold an AWS session and nothing else would collect them
+	defer func() {
+		if created {
+			return
+		}
+		bg := context.WithoutCancel(ctx)
+		for _, name := range []string{"creds-" + o.Name, "env-" + o.Name, "files-" + o.Name} {
+			_ = m.KC.CS.CoreV1().Secrets(m.NS).Delete(bg, name, metav1.DeleteOptions{})
+		}
+		_ = m.KC.CS.CoreV1().ConfigMaps(m.NS).Delete(bg, "docker-"+o.Name, metav1.DeleteOptions{})
+	}()
 
 	homeLocked := false
 	defer func() {
@@ -248,7 +261,8 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 			m.logf("aws: %s", err)
 			m.logf("aws: continuing without AWS credentials")
 		} else {
-			sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "creds-" + o.Name, Namespace: m.NS}, Data: map[string][]byte{"aws.json": res.JSON}}
+			// the profile is recorded on the Secret too: a person can switch a running lease to another profile (berth refresh --aws-profile)
+			sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "creds-" + o.Name, Namespace: m.NS, Annotations: map[string]string{AnnoAWS: res.Profile}}, Data: map[string][]byte{"aws.json": res.JSON}}
 			if err := m.KC.ApplySecret(ctx, sec); err != nil {
 				return "", fmt.Errorf("credentials secret: %w", err)
 			}
@@ -257,7 +271,7 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 			if res.Expires != nil {
 				exp = res.Expires.Format(time.RFC3339)
 			}
-			m.logf("aws: delivering %s, expires %s", res.From, exp)
+			m.logf("aws: delivering %s%s, expires %s", res.From, identityText(awscred.Identify(ctx, res.JSON)), exp)
 		}
 	}
 

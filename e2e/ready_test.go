@@ -3,9 +3,15 @@
 package e2e
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/Marble-rnd/berth/internal/kube"
 )
 
 // The ready line says how long the start took and the lease's name goes to stdout only when it is captured; a quota that is used up is explained in plain
@@ -34,9 +40,19 @@ func TestReadyLineAndQuotaMessage(t *testing.T) {
 	}
 
 	// one lease is all the quota allows: the second start says so in plain words
-	r = berth(nil, "", "up", "alpine322", "--name", "rl2", "--tools", "none", "--no-aws")
+	r = berth(fakeAWS(t), "", "up", "alpine322", "--name", "rl2", "--tools", "none", "--aws-profile", "fake")
 	if r.code == 0 {
 		t.Fatalf("the second lease must be refused:\n%s", r.err)
+	}
+	// a start that fails before its pod exists must not leave its credentials Secret behind (it holds an AWS session and nothing would collect it)
+	kc, err := kube.New(kubeCtx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"creds-rl2", "env-rl2", "files-rl2"} {
+		if _, err := kc.CS.CoreV1().Secrets("berth-"+principal).Get(context.Background(), name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+			t.Errorf("Secret %s must be gone after a refused start, got err=%v", name, err)
+		}
 	}
 	for _, want := range []string{"your quota allows", "rl1 (small)", "berth down NAME"} {
 		contains(t, r.err, want, "quota message")

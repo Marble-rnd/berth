@@ -413,7 +413,7 @@ func (m *Manager) Info(ctx context.Context, profile string, allowStatic bool) er
 	if res.Expires != nil {
 		exp = res.Expires.Format("2006-01-02T15:04:05Z07:00")
 	}
-	fmt.Fprintf(m.Out, "Credentials: a lease would get %s; expires %s\n", res.From, exp)
+	fmt.Fprintf(m.Out, "Credentials: a lease would get %s%s; expires %s\n", res.From, identityText(awscred.Identify(ctx, res.JSON)), exp)
 	return nil
 }
 

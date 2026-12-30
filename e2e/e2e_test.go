@@ -206,7 +206,7 @@ func TestDelegation(t *testing.T) {
 	contains(t, r.out, "LINK=/run/berth/files/npmrc", "link")
 	contains(t, r.out, "HOMEHIT=0", "the token must not be written into the home")
 	// refresh while running, and the credentials Secret belongs to the pod
-	contains(t, must(t, berth(env, "", "refresh", "deleg"), "refresh").err, "aws: refreshed, expires", "refresh")
+	contains(t, must(t, berth(env, "", "refresh", "deleg"), "refresh").err, "aws: refreshed profile fake", "refresh")
 	kc, _ := kube.New(kubeCtx)
 	s, err := kc.CS.CoreV1().Secrets("berth-"+principal).Get(context.Background(), "creds-deleg", metav1.GetOptions{})
 	if err != nil || len(s.OwnerReferences) != 1 || s.OwnerReferences[0].Kind != "Pod" {

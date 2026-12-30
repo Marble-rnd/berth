@@ -29,6 +29,13 @@ shell: zsh                      # the login shell berth exec opens: bash, zsh or
 A running lease keeps what it started with. `berth refresh [LEASE]` sends again what your config delegates: your AWS session (it is also kept fresh while a
 shell is open) and your delegated files (the lease sees the new content within about a minute). `--only aws` or `--only files` sends one of them.
 Environment variables cannot be sent again: a process's environment is fixed when it starts, so `--only env` says so, and the answer is a new lease.
+**Which account the lease acts as.** The AWS session is read again from the profile the lease uses, not from the shell you run `refresh` in: logging in to another
+profile (`aws sso login --profile dev`) does not change what a lease running as `workers` receives. `berth up` prints the profile with its AWS account and role
+(`aws: delivering profile dev (--aws-profile), account 261743656858, role Developer, expires ...`), `berth info` shows it for a lease started now, and
+`berth refresh` says it again. To move a running lease to another profile: `berth refresh LEASE --aws-profile dev`. The lease stays on that profile, also
+for the refresh that an open shell does every five minutes. Profiles with long-lived keys are refused, as at start. A lease that started without an AWS
+session cannot get one later.
+
 A lease that started without delegated files cannot get them later. `refresh` does not touch `sync:` folders: those are sent again by `berth sync`
 (below), a separate command, because a folder can be large and you decide when to send it.
 

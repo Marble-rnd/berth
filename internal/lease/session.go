@@ -15,7 +15,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/Marble-rnd/berth/internal/awscred"
 	"github.com/Marble-rnd/berth/internal/kube"
 	"github.com/Marble-rnd/berth/internal/tarx"
 )
@@ -130,7 +129,7 @@ func (m *Manager) Shell(ctx context.Context, lease string, in *os.File, out, err
 	rctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if hasCreds(pod) && pod.Annotations[AnnoAWS] != "" {
-		go m.keepFresh(rctx, lease, pod.Annotations[AnnoAWS])
+		go m.keepFresh(rctx, lease, pod.Annotations[AnnoAWS]) // the profile is read again at every tick (berth refresh --aws-profile can change it)
 	}
 
 	cmd := []string{}
@@ -197,11 +196,15 @@ func (m *Manager) keepFresh(ctx context.Context, lease, profile string) {
 }
 
 func (m *Manager) refresh(ctx context.Context, lease, profile string) error {
-	b, _, err := awscred.Refresh(ctx, profile)
+	// the profile recorded on the Secret wins over the one the shell was opened with: the person may have switched the lease since
+	if s, err := m.KC.CS.CoreV1().Secrets(m.NS).Get(ctx, "creds-"+lease, metav1.GetOptions{}); err == nil && s.Annotations[AnnoAWS] != "" {
+		profile = s.Annotations[AnnoAWS]
+	}
+	b, _, err := refreshCreds(ctx, profile)
 	if err != nil {
 		return err
 	}
-	return m.KC.ApplySecret(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "creds-" + lease, Namespace: m.NS}, Data: map[string][]byte{"aws.json": b}})
+	return m.putCreds(ctx, lease, b, "")
 }
 
 // upScript and downScript are POSIX sh (no [[ ]], no ${x/y/z}, no arrays): they run as `sh -c` in any image. $1 is the path on the lease: a leading ~ is the

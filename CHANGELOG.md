@@ -6,6 +6,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+
+- The line printed at start and by `berth refresh` and `berth info` names the AWS account and role of the credentials a lease receives
+  (`aws: delivering profile dev (--aws-profile), account 261743656858, role Developer, expires ...`). It asks AWS (STS) who the credentials belong to and says
+  nothing if that fails.
+- `berth refresh LEASE --aws-profile NAME` switches a running lease to another AWS profile (the lease and its open shells stay on it). A plain refresh reads the
+  profile the lease uses, as before: logging in to another profile in your shell does not change it, and now the account on the line shows which one it is.
 - `htop` in the toolbox, on by default with the other tools: an interactive process viewer (htop 3.4, the Alpine build made relocatable like the shells and editors, with its
   terminal descriptions). In a lease it lists the lease's own processes; its CPU and memory bars show the whole node, not the lease's limit. Needs a new `berth-toolbox` image
   (the toolbox grew from 253 MB to 255 MB).
@@ -116,6 +122,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - The shell variant of the client (`contrib/bash`): it only knew the baked-in image shape and the old command surface. The Go client is the only client.
 
 ### Fixed
+
+- A lease's AWS credentials Secret lost its owner (the pod) when an open shell refreshed it every five minutes: the Secret, holding a live AWS session, stayed
+  behind after the lease ended. The refresh now updates the Secret in place. `berth up` and `berth down` also remove the credentials, files and environment
+  Secrets of ended leases that were left behind (no owner, no pod, older than 15 minutes) and say so in one line.
+
 - The message when a `--home` lease takes over the home from an idle one said it was "waiting out its grace period" although the old pod is deleted at once; it now says
   `ending your idle --home lease X (no sessions) so this one can use the home`.
 - **A copy's warnings no longer break its progress line.** The lease's `tar` stderr used to be printed in the middle of `claude: config: sent 12 MB (411 KB/s)`. It is now

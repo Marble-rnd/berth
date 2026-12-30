@@ -126,6 +126,7 @@ func (m *Manager) Down(ctx context.Context, names []string, volumes bool, confir
 	if len(names) == 0 {
 		return fmt.Errorf("name the lease to end (see berth ps)")
 	}
+	defer m.PruneOrphanSecrets(ctx) // after the pods are gone: the credentials of the leases ended now (and any left behind earlier)
 	pvcs := m.KC.CS.CoreV1().PersistentVolumeClaims(m.NS)
 	hasHome := false
 	if volumes {

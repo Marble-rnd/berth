@@ -23,6 +23,22 @@ const (
 // delegated files (the lease sees the new content within about a minute). Environment variables cannot be changed in a running lease: they are fixed
 // when it starts, so only is "env" refused, and with no only a note says that they were left as they are. only is "", "aws", "env" or "files".
 func (m *Manager) Refresh(ctx context.Context, lease, only string) error {
+	return m.RefreshWith(ctx, lease, RefreshOptions{Only: only})
+}
+
+// RefreshOptions are the choices of berth refresh. AWSProfile switches the lease to another profile (it implies the AWS session): a lease keeps being
+// refreshed from the profile it was switched to, also by an open shell.
+type RefreshOptions struct {
+	Only       string
+	AWSProfile string
+}
+
+// RefreshWith is Refresh with options.
+func (m *Manager) RefreshWith(ctx context.Context, lease string, o RefreshOptions) error {
+	only := o.Only
+	if o.AWSProfile != "" && only != "" && only != RefreshAWS {
+		return fmt.Errorf("--aws-profile goes with the AWS session: use it without --only, or with --only aws")
+	}
 	switch only {
 	case "", RefreshAWS, RefreshEnv, RefreshFiles:
 	default:
@@ -40,7 +56,7 @@ func (m *Manager) Refresh(ctx context.Context, lease, only string) error {
 	}
 	var problems []string
 	if only == "" || only == RefreshAWS {
-		if err := m.refreshAWS(ctx, lease, pod.Annotations[AnnoAWS], only == RefreshAWS); err != nil {
+		if err := m.refreshAWS(ctx, lease, m.leaseAWSProfile(ctx, pod), o.AWSProfile, only == RefreshAWS || o.AWSProfile != ""); err != nil {
 			problems = append(problems, err.Error())
 		}
 	}
@@ -64,36 +80,52 @@ func (m *Manager) Refresh(ctx context.Context, lease, only string) error {
 	return nil
 }
 
-// refreshAWS re-sends the AWS session. A lease that has none is skipped quietly, unless the person asked for exactly this (asked).
-func (m *Manager) refreshAWS(ctx context.Context, lease, profile string, asked bool) error {
-	s, err := m.KC.CS.CoreV1().Secrets(m.NS).Get(ctx, "creds-"+lease, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
+// refreshAWS re-sends the AWS session. A lease that has none is skipped quietly, unless the person asked for exactly this (asked). With override, the
+// lease is switched to that profile; the Secret records it, so later refreshes (and an open shell's five-minute refresh) use it.
+func (m *Manager) refreshAWS(ctx context.Context, lease, profile, override string, asked bool) error {
+	if _, err := m.KC.CS.CoreV1().Secrets(m.NS).Get(ctx, "creds-"+lease, metav1.GetOptions{}); apierrors.IsNotFound(err) {
 		if asked {
-			return fmt.Errorf("aws: this lease has no delegated AWS session")
+			return fmt.Errorf("aws: this lease has no delegated AWS session (a lease that started without one cannot get one later)")
 		}
 		return nil
-	}
-	if err != nil {
+	} else if err != nil {
 		return err
 	}
-	b, exp, err := awscred.Refresh(ctx, profile)
-	if err != nil {
-		return fmt.Errorf("aws: %w", err)
+	var (
+		b    []byte
+		exp  *time.Time
+		verb = "refreshed"
+		use  = profile
+	)
+	if override != "" {
+		res, err := resolveCreds(ctx, awscred.Options{FlagProfile: override, Getenv: m.Getenv, Say: func(s string) { m.logf("aws: %s", s) }})
+		if err != nil {
+			return fmt.Errorf("aws: %w", err)
+		}
+		b, exp, use, verb = res.JSON, res.Expires, res.Profile, "switched to"
+	} else {
+		var err error
+		if b, exp, err = refreshCreds(ctx, profile); err != nil {
+			return fmt.Errorf("aws: %w", err)
+		}
 	}
-	// keep the owner reference: update only the data
-	s.Data = map[string][]byte{"aws.json": b}
-	if _, err := m.KC.CS.CoreV1().Secrets(m.NS).Update(ctx, s, metav1.UpdateOptions{}); err != nil {
+	if err := m.putCreds(ctx, lease, b, use); err != nil {
 		return err
 	}
-	m.logf("%s", refreshedMsg(exp))
+	m.logf("%s", refreshedMsg(verb, use, awscred.Identify(ctx, b), exp))
 	return nil
 }
 
-func refreshedMsg(exp *time.Time) string {
-	if exp != nil {
-		return "aws: refreshed, expires " + exp.Format("2006-01-02T15:04:05Z07:00")
+// refreshedMsg: "aws: refreshed profile dev, account 261743656858, role Developer, expires ...".
+func refreshedMsg(verb, profile string, id awscred.Identity, exp *time.Time) string {
+	msg := "aws: " + verb
+	if profile != "" {
+		msg += " profile " + profile + identityText(id)
 	}
-	return "aws: refreshed"
+	if exp != nil {
+		return msg + ", expires " + exp.Format("2006-01-02T15:04:05Z07:00")
+	}
+	return msg
 }
 
 // refreshFiles reads your delegated files again and replaces what the lease has under /run/berth/files. A lease that started without files cannot get
