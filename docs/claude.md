@@ -56,6 +56,11 @@ equals sign: `--claude config` is the flag `--claude` followed by the argument `
    When not even the newest fits it sends none, and names the three largest (size, id and date). `sessions: all` (or `--claude-sessions all`) sends everything and ignores
    the cap with a warning; `sessions: none` (or `--claude-sessions none`) sends no sessions. `memory/` always goes along and counts in the cap.
 
+**A second start with a persistent home (`--home`) sends only what changed.** The config pack, the code and the sessions are compared with what the lease already holds (size and
+modification time of each file, from one listing command) and only the files that are missing or differ are sent; files berth rewrites on the way (plugin paths in JSON) are
+compared by the size they will have and the time of the file they come from, and the few files made in memory are sent every time. The lines say it:
+`claude: config: 90 MB checked, 0 changed (4 files, 38 KB sent)`, `claude: code: 115 MB checked, 3 changed (3 files, 210 KB sent)`. See [config.md](config.md#sync).
+
 The start prints one line when it is done, like `claude: config 12 MB, 4 sessions (3 MB), code 38 MB -> work/vinny5`.
 
 ## Sessions come back

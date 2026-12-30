@@ -12,7 +12,7 @@ import (
 )
 
 // .berthignore: the syntax of .gitignore, applied after it, in the folder, below it and above it; "!" rules bring back what .gitignore ignores; the start copy and
-// `berth sync --dry-run` / `--list` agree; a lease with a persistent home is updated with rsync the second time; a bare Alpine without rsync gets the same files with tar.
+// `berth sync --dry-run` / `--list` agree; a lease with a persistent home is updated with only the changed files the second time.
 //
 //	BERTH_TOOLS=berth-tools:dev-... BERTH_TOOLBOX=berth-toolbox:dev-... BERTH_CONTEXT=kind-... go test -tags e2e ./e2e/ -run TestBerthignore -v
 func TestBerthignore(t *testing.T) {
@@ -105,7 +105,7 @@ func TestBerthignore(t *testing.T) {
 	contains(t, must(t, berth(nil, "", "sync", "--dry-run"), "dry run over the cap").out, "over the 5 B cap: the entry would be SKIPPED", "cap")
 	setConfig(fmt.Sprintf("sync:\n  - { src: %s, dst: synced/proj, gitignore: true, max: 10MB }\n", proj))
 
-	// --- a persistent home: the second start updates with rsync (only what changed)
+	// --- a persistent home: the second start sends only what changed
 	must(t, berth(nil, "", "down", "bi1"), "down bi1")
 	must(t, berth(nil, "", "up", "debian13", "--name", "bi2", "--home", "--no-aws"), "up --home")
 	if got := listFiles("bi2"); got != wantFiles {
@@ -114,7 +114,7 @@ func TestBerthignore(t *testing.T) {
 	must(t, berth(nil, "", "down", "bi2"), "down bi2")
 	writeFiles(t, proj, map[string]string{"keep.txt": "keep v2", "sub/ok.txt": "ok v2"})
 	r = must(t, berth(nil, "", "up", "debian13", "--name", "bi2", "--home", "--no-aws"), "up --home again")
-	contains(t, r.err, "(rsync: 2 changed files", "the second start with the same home is an rsync update")
+	contains(t, r.err, "checked, 2 changed (2 files", "the second start with the same home sends only what changed")
 	if got, _ := catIn("bi2", "synced/proj/keep.txt"); got != "keep v2" {
 		t.Errorf("rsync update: %q", got)
 	}
@@ -123,7 +123,7 @@ func TestBerthignore(t *testing.T) {
 	}
 	must(t, berth(nil, "", "down", "bi2"), "down bi2 again")
 
-	// --- a bare Alpine has no rsync: the same files arrive with tar
+	// --- a bare Alpine: the same files arrive
 	must(t, berth(nil, "", "up", "alpine322", "--name", "bi3", "--tools", "none", "--no-aws"), "up alpine")
 	if got := listFiles("bi3"); got != wantFiles {
 		t.Errorf("alpine files:\n got %q\nwant %q", got, wantFiles)

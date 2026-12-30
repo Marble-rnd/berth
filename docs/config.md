@@ -109,9 +109,13 @@ sync:
   berth sync --dry-run LEASE     # only the entries that apply to that lease
   ```
   It copies nothing and does not need a running lease. The same selection is used by the `--claude` code copy.
-- **rsync for updates.** `berth sync` sends only what changed and compresses what it sends (`rsync -az`). The copy a lease makes when it starts also uses rsync, when the
-  destination folder is already there (a lease with a persistent home that was synced before) and this machine and the lease both have rsync; a first copy is a tar stream,
-  which can use several connections.
+- **A second start sends only what differs.** `berth sync` sends only the changes with rsync (`rsync -az`), when this machine and the lease both have it. The copy a lease makes
+  when it starts needs no rsync: when the destination folder already holds files (a lease with a persistent home, `--home`), berth asks the lease for a list of them with
+  one small command (`find` and `stat`: size and modification time of each file, gzip compressed, under a second for 20,000 files) and sends only the files that are
+  missing or differ in size or time, the quick check rsync makes. It says what it skipped: `sync: ~/proj -> work/proj: 115 MB checked, 3 changed (3 files, 210 KB sent)`.
+  Nothing is ever removed in the lease (a file deleted there comes back, a file made there stays). Folders and symlinks go along only when some file is sent; the mode is not
+  compared (the lease's umask changes it). If the listing cannot be had (no `find` or `stat` that knows `-c`, a name with a newline, a listing over 32 MB) the copy is the full
+  one: never a silent skip. A first start, with nothing in the destination, is the full copy it always was. `BERTH_DELTA=off` turns the check off.
 - **The cap protects the start.** An entry over `max` (counted after `exclude`) is skipped with a message that names its largest top-level parts, for example
   `sync: ~/.claude is 1.7 GB, over the 200 MB cap; skipped. Largest: projects 710 MB, jobs 456 MB, security 283 MB.` The lease starts anyway. Any other problem
   (a missing `src`, a bad `dst`) is also a warning, never a failed start; `berth sync` exits non-zero when an entry fails.

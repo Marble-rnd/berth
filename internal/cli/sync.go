@@ -64,7 +64,7 @@ func (a *app) sync() *cobra.Command {
 			}
 			var hook lease.SyncHook
 			if !tarOnly {
-				hook = m.RsyncHook(false)
+				hook = m.RsyncHook()
 			}
 			problems := m.SyncEntries(ctx, name, d, mode, tier, lease.SyncOptions{Only: only, Hook: hook})
 			for _, p := range problems {

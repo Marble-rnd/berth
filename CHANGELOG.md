@@ -12,7 +12,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   `git check-ignore` on 47 cases.
 - **`berth sync --dry-run` and `--list`**: what each sync entry would send (files, size, about how much after gzip, the cap, what `.berthignore` changed, the largest parts; every file
   with `--list`), without copying, with or without a lease.
-- **rsync updates are compressed (`-az`) and the start copy uses rsync** for a `sync:` entry whose destination folder already exists in the lease (a persistent home), when both sides have it.
+- **A second start with a persistent home sends only what changed**, for `sync:` entries and the `--claude` config pack, code and sessions: berth lists the destination in the
+  lease with one small `find`/`stat` command (no rsync needed, under a second for 20,000 files), compares size and modification time with what it is about to send, and sends only
+  the files that are missing or differ: `claude: code: 115 MB checked, 3 changed (3 files, 210 KB sent)`. Nothing is removed in the lease; a first start is the full copy; if the
+  listing cannot be had the copy is the full one; `BERTH_DELTA=off`. `berth sync` sends rsync `-az` (compressed).
 - **Big uploads go over several connections at once** (`BERTH_STREAMS=1..8`, default 4 for copies of 4 MB or more): one exec connection is capped at about 0.8 MB/s over a
   VPN and four of them carry about four times as much (measured on the real cluster: 0.79, 1.66, 3.78, 3.73 MB/s aggregate for 1, 2, 4, 8 streams). The files are split into
   groups of about the same size, each group is its own gzip tar on its own connection into the same folder; the destination is made or refused once up front; one failing
@@ -98,6 +101,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - The shell variant of the client (`contrib/bash`): it only knew the baked-in image shape and the old command surface. The Go client is the only client.
 
 ### Fixed
+- The message when a `--home` lease takes over the home from an idle one said it was "waiting out its grace period" although the old pod is deleted at once; it now says
+  `ending your idle --home lease X (no sessions) so this one can use the home`.
 - **A copy's warnings no longer break its progress line.** The lease's `tar` stderr used to be printed in the middle of `claude: config: sent 12 MB (411 KB/s)`. It is now
   written on lines of its own (the progress line is cleared first), each distinct warning once, and `time stamp ... in the future` (harmless) summarised as
   `3 files had a time stamp in the future`; on GNU tar that warning is turned off.

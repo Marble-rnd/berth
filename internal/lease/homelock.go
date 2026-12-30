@@ -84,7 +84,7 @@ func (m *Manager) AcquireHome(ctx context.Context, lease string) error {
 			if n := m.sessions(ctx, holder); n > 0 {
 				return fmt.Errorf("your --home lease %s is still in use (%d session or job); close it, or end it with: berth down %s", holder, n, holder)
 			}
-			m.logf("ending idle lease %s (no sessions, waiting out its grace period)", holder)
+			m.logf("ending your idle --home lease %s (no sessions) so this one can use the home", holder)
 			if err := m.deletePod(ctx, holder); err != nil {
 				return err
 			}

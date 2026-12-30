@@ -20,6 +20,9 @@ type Entry struct {
 	Replace []byte      // content sent in place of the file's own (Path set)
 	Size    int64       // the bytes of content: what the entry weighs when groups are balanced
 	Regular bool        // a regular file (not a folder, a symlink or an in-memory file with no size)
+	// Mod is the modification time, in seconds, that the entry carries in the archive: the source file's own (also for a file whose content is replaced), so a second
+	// copy can tell an unchanged file by size and time. 0 for a file made in memory, which has the time of its making and is always sent again.
+	Mod int64
 }
 
 // ListEntries lists what PackItems would write, in the same order and with the same exclusions.
@@ -35,9 +38,14 @@ func ListEntries(items []Item) ([]Entry, error) {
 			switch {
 			case replace != nil:
 				e.Size, e.Regular = int64(len(replace)), true
+				if d != nil {
+					if info, err := d.Info(); err == nil {
+						e.Mod = info.ModTime().Unix()
+					}
+				}
 			case d != nil && d.Type().IsRegular():
 				if info, err := d.Info(); err == nil {
-					e.Size, e.Regular = info.Size(), true
+					e.Size, e.Regular, e.Mod = info.Size(), true, info.ModTime().Unix()
 				}
 			}
 			out = append(out, e)

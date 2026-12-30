@@ -196,6 +196,10 @@ func (m *Manager) copyItems(ctx context.Context, lease, rpath string, items []ta
 	if !strings.HasSuffix(rpath, "/") {
 		rpath += "/"
 	}
+	// the destination already holds most of it (a persistent home): only what differs is sent
+	if handled, err := m.tryDelta(ctx, lease, rpath, items, prog); handled {
+		return err
+	}
 	meas, _ := tarx.MeasureItems(items)
 	compress := m.wantCompress(meas)
 	if n := m.streamsFor(meas.Bytes, meas.Files); n > 1 {

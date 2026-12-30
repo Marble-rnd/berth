@@ -14,10 +14,9 @@ import (
 	"github.com/Marble-rnd/berth/internal/tarx"
 )
 
-// RsyncHook makes rsync copy a folder when this machine and the lease both have it; nil when this machine has none. It sends only what changed and compresses
-// what it sends (-z). With existingOnly (the copy a lease starts with) it takes an entry only when the destination folder is already there, that is on a lease with
-// a persistent home that was synced before: a first copy is a tar stream, which can use several connections, and an update is rsync's job.
-func (m *Manager) RsyncHook(existingOnly bool) SyncHook {
+// RsyncHook makes rsync copy a folder for berth sync when this machine and the lease both have it; nil when this machine has none. It sends only what changed and
+// compresses what it sends (-z). (The copy a lease makes when it starts does not use it: see delta.go, which needs no rsync.)
+func (m *Manager) RsyncHook() SyncHook {
 	rs, err := exec.LookPath("rsync")
 	if err != nil {
 		return nil
@@ -27,11 +26,6 @@ func (m *Manager) RsyncHook(existingOnly bool) SyncHook {
 		return nil
 	}
 	return func(ctx context.Context, name string, e config.SyncEntry, src, dst string) (bool, error) {
-		if existingOnly {
-			if _, err := m.execSetup(ctx, name, `case $1 in "~/"*) d=$HOME/${1#"~/"} ;; *) d=$1 ;; esac; [ -d "$d" ] && echo yes`, dst); err != nil {
-				return false, nil // not there yet (or not readable): the tar copy makes it
-			}
-		}
 		if !m.LeaseHas(ctx, name, "rsync") {
 			return false, nil
 		}
