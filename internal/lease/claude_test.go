@@ -17,6 +17,7 @@ import (
 
 	"github.com/Marble-rnd/berth/internal/claude"
 	"github.com/Marble-rnd/berth/internal/config"
+	"github.com/Marble-rnd/berth/internal/tarx"
 )
 
 func shOut(t *testing.T, env []string, stdin io.Reader, script string, args ...string) (string, error) {
@@ -149,7 +150,11 @@ func TestPullScriptSendsOnlyWhatChangedSinceTheMarker(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 	var names []string
-	tr := tar.NewReader(bytes.NewReader(out))
+	plain, gerr := tarx.MaybeGunzip(bytes.NewReader(out), 0, nil) // gzip when the host has gzip, as the lease does
+	if gerr != nil {
+		t.Fatal(gerr)
+	}
+	tr := tar.NewReader(plain)
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {

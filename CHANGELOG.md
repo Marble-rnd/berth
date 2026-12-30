@@ -6,6 +6,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- **`--claude` sessions go newest first within their own cap**: `claude: {sessions: recent|all|none, sessions_max: 150MB}` and `--claude-sessions recent|all|none`. A folder
+  whose transcripts pass the cap used to be skipped whole (with a message that named the project key as its "largest part"); now the newest sessions that fit are sent
+  and the message says how many stayed on your laptop (`claude: sessions: sent the 7 newest of 41 (212 MB); 34 older ones (227 MB) stay on your laptop ...`). When not even the newest
+  fits, the three largest are named. `sessions: all` ignores the cap with a warning.
+- **Transfers are gzip compressed**, both ways (`berth cp`, `sync:`, `--claude`, the pull-back): 2 to 10 times smaller for text and source over a 1 to 5 MB/s connection.
+  The progress line shows `sent 742 MB (1.9 MB/s on the wire, 2.4x smaller)`; mostly already-compressed folders are sent as they are; `BERTH_COMPRESS=off` turns it off.
+  Downloads are decompressed under a size cap. No lease-side change is needed (the lease's `tar` reads gzip).
 - **`berth up|run IMAGE --claude`: Claude Code in a lease**, with `--claude=config` (install, login and config only, for an agent), `--claude-dir DIR` and
   `--no-claude-pullback`; `berth claude [LEASE] [-- ARGS]` opens claude in the lease's copy of the project folder, and `berth claude pull [LEASE] [--claude-dir DIR]`
   brings sessions back by hand. The lease gets the official installer's Claude Code in your version (`claude: {version: auto|latest|X.Y.Z}`), your login as a private
@@ -80,6 +87,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - The shell variant of the client (`contrib/bash`): it only knew the baked-in image shape and the old command surface. The Go client is the only client.
 
 ### Fixed
+- **A copy's warnings no longer break its progress line.** The lease's `tar` stderr used to be printed in the middle of `claude: config: sent 12 MB (411 KB/s)`. It is now
+  written on lines of its own (the progress line is cleared first), each distinct warning once, and `time stamp ... in the future` (harmless) summarised as
+  `3 files had a time stamp in the future`; on GNU tar that warning is turned off.
 - **A new lease no longer ends 30 seconds after `berth up` finishes.** The sessions berth opens to set a lease up (init steps, `sync:` and `--claude` copies, staging
   of `-e` variables, the rsync transport, the pull-back) counted as "a shell was used and closed", so a lease nobody entered within the 30 s grace after setup
   was ended instead of waiting the `idle` time (5 minutes). They are now registered as setup sessions (`berth-session` with `BERTH_SESSION_KIND=setup`, set by the

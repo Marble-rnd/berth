@@ -212,6 +212,9 @@ func MeasureItems(items []Item) (Measurement, error) {
 			}
 			m.Bytes += n
 			m.Files++
+			if isCompressed(name) {
+				m.Compressed += n
+			}
 			top, _, _ := strings.Cut(name, "/")
 			m.Top[top] += n
 			return nil

@@ -42,6 +42,7 @@ type UpOptions struct {
 	// agent). ClaudeDir is --claude-dir (default: the current directory). NoClaudePullback is --no-claude-pullback: sessions made in the lease stay there.
 	Claude           string
 	ClaudeDir        string
+	ClaudeSessions   string // --claude-sessions: recent, all or none ("" = the config's, else recent)
 	NoClaudePullback bool
 }
 

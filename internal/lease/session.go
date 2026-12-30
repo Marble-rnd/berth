@@ -207,13 +207,17 @@ func (m *Manager) refresh(ctx context.Context, lease, profile string) error {
 // upScript and downScript are POSIX sh (no [[ ]], no ${x/y/z}, no arrays): they run as `sh -c` in any image. $1 is the path on the lease: a leading ~ is the
 // home, a trailing / says "into this directory".
 const upScript = `case $1 in ""|"~") d=$HOME/ ;; "~/"*) d=$HOME/${1#"~/"} ;; *) d=$1 ;; esac; base=$2
-if [ -d "$d" ] || case $1 in */) true ;; *) false ;; esac; then mkdir -p "$d" && exec tar -xf - -C "$d" --no-same-owner
+z=; [ "$3" = z ] && z=z          # the stream is gzip (berth compresses what it sends)
+w=; tar --version 2>&1 | grep -q GNU && w=--warning=no-timestamp   # GNU tar: no warning for files whose time is ahead of this clock (busybox does not say it)
+if [ -d "$d" ] || case $1 in */) true ;; *) false ;; esac; then mkdir -p "$d" && exec tar $w -x${z}f - -C "$d" --no-same-owner
 else mkdir -p "$(dirname "$d")" || exit 1  # a destination that cannot exist is found before the upload, not after it
-t=$(mktemp -d); tar -xf - -C "$t" --no-same-owner && rm -rf "$d" && mv "$t/$base" "$d"; r=$?; rm -rf "$t"; exit $r; fi`
+t=$(mktemp -d); tar $w -x${z}f - -C "$t" --no-same-owner && rm -rf "$d" && mv "$t/$base" "$d"; r=$?; rm -rf "$t"; exit $r; fi`
 
 const downScript = `case $1 in "~") p=$HOME ;; "~/"*) p=$HOME/${1#"~/"} ;; *) p=$1 ;; esac
 [ -e "$p" ] || { echo "berth cp: $1: no such file on the lease" >&2; tar -cf - -T /dev/null; exit 3; }
-shift; p=${p%/}; exec tar -C "$(dirname "$p")" "$@" -cf - "$(basename "$p")"`
+shift; p=${p%/}
+z=; command -v gzip >/dev/null 2>&1 && z=z   # compress what is sent back (the client reads gzip and plain tar alike)
+exec tar -C "$(dirname "$p")" "$@" -c${z}f - "$(basename "$p")"`
 
 // CopyTo copies a local file or directory into a lease. The local side is packed in Go; the lease unpacks with its own tar.
 func (m *Manager) CopyTo(ctx context.Context, lease, src, rpath string, excludes []string) error {
@@ -252,17 +256,26 @@ func (m *Manager) CopyFromWith(ctx context.Context, lease, rpath, dst string, ex
 	}
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
+	wire := &tarx.CountWriter{}
 	go func() {
-		err := tarx.Unpack(pr, into)
+		// the lease sends gzip when it can; the unpacked size is capped, so a few kilobytes of gzip never fill this disk
+		r, err := tarx.MaybeGunzip(pr, maxDownloadBytes, wire)
+		if err == nil {
+			if prog != nil {
+				prog.setWire(wire)
+				r = io.TeeReader(r, prog)
+			}
+			err = tarx.Unpack(r, into)
+		}
 		io.Copy(io.Discard, pr)
 		done <- err
 	}()
-	var out io.Writer = pw
 	if prog != nil {
-		out = io.MultiWriter(pw, prog)
 		defer prog.Start()()
 	}
-	code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: lease, Container: Container, Command: AsSetup(args), Stdout: out, Stderr: m.Err})
+	warn := newCopyWarnings(m.Err, prog)
+	defer warn.Close()
+	code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: lease, Container: Container, Command: AsSetup(args), Stdout: pw, Stderr: warn})
 	pw.Close()
 	uerr := <-done
 	if err != nil {

@@ -254,7 +254,7 @@ func lintClaude(m map[string]any) []string {
 	if m == nil {
 		return nil
 	}
-	w := unknownKeys(m, "claude", "credentials", "config", "max", "version")
+	w := unknownKeys(m, "claude", "credentials", "config", "max", "sessions", "sessions_max", "version")
 	if v, ok := m["credentials"]; ok && v != nil {
 		if _, isBool := v.(bool); !isBool {
 			w = append(w, "claude: credentials must be true or false")
@@ -268,6 +268,16 @@ func lintClaude(m map[string]any) []string {
 	if mx, ok := m["max"]; ok && mx != nil {
 		if _, err := ParseSize(fmt.Sprint(mx)); err != nil {
 			w = append(w, fmt.Sprintf("claude: max: %s (the default %s applies)", err, FormatSize(DefaultClaudeMax)))
+		}
+	}
+	if v, ok := m["sessions"]; ok && v != nil {
+		if _, err := SessionsSpec(fmt.Sprint(v)); err != nil {
+			w = append(w, fmt.Sprintf("claude: %s (recent is used)", err))
+		}
+	}
+	if mx, ok := m["sessions_max"]; ok && mx != nil {
+		if _, err := ParseSize(fmt.Sprint(mx)); err != nil {
+			w = append(w, fmt.Sprintf("claude: sessions_max: %s (the default %s applies)", err, FormatSize(DefaultSessionsMax)))
 		}
 	}
 	if v, ok := m["version"]; ok && v != nil {

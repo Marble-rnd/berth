@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -39,6 +40,8 @@ type Progress struct {
 	n       atomic.Int64
 	start   time.Time
 	printed bool
+	mu      sync.Mutex        // the output: a line from the progress ticker and one from a warning never mix
+	wire    *tarx.CountWriter // the bytes that really crossed the connection, when the stream is compressed
 }
 
 // NewProgress reports to out; it knows whether out is a terminal.
@@ -58,6 +61,45 @@ func (p *Progress) Write(b []byte) (int, error) { p.n.Add(int64(len(b))); return
 
 // Bytes is what has been counted so far.
 func (p *Progress) Bytes() int64 { return p.n.Load() }
+
+// setWire says the stream is compressed and where its compressed bytes are counted.
+func (p *Progress) setWire(w *tarx.CountWriter) {
+	p.mu.Lock()
+	p.wire = w
+	p.mu.Unlock()
+}
+
+// wireLocked is the compressed byte count; the caller holds p.mu.
+func (p *Progress) wireLocked() int64 {
+	if p.wire == nil {
+		return 0
+	}
+	return p.wire.N()
+}
+
+// Logf writes a whole line to the output, after clearing the updating progress line when there is one, so a message never lands in the middle of it.
+func (p *Progress) Logf(format string, args ...any) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.TTY && p.printed {
+		fmt.Fprint(p.Out, "\r\x1b[K")
+		p.printed = false
+	}
+	fmt.Fprintf(p.Out, format+"\n", args...)
+}
+
+// ProgressLineWire is ProgressLine for a compressed stream: n bytes of content went over the connection as wire bytes. It reads
+// "sent 742 MB (1.9 MB/s on the wire, 2.4x smaller)"; when compression gained nothing it is the plain line.
+func ProgressLineWire(n, wire int64, d time.Duration) string {
+	if wire <= 0 || wire*100 >= n*95 {
+		return ProgressLine(n, d)
+	}
+	ratio := fmt.Sprintf("%.1fx smaller", float64(n)/float64(wire))
+	if d >= time.Second {
+		return fmt.Sprintf("sent %s (%s/s on the wire, %s)", config.FormatSize(n), config.FormatSize(int64(float64(wire)/d.Seconds())), ratio)
+	}
+	return fmt.Sprintf("sent %s (%s)", config.FormatSize(n), ratio)
+}
 
 // ProgressLine is "sent 742 MB (5 MB/s)".
 func ProgressLine(n int64, d time.Duration) string {
@@ -93,8 +135,10 @@ func (p *Progress) Start() (stop func()) {
 					continue
 				}
 				if d := p.Now().Sub(p.start); d >= p.After {
-					fmt.Fprintf(p.Out, "\r\x1b[K%s%s", p.Prefix, ProgressLine(p.Bytes(), d))
+					p.mu.Lock()
+					fmt.Fprintf(p.Out, "\r\x1b[K%s%s", p.Prefix, ProgressLineWire(p.Bytes(), p.wireLocked(), d))
 					p.printed = true
+					p.mu.Unlock()
 				}
 			}
 		}
@@ -106,11 +150,14 @@ func (p *Progress) Start() (stop func()) {
 		if p.Quiet {
 			return
 		}
+		p.mu.Lock()
+		defer p.mu.Unlock()
 		if p.printed {
 			fmt.Fprint(p.Out, "\r\x1b[K")
+			p.printed = false
 		}
 		if d >= p.After {
-			fmt.Fprintf(p.Out, "%s%s in %s\n", p.Prefix, ProgressLine(p.Bytes(), d), d.Round(time.Second))
+			fmt.Fprintf(p.Out, "%s%s in %s\n", p.Prefix, ProgressLineWire(p.Bytes(), p.wireLocked(), d), d.Round(time.Second))
 		}
 	}
 }
@@ -145,35 +192,43 @@ func (m *Manager) CopyToWith(ctx context.Context, lease, src, rpath string, o Co
 			rpath += "/"
 		}
 	}
-	pr, pw := io.Pipe()
-	var w io.Writer = pw
+	compress := m.wantCompress(measureCopy(src, o))
 	if o.Progress != nil {
-		w = io.MultiWriter(pw, o.Progress)
 		stop := o.Progress.Start()
 		defer stop()
 	}
-	go func() {
-		if o.Contents && o.Files != nil {
-			pw.CloseWithError(tarx.PackItems(w, []tarx.Item{{Src: src, Files: o.Files, Exclude: o.Excludes}}))
-		} else if o.Contents {
-			pw.CloseWithError(tarx.PackContents(w, src, o.Excludes))
-		} else {
-			pw.CloseWithError(tarx.Pack(w, src, o.Excludes))
+	warn := newCopyWarnings(m.Err, o.Progress)
+	defer warn.Close()
+	pr := packStream(compress, o.Progress, func(w io.Writer) error {
+		switch {
+		case o.Contents && o.Files != nil:
+			return tarx.PackItems(w, []tarx.Item{{Src: src, Files: o.Files, Exclude: o.Excludes}})
+		case o.Contents:
+			return tarx.PackContents(w, src, o.Excludes)
 		}
-	}()
+		return tarx.Pack(w, src, o.Excludes)
+	})
 	code, err := m.KC.Exec(ctx, kube.ExecOptions{
 		Namespace: m.NS, Pod: lease, Container: Container,
-		Command: AsSetup([]string{sessionBin, "sh", "-c", upScript, "_", rpath, filepath.Base(filepath.Clean(src))}),
-		Stdin:   pr, Stderr: m.Err,
+		Command: AsSetup([]string{sessionBin, "sh", "-c", upScript, "_", rpath, filepath.Base(filepath.Clean(src)), zflag(compress)}),
+		Stdin:   pr, Stderr: warn,
 	})
 	pr.Close()
 	if err != nil {
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("copy failed (exit %d)", code)
+		return copyFailed(code, compress)
 	}
 	return nil
+}
+
+// copyFailed is the error of a lease-side copy that exited with a code; when the stream was compressed it says how to rule that out.
+func copyFailed(code int, compressed bool) error {
+	if compressed {
+		return fmt.Errorf("copy failed (exit %d; if the lease's tar cannot read gzip, try BERTH_COMPRESS=off)", code)
+	}
+	return fmt.Errorf("copy failed (exit %d)", code)
 }
 
 // LeaseHas reports whether a command is on the lease's PATH as a session sees it.

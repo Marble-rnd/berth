@@ -103,10 +103,25 @@ come back.
 ```yaml
 claude:
   credentials: true      # copy ~/.claude/.credentials.json (mode 0600); false: log in inside the lease. A CLAUDE_CODE_OAUTH_TOKEN under env: is used instead
-  max: 300MB             # cap for the config pack, the code and the sessions, each
+  max: 300MB             # cap for the config pack and the code, each
+  sessions: recent       # recent (the newest sessions that fit under sessions_max) | all (send everything, ignoring the cap) | none. Flag: --claude-sessions
+  sessions_max: 150MB    # cap for the sessions in recent mode: transcripts are big
   version: auto          # auto (the claude on your machine) | latest | stable | 2.1.358
   config: [settings.json, CLAUDE.md, skills, agents, commands, rules, keybindings.json, "statusline*.sh", plugins]   # names under ~/.claude; the default list
 ```
+
+## Transfers: compression and warnings
+
+Everything berth sends to a lease or fetches from one as a tar stream (`berth cp`, `sync:` copies, the `--claude` pack, code and sessions, the sessions coming back)
+is **gzip compressed** at level 1: the connection to a lease carries 1 to 5 MB/s, text, JSON and source shrink 2 to 10 times, and compressing is far faster than that
+(over 50 MB/s). The progress line shows both numbers: `sent 742 MB (1.9 MB/s on the wire, 2.4x smaller)`. A copy that is mostly already compressed (more than 80% of its
+bytes in `.zip`, `.png`, `.mp4`, `.gz`, `.jar`, ...) is sent as it is. `BERTH_COMPRESS=off` turns compression off for a debugging session. The lease needs nothing
+for this (its `tar` reads gzip); a download decompresses with a cap, so a small stream can never become a huge one on your disk. The `max:` caps count the
+uncompressed size.
+
+A warning from the lease's `tar` never lands in the middle of the progress line: it is printed on a line of its own, once, with a count at the end. A file whose time
+is ahead of the lease's clock (`time stamp ... is 6813 s in the future`) is harmless; on a lease with GNU tar berth turns that warning off, and a busybox tar does not
+print it. Real errors are always shown.
 
 ## `init`
 

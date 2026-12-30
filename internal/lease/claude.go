@@ -32,6 +32,7 @@ const AnnoClaude = "berth/claude"
 // claudePlan is everything --claude needs, worked out before the lease is created so that a bad folder stops `berth up` before it creates anything.
 type claudePlan struct {
 	Mode       string // "full" or "config"
+	Sessions   string // "recent", "all" or "none": which of the folder's sessions are sent (full only)
 	LocalDir   string // the project folder on the laptop (full only)
 	LeaseDir   string // its place in the lease (full only)
 	LocalHome  string
@@ -79,7 +80,18 @@ func (m *Manager) planClaude(o UpOptions, d *config.Delegation) (*claudePlan, er
 	if o.Claude != "full" && o.Claude != "config" {
 		return nil, fmt.Errorf("--claude takes full (the default) or config, not %q", o.Claude)
 	}
-	p := &claudePlan{Mode: o.Claude, LocalHome: m.homeDir(), LeaseHome: config.LeaseHome, Pullback: o.Claude == "full" && !o.NoClaudePullback, Cfg: d.Claude}
+	sessions := o.ClaudeSessions
+	if sessions == "" {
+		sessions = d.Claude.Sessions
+	}
+	sessMode, serr := config.SessionsSpec(sessions)
+	if serr != nil {
+		if o.ClaudeSessions != "" {
+			return nil, fmt.Errorf("--claude-sessions: %v", serr)
+		}
+		m.logf("claude: %v; using recent", serr)
+	}
+	p := &claudePlan{Mode: o.Claude, Sessions: sessMode, LocalHome: m.homeDir(), LeaseHome: config.LeaseHome, Pullback: o.Claude == "full" && !o.NoClaudePullback, Cfg: d.Claude}
 	if p.LocalHome == "" {
 		return nil, fmt.Errorf("--claude: cannot find your home directory")
 	}
@@ -181,25 +193,26 @@ func (m *Manager) putFile(ctx context.Context, lease, leasePath string, data []b
 
 // copyItems unpacks the items into the directory rpath of the lease ("~/.claude/"): a merge, like a sync with contents. prog may be nil.
 func (m *Manager) copyItems(ctx context.Context, lease, rpath string, items []tarx.Item, prog *Progress) error {
-	pr, pw := io.Pipe()
-	var w io.Writer = pw
-	if prog != nil {
-		w = io.MultiWriter(pw, prog)
-		stop := prog.Start()
-		defer stop()
-	}
 	if !strings.HasSuffix(rpath, "/") {
 		rpath += "/"
 	}
-	go func() { pw.CloseWithError(tarx.PackItems(w, items)) }()
+	meas, _ := tarx.MeasureItems(items)
+	compress := m.wantCompress(meas)
+	if prog != nil {
+		stop := prog.Start()
+		defer stop()
+	}
+	warn := newCopyWarnings(m.Err, prog)
+	defer warn.Close()
+	pr := packStream(compress, prog, func(w io.Writer) error { return tarx.PackItems(w, items) })
 	code, err := m.KC.Exec(ctx, kube.ExecOptions{Namespace: m.NS, Pod: lease, Container: Container,
-		Command: AsSetup([]string{sessionBin, "sh", "-c", upScript, "_", rpath, "x"}), Stdin: pr, Stderr: m.Err})
+		Command: AsSetup([]string{sessionBin, "sh", "-c", upScript, "_", rpath, "x", zflag(compress)}), Stdin: pr, Stderr: warn})
 	pr.Close()
 	if err != nil {
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("copy failed (exit %d)", code)
+		return copyFailed(code, compress)
 	}
 	return nil
 }
@@ -344,44 +357,6 @@ func (m *Manager) claudeJSONFile(ctx context.Context, lease string, p *claudePla
 	return m.putFile(ctx, lease, "~/.claude.json", out, true)
 }
 
-// claudeSessions copies the transcripts of the project folder under the key of its place in the lease. It returns the number of sessions and the bytes,
-// and ok when something was copied.
-func (m *Manager) claudeSessions(ctx context.Context, lease string, p *claudePlan, quiet bool) (n int, size int64, ok bool) {
-	src := filepath.Join(p.ClaudeHome, "projects", claude.ProjectKey(p.LocalDir))
-	if st, err := os.Stat(src); err != nil || !st.IsDir() {
-		return 0, 0, false
-	}
-	items := []tarx.Item{{Name: claude.ProjectKey(p.LeaseDir), Src: src}}
-	meas, err := tarx.MeasureItems(items)
-	if err != nil {
-		m.logf("claude: sessions: %v; not copied", err)
-		return 0, 0, false
-	}
-	limit, _ := p.Cfg.MaxBytes()
-	if limit == 0 {
-		limit = config.DefaultClaudeMax
-	}
-	if meas.Bytes > limit {
-		m.logf("%s", strings.Replace(capMessage("the sessions of this folder", meas.Bytes, limit, meas.Top), "sync: ", "claude: ", 1))
-		return 0, 0, false
-	}
-	ents, _ := os.ReadDir(src)
-	for _, e := range ents {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".jsonl") {
-			n++
-		}
-	}
-	if n == 0 && meas.Files == 0 {
-		return 0, 0, false
-	}
-	prog := NewProgress(m.Err, "claude: sessions: ", quiet)
-	if err := m.copyItems(ctx, lease, "~/.claude/projects/", items, prog); err != nil {
-		m.logf("claude: sessions: %v", err)
-		return 0, 0, false
-	}
-	return n, meas.Bytes, true
-}
-
 // codeExcludes are what a folder that is not a git repository leaves behind: it has no .gitignore to say what is not code.
 var codeExcludes = []string{"node_modules", ".DS_Store"}
 
@@ -493,7 +468,8 @@ empty() { dd if=/dev/zero bs=1024 count=1 2>/dev/null; }  # two zero blocks: a v
 cd "$d" || exit 1
 l=$(mktemp) || exit 1
 find . -type f -newer "$m" > "$l"
-if [ -s "$l" ]; then tar -cf - -T "$l"; else empty; fi
+z=; command -v gzip >/dev/null 2>&1 && z=z
+if [ -s "$l" ]; then tar -c${z}f - -T "$l"; else empty; fi
 r=$?; rm -f "$l"; exit $r`
 
 // leaseMarker reads the lease's marker and checks it strictly. It says which folder of the lease is the project, nothing more. ok is false when the lease was
@@ -617,7 +593,12 @@ func (m *Manager) pullInto(ctx context.Context, lease string, st claude.State) e
 	}
 	done := make(chan unpacked, 1)
 	go func() {
-		sk, err := tarx.UnpackLimited(pr, tmp, tarx.Limits{MaxFile: pullMaxFile, MaxTotal: pullMaxTotal, Allow: claude.ValidSessionPath})
+		// the lease sends gzip when it can; what is read is capped AFTER decompression, a little above the largest total the file sizes may add up to
+		r, err := tarx.MaybeGunzip(pr, pullMaxTotal+pullMaxTotal/4+(64<<20), nil)
+		var sk []string
+		if err == nil {
+			sk, err = tarx.UnpackLimited(r, tmp, tarx.Limits{MaxFile: pullMaxFile, MaxTotal: pullMaxTotal, Allow: claude.ValidSessionPath})
+		}
 		io.Copy(io.Discard, pr) // let the lease finish writing whatever is left
 		done <- unpacked{sk, err}
 	}()

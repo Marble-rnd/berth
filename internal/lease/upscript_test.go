@@ -277,7 +277,11 @@ func TestDownloadScript(t *testing.T) {
 		listing := func(args ...string) (string, string, int) {
 			so, se, code := r.run(t, root, home, nil, downScript, args...)
 			tl := exec.Command("tar", "-tf", "-")
-			tl.Stdin = strings.NewReader(so)
+			plain, gerr := tarx.MaybeGunzip(strings.NewReader(so), 0, nil) // the script sends gzip when the shell's image has gzip, plain tar otherwise
+			if gerr != nil {
+				t.Fatal(gerr)
+			}
+			tl.Stdin = plain
 			names, _ := tl.Output()
 			return string(names), se, code
 		}

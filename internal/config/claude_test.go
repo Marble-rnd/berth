@@ -82,3 +82,34 @@ claude:
 		}
 	}
 }
+
+func TestSessionsSettings(t *testing.T) {
+	for in, want := range map[string]string{"": "recent", "recent": "recent", "ALL": "all", " none ": "none"} {
+		if got, err := SessionsSpec(in); err != nil || got != want {
+			t.Errorf("SessionsSpec(%q) = %q, %v", in, got, err)
+		}
+	}
+	if got, err := SessionsSpec("some"); err == nil || got != "recent" {
+		t.Errorf("an unknown mode is an error and recent: %q %v", got, err)
+	}
+	if n, err := (ClaudeConfig{}).SessionsMaxBytes(); err != nil || n != 150<<20 {
+		t.Errorf("default sessions cap: %d %v", n, err)
+	}
+	if n, err := (ClaudeConfig{SessionsMax: "2GB"}).SessionsMaxBytes(); err != nil || n != 2<<30 {
+		t.Errorf("sessions_max 2GB: %d %v", n, err)
+	}
+	if _, err := (ClaudeConfig{SessionsMax: "lots"}).SessionsMaxBytes(); err == nil {
+		t.Error("a bad size must be an error")
+	}
+}
+
+func TestLintClaudeSessions(t *testing.T) {
+	w := lintClaude(map[string]any{"sessions": "some", "sessions_max": "lots", "max": "300MB"})
+	joined := strings.Join(w, "\n")
+	if !strings.Contains(joined, "not recent, all or none") || !strings.Contains(joined, "sessions_max") || len(w) != 2 {
+		t.Errorf("warnings: %q", w)
+	}
+	if w := lintClaude(map[string]any{"sessions": "all", "sessions_max": "200MB"}); len(w) != 0 {
+		t.Errorf("a valid setting warns: %q", w)
+	}
+}

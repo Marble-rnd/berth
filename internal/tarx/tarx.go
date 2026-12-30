@@ -207,6 +207,8 @@ type Measurement struct {
 	Bytes int64
 	Files int
 	Top   map[string]int64
+	// Compressed is how many of Bytes are in files that are already compressed (.zip, .png, .mp4 ...): see Compressible.
+	Compressed int64
 }
 
 // Measure walks src with the same exclusion rules as PackContents and adds up what would be sent.
@@ -243,6 +245,9 @@ func Measure(src string, patterns []string) (Measurement, error) {
 		}
 		m.Bytes += info.Size()
 		m.Files++
+		if isCompressed(rel) {
+			m.Compressed += info.Size()
+		}
 		top, _, _ := strings.Cut(rel, "/")
 		m.Top[top] += info.Size()
 		return nil

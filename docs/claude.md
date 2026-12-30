@@ -49,6 +49,12 @@ equals sign: `--claude config` is the flag `--claude` followed by the argument `
    absolute path with every character that is not a letter or a digit replaced by `-`: `/home/you/work/vinny5` is `-home-you-work-vinny5`, and the lease's copy
    `/home/runner/work/vinny5` is `-home-runner-work-vinny5`. That rename is why a plain copy of `~/.claude/projects` would not work.
    (Claude Code also shortens very long keys and adds a hash; berth does not handle that form.)
+   **Transcripts are big, so by default berth sends the newest sessions that fit under their own cap** (`sessions: recent`, `sessions_max: 150MB`, smaller than the pack
+   cap): sessions are taken newest first (by the time the transcript was last written), a session being its `<id>.jsonl` and its `<id>/` folder, and it stops at the first
+   one that does not fit, so what goes is the recent stretch and never a newer session skipped for an older small one. It says what it did in plain words, for example
+   `claude: sessions: sent the 7 newest of 41 (212 MB); 34 older ones (227 MB) stay on your laptop; raise claude: {sessions_max: ...} or send them all with --claude-sessions all`.
+   When not even the newest fits it sends none, and names the three largest (size, id and date). `sessions: all` (or `--claude-sessions all`) sends everything and ignores
+   the cap with a warning; `sessions: none` (or `--claude-sessions none`) sends no sessions. `memory/` always goes along and counts in the cap.
 
 The start prints one line when it is done, like `claude: config 12 MB, 4 sessions (3 MB), code 38 MB -> work/vinny5`.
 
@@ -93,7 +99,9 @@ rules above give the same result in either order.
 ```yaml
 claude:
   credentials: true      # copy ~/.claude/.credentials.json (0600); false: log in inside the lease
-  max: 300MB             # cap for the config pack, the code and the sessions, each
+  max: 300MB             # cap for the config pack and the code, each
+  sessions: recent       # recent (the newest that fit under sessions_max) | all (ignore the cap) | none. Flag: --claude-sessions
+  sessions_max: 150MB    # cap for the sessions in recent mode
   version: auto          # auto | latest | stable | 2.1.358
   config: [settings.json, CLAUDE.md, skills, agents, commands, rules, keybindings.json, "statusline*.sh", plugins]   # the default list
 ```

@@ -18,6 +18,11 @@ type ClaudeConfig struct {
 	Config []string `json:"config,omitempty"`
 	// Max caps the config pack ("300MB"); over it the pack is skipped with a message that names its largest parts.
 	Max string `json:"max,omitempty"`
+	// Sessions says which of the folder's sessions go along with --claude: recent (default: the newest ones that fit under SessionsMax), all (everything,
+	// whatever the size) or none.
+	Sessions string `json:"sessions,omitempty"`
+	// SessionsMax caps the sessions sent in recent mode ("150MB"): transcripts are big, so it is smaller than Max.
+	SessionsMax string `json:"sessions_max,omitempty"`
 	// Version is the Claude Code version installed in the lease: auto (default: the version of the claude on your laptop), latest, or X.Y.Z.
 	Version string `json:"version,omitempty"`
 }
@@ -31,6 +36,34 @@ func (c ClaudeConfig) MaxBytes() (int64, error) {
 		return DefaultClaudeMax, nil
 	}
 	return ParseSize(c.Max)
+}
+
+// DefaultSessionsMax is the cap of the sessions copied in recent mode when `claude: {sessions_max:}` is not set.
+const DefaultSessionsMax int64 = 150 << 20
+
+// SessionModes are the values of `claude: {sessions:}` and --claude-sessions.
+var SessionModes = []string{"recent", "all", "none"}
+
+// SessionsSpec is the sessions mode with its default (recent); an unknown value is an error.
+func SessionsSpec(v string) (string, error) {
+	v = strings.ToLower(strings.TrimSpace(v))
+	if v == "" {
+		return "recent", nil
+	}
+	for _, m := range SessionModes {
+		if v == m {
+			return v, nil
+		}
+	}
+	return "recent", fmt.Errorf("sessions %q is not recent, all or none", v)
+}
+
+// SessionsMaxBytes is the cap for recent mode in bytes.
+func (c ClaudeConfig) SessionsMaxBytes() (int64, error) {
+	if strings.TrimSpace(c.SessionsMax) == "" {
+		return DefaultSessionsMax, nil
+	}
+	return ParseSize(c.SessionsMax)
 }
 
 var claudeVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._-]+)?$`)

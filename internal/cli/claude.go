@@ -16,6 +16,7 @@ func claudeFlags(c *cobra.Command, o *lease.UpOptions) {
 	c.Flags().StringVar(&o.Claude, "claude", "", "install Claude Code in the lease, log it in, copy your Claude config; with no value also the current folder's code and its sessions (--claude=config: only install, login and config, for an agent)")
 	c.Flags().Lookup("claude").NoOptDefVal = "full"
 	c.Flags().StringVar(&o.ClaudeDir, "claude-dir", "", "the project folder for --claude (default: the current directory)")
+	c.Flags().StringVar(&o.ClaudeSessions, "claude-sessions", "", "with --claude: which of the folder's sessions to send: recent (default: the newest that fit under claude: {sessions_max}), all, or none")
 	c.Flags().BoolVar(&o.NoClaudePullback, "no-claude-pullback", false, "with --claude: leave the sessions made in the lease there (default: they come back to your machine when your last shell closes)")
 }
 
