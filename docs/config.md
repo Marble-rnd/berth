@@ -9,7 +9,7 @@ aws:
   region: us-east-2             # sets AWS_REGION and AWS_DEFAULT_REGION in the lease
   tiers: [4cores, 16cores]      # which tiers get AWS credentials (default: all); source: none turns them off
 kube:
-  eks:                          # kubeconfig for these clusters is prepared in the lease (needs AWS credentials)
+  eks:                          # kubeconfig for these clusters is made on your machine and put in the lease (kubectl and eks-auth are added to it)
     - { name: staging, region: us-east-2 }
 env:                            # the name is an allow-list entry
   - { name: GITHUB_TOKEN }
@@ -27,7 +27,7 @@ shell: zsh                      # the login shell berth exec opens: bash, zsh or
 ## Sending it again: `berth refresh` and `berth sync`
 
 A running lease keeps what it started with. `berth refresh [LEASE]` sends again what your config delegates: your AWS session (it is also kept fresh while a
-shell is open) and your delegated files (the lease sees the new content within about a minute). `--only aws` or `--only files` sends one of them.
+shell is open) and your delegated files (the lease sees the new content within about a minute). `--only aws`, `--only files` or `--only kube` sends one of them.
 Environment variables cannot be sent again: a process's environment is fixed when it starts, so `--only env` says so, and the answer is a new lease.
 **Which account the lease acts as.** The AWS session is read again from the profile the lease uses, not from the shell you run `refresh` in: logging in to another
 profile (`aws sso login --profile dev`) does not change what a lease running as `workers` receives. `berth up` prints the profile with its AWS account and role
@@ -49,6 +49,35 @@ The credentials themselves are **not** chosen here: pass `berth up --aws-profile
 `name` is an allow-list entry. Its value comes from your shell when it is set at `berth up` (`from: auto` or `shell`), else from a secret stored with
 `berth secret create NAME` (`from: auto` or `secret`). `modes` (`ephemeral`, `home`) and `tiers` narrow where it is delivered. If neither has a
 value you get a warning and the lease starts without it. Names that berth manages (`PATH`, `HOME`, `USER`, `AWS_*`, `BERTH_*`, ...) are refused.
+
+## `kube`
+
+```yaml
+kube:
+  eks:
+    - { name: staging, region: us-east-2 }     # region defaults to us-east-2
+    - { name: prod,    region: eu-west-1 }
+```
+
+A lease gets a kubeconfig for each cluster named here, so `kubectl` works in it. It is made **on your machine**, not in the lease: berth asks EKS for the
+cluster's address and certificate authority (`DescribeCluster`, with the AWS session the lease receives), writes a kubeconfig with one context per cluster
+(named like the cluster; the first one is current) and puts it at `/run/berth/gen/kube-config`, which is the lease's `KUBECONFIG`. The login step of that
+kubeconfig is `aws-iam-authenticator` from the toolbox tool `eks-auth`: it signs a short-lived token with the lease's own AWS credentials each time `kubectl`
+needs one. No token and no credential is written into the file, and nothing in the lease needs the `aws` CLI.
+
+- **Tools.** `kubectl` and `eks-auth` are added to the lease when your config names clusters (a line says so: `tools: kubectl, eks-auth added (kube.eks in your
+  config needs them)`). If your class may not use them, `--tools none` is given, the cluster has no toolbox, or the lease has no AWS session, kube is skipped
+  with a one-line reason and the lease starts anyway.
+- **The account decides.** The lookup runs as the profile the lease runs as. A cluster that belongs to another AWS account is "not found": the message
+  names the account and the profile and says what to do (`berth up --aws-profile PROFILE`, or `berth refresh --aws-profile PROFILE` for a running lease).
+  `berth info` shows the account of the credentials a lease would get.
+- **One line per cluster**, and one failure never fails the start: `kube: staging ok (https://...; context staging)`, or the reason (not found in this account,
+  `eks:DescribeCluster` denied, EKS did not answer within 10 s).
+- **A cluster you add later** reaches a running lease with `berth refresh` (or `berth refresh --only kube`): the kubeconfig is made again from your config. A
+  cluster you remove leaves it. The lease must have started with the tools (`berth refresh` says so when it did not).
+- **First start.** The lookups run in parallel and add about a second (up to 10 s per cluster when EKS is slow).
+- You may see `kube: delegation needs aws and yq in the image; skipped` in a lease's startup log: that is the older step inside the lease, which a bare
+  image cannot run. It is expected and harmless: berth makes the kubeconfig itself.
 
 ## `files`
 

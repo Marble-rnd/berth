@@ -210,13 +210,14 @@ func (a *app) refresh() *cobra.Command {
 	var only, awsProfile string
 	c := &cobra.Command{
 		Use: "refresh [flags] [LEASE]", Short: "send a running lease your AWS session and delegated files again", Args: cobra.MaximumNArgs(1),
-		Long: "Send a running lease what your config delegates, again: your AWS session (it is also kept fresh while a shell is open) and your delegated files.\n" +
+		Long: "Send a running lease what your config delegates, again: your AWS session (it is also kept fresh while a shell is open), your delegated files and the\n" +
+			"kubeconfig of the clusters under kube.eks in your config (a cluster you added is picked up here).\n" +
 			"The AWS session is read again from the profile the lease uses (berth info and the line printed at start say which, and which account it is). " +
 			"With --aws-profile NAME the lease is switched to that profile and stays on it.\n" +
 			"Environment variables are fixed when a lease starts, so they cannot be sent again. With no LEASE, the only running lease.",
-		Example: "  berth refresh\n  berth refresh --only aws\n  berth refresh test1 --aws-profile dev",
+		Example: "  berth refresh\n  berth refresh --only aws\n  berth refresh --only kube\n  berth refresh test1 --aws-profile dev",
 	}
-	c.Flags().StringVar(&only, "only", "", "send only one thing: "+strings.Join([]string{lease.RefreshAWS, lease.RefreshEnv, lease.RefreshFiles}, ", "))
+	c.Flags().StringVar(&only, "only", "", "send only one thing: "+strings.Join([]string{lease.RefreshAWS, lease.RefreshEnv, lease.RefreshFiles, lease.RefreshKube}, ", "))
 	c.Flags().StringVar(&awsProfile, "aws-profile", "", "switch the lease to this AWS profile (it must be logged in: aws sso login --profile NAME)")
 	c.RunE = func(cmd *cobra.Command, args []string) error {
 		return a.run(func(ctx context.Context, m *lease.Manager) error {

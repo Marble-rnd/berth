@@ -85,7 +85,7 @@ overlay:
   image: ""                  # empty: ghcr.io/marble-rnd/berth-tools:<appVersion>, the one released with this chart
   mode: volume
 
-# The toolbox: tools a lease can have (git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim, htop, gh, kubectl), mounted into the lease from the berth-toolbox image
+# The toolbox: tools a lease can have (git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim, htop, gh, kubectl, eks-auth), mounted into the lease from the berth-toolbox image
 # (docs/toolbox.md): `berth up IMAGE --tools ...`. They run on any image, glibc or musl, so the base images can stay bare (debian, alpine). Which tools a class
 # may ask for, and which it gets by default, is `policy.defaults.tools` and `policy.classes.NAME.tools` ({allowed: [...], default: [...]}; the default
 # set is git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim, htop). Needs the overlay in volume mode. Off by default: leases then have what their image has.

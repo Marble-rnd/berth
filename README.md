@@ -56,7 +56,7 @@ $ berth down work
 - **Ephemeral by default.** `--home` gives you a persistent home (one at a time); the work directory and Docker's storage are always local and
   ephemeral. `berth exec LEASE` (a shell) prints what survives and what does not.
 - **One binary, no dependencies.** Linux and macOS, Intel and Apple Silicon. It talks to the Kubernetes API itself and reads AWS credentials with
-  the AWS SDK: no `kubectl`, `aws`, `jq`, `yq` or `tar` needed (`rsync` only for `berth rsync`).
+  the AWS SDK: no `kubectl`, `aws`, `jq`, `yq` or `tar` needed (`rsync` only for `berth rsync`). Kubeconfigs for EKS (`kube: eks:` in your config) are made on your machine and need only the `eks-auth` tool in the lease.
 
 ## How it works
 
@@ -116,7 +116,7 @@ berth speaks Docker's and Compose's words. A *lease* is the pod you work in; an 
 | `berth image ls [--all] [--wide]` (`berth images`) · `image inspect NAME` | the images you may start: default tier, vetted tiers, platforms |
 | `berth tier ls [--all] [--wide]` · `tier inspect NAME` | the tiers: platform, CPU and memory per lease, where they run |
 | `berth info` | your class, whether sudo is allowed, when a lease ends, which AWS credentials a lease would get (no values) |
-| `berth refresh [LEASE] [--only aws\|env\|files]` | send a running lease your AWS session and delegated files again (environment variables are fixed when a lease starts) |
+| `berth refresh [LEASE] [--only aws\|env\|files\|kube] [--aws-profile NAME]` | send a running lease your AWS session, delegated files and the kubeconfig of your `kube.eks` clusters again; `--aws-profile` switches the lease to another profile (environment variables are fixed when a lease starts) |
 | `berth config show\|edit\|check\|FILE` | what your leases receive: AWS, env, files |
 | `berth secret create\|ls\|rm NAME` | stored secrets, delivered as env variables named in the config |
 | `berth admin policy show\|check\|apply FILE` | the admin policy |

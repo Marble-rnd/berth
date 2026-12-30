@@ -7,6 +7,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **`eks-auth`** in the toolbox (aws-iam-authenticator 0.7.25, static): the token helper that logs `kubectl` in to EKS with the lease's own AWS session. Off by
+  default; a lease gets it, with `kubectl`, when the config names clusters under `kube: eks:`.
+- `berth refresh --only kube`: the kubeconfig of your `kube.eks` clusters is made again from your config, so a cluster added later reaches a running lease.
+  A plain `berth refresh` does it too, and `berth refresh --aws-profile NAME` makes it again for the new profile (the lookup depends on the account).
+- `berth info` has a `Kube:` line (the clusters, and whether a lease gets them). `berth config check` warns about a `kube.eks` entry with a bad name, a
+  repeated name or a bad region.
 - The line printed at start and by `berth refresh` and `berth info` names the AWS account and role of the credentials a lease receives
   (`aws: delivering profile dev (--aws-profile), account 261743656858, role Developer, expires ...`). It asks AWS (STS) who the credentials belong to and says
   nothing if that fails.
@@ -122,6 +128,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - The shell variant of the client (`contrib/bash`): it only knew the baked-in image shape and the old command surface. The Go client is the only client.
 
 ### Fixed
+
+- **`kube: eks:` works on bare images.** It was made inside the lease with the `aws` CLI, which no lease has, so it was skipped (`kube: delegation needs aws and
+  yq in the image; skipped`) and never refreshed. berth now asks EKS from your machine (`DescribeCluster`, with the lease's AWS session), writes the kubeconfig
+  with `eks-auth` as the login step and puts it in the lease at start and on refresh. One line per cluster says what happened; a cluster that is not in the
+  lease's AWS account is named as such, with the way out. No token or credential is ever written into the kubeconfig.
 
 - A lease's AWS credentials Secret lost its owner (the pod) when an open shell refreshed it every five minutes: the Secret, holding a live AWS session, stayed
   behind after the lease ended. The refresh now updates the Secret in place. `berth up` and `berth down` also remove the credentials, files and environment

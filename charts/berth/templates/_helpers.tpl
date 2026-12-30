@@ -217,7 +217,7 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 
 {{/* berth.toolNames: the tools the toolbox image holds (keep in step with config.Tools; a Go test compares them). */}}
 {{- define "berth.toolNames" -}}
-{{- list "bash" "curl" "git" "gh" "htop" "jq" "kubectl" "micro" "nano" "nvm" "rsync" "ssh" "uv" "vim" "yq" "zsh" | sortAlpha | toJson -}}
+{{- list "bash" "curl" "eks-auth" "git" "gh" "htop" "jq" "kubectl" "micro" "nano" "nvm" "rsync" "ssh" "uv" "vim" "yq" "zsh" | sortAlpha | toJson -}}
 {{- end -}}
 
 {{/* berth.toolboxImage: the berth-toolbox image when tools are on, "" when they are off. Tools are image volumes mounted into an overlay lease, so

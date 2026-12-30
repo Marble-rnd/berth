@@ -155,6 +155,9 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// clusters named under kube.eks in the config need kubectl and the token helper: they are added (with a note), never refused
+	var kubeOn bool
+	tools, toolNotes, kubeOn = kubeAddTools(pr, d, o.Tools, !o.NoAWS && d.AWSApplies(o.Tier), tools, toolNotes)
 	shell, err := m.leaseShell(pr, o, d, tools)
 	if err != nil {
 		return "", err
@@ -252,6 +255,8 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 	}
 
 	// --- AWS credentials
+	var awsDoc []byte
+	awsProfile := ""
 	if !o.NoAWS && d.AWSApplies(o.Tier) {
 		res, err := awscred.Resolve(ctx, awscred.Options{
 			FlagProfile: o.AWSProfile, AllowStatic: o.AllowStatic, Getenv: m.Getenv,
@@ -267,6 +272,7 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 				return "", fmt.Errorf("credentials secret: %w", err)
 			}
 			params.HasCreds, params.AWSProfile = true, res.Profile
+			awsDoc, awsProfile = res.JSON, res.Profile
 			exp := "unknown"
 			if res.Expires != nil {
 				exp = res.Expires.Format(time.RFC3339)
@@ -377,6 +383,15 @@ func (m *Manager) up(ctx context.Context, o UpOptions) (string, error) {
 		m.claudeAtStart(ctx, o.Name, cplan, d, mode, o.Tier)
 	}
 	ph.add("copying", m.now().Sub(copyStart))
+	if kubeOn {
+		kubeStart := m.now()
+		if awsDoc == nil {
+			m.logf("kube: skipped: this lease got no AWS session")
+		} else {
+			m.DeliverKube(ctx, o.Name, awsDoc, awsProfile, kubeEntries(d), false)
+		}
+		ph.add("kube config", m.now().Sub(kubeStart))
+	}
 	for _, w := range initWarns {
 		m.logf("%s", w)
 	}

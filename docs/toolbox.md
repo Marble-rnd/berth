@@ -33,8 +33,9 @@ $ berth exec work uv python install 3.12
 | `vim` | vim 9.1 | with its runtime files (syntax, indent, file types); `vi`, `view` and `ex` are the same program |
 | `htop` | htop 3.4 | an interactive process viewer. It lists the processes **of your lease** only (a lease has its own process view); its CPU and memory bars show the whole node, not your lease's limit. Settings are kept in `~/.config/htop` |
 | `gh`, `kubectl` | gh 2.108, kubectl 1.38 | static Go programs, off by default |
+| `eks-auth` | aws-iam-authenticator 0.7 | logs `kubectl` in to EKS clusters with the lease's own AWS session (it signs the token; nothing needs the `aws` CLI). Off by default; a lease gets it, with `kubectl`, when your config has `kube: eks:` (see [config](config.md#kube)) |
 
-Not in the toolbox yet: the `aws` CLI (AWS CLI v2 ships only a glibc build: a lease on a musl image could not run it).
+Not in the toolbox: the `aws` CLI (AWS CLI v2 ships only a glibc build: a lease on a musl image could not run it).
 
 **On by default:** git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim, htop. The policy changes that per class (below).
 
@@ -42,7 +43,7 @@ Not in the toolbox yet: the `aws` CLI (AWS CLI v2 ships only a glibc build: a le
 
 A lease image can be glibc (Debian, Ubuntu) or musl (Alpine), and a tool must run on both without using the image's own libraries. Three kinds of tool:
 
-- **static programs**: `jq`, `yq`, `uv`, `gh`, `kubectl`, `micro` (Go and Rust releases linked statically) and the shell scripts (`nvm`). They run anywhere.
+- **static programs**: `jq`, `yq`, `uv`, `gh`, `kubectl`, `eks-auth`, `micro` (Go and Rust releases linked statically) and the shell scripts (`nvm`). They run anywhere.
 - **programs that need libraries** (`git`, `curl`, `ssh`, `rsync`, `bash`, `zsh`, `nano`, `vim`, `htop`): the **Alpine (musl) build, copied out with every library it links and the musl loader, and made
   relocatable** (`toolbox/scripts/bundle.sh`). Each ELF file gets `patchelf --set-interpreter /opt/berth-tools/<tool>/lib/ld-musl-<arch>.so.1` and an `$ORIGIN`
   rpath, so it runs under *its own* loader and libraries, on a glibc kernel userland as well as a musl one. The loader's path is fixed because the pod mounts
@@ -138,7 +139,7 @@ Only a login shell is changed: `berth exec LEASE CMD` runs `CMD` as you typed it
 overlay: {image: ghcr.io/marble-rnd/berth-tools:0.2.0, mode: volume}
 toolbox: {image: ghcr.io/marble-rnd/berth-toolbox:0.2.0}     # the chart writes both from values
 defaults:
-  tools: {allowed: [git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim, htop, gh, kubectl], default: [git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim, htop]}
+  tools: {allowed: [git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim, htop, gh, kubectl, eks-auth], default: [git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim, htop]}
 classes:
   agent:
     tools: {allowed: [git, curl, jq], default: [git]}        # a class's list replaces the one in defaults, each of the two separately

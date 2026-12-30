@@ -58,6 +58,7 @@ func TestEverySessionCallSiteIsClassified(t *testing.T) {
 		"putFile":        "claude: login and config files",
 		"copyItems":      "claude: config pack, sessions, code",
 		"leaseMarker":    "claude: the marker read",
+		"kubePutCommand": "the kubeconfig of kube.eks pushed into the lease (kube.go; the command goes through AsSetup)",
 		"pullInto":       "claude: pull-back of transcripts",
 		"rsh":            "berth rsync's transport (internal/cli)",
 		"remoteTree":     "delta copies: the listing of what the destination holds",

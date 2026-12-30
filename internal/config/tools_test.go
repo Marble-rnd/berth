@@ -203,7 +203,7 @@ func TestToolVersionsMatchTheToolbox(t *testing.T) {
 		"git": apk("GIT_APK"), "curl": apk("CURL_APK"), "ssh": apk("OPENSSH_APK"), "rsync": apk("RSYNC_APK"),
 		"bash": apk("BASH_APK"), "zsh": apk("ZSH_APK"), "nano": apk("NANO_APK"), "vim": apk("VIM_APK"), "htop": apk("HTOP_APK"), "micro": plain("MICRO_VERSION"),
 		"jq": plain("JQ_VERSION"), "yq": plain("YQ_VERSION"), "nvm": plain("NVM_VERSION"), "uv": plain("UV_VERSION"),
-		"gh": plain("GH_VERSION"), "kubectl": plain("KUBECTL_VERSION"),
+		"gh": plain("GH_VERSION"), "kubectl": plain("KUBECTL_VERSION"), "eks-auth": plain("EKSAUTH_VERSION"),
 	}
 	for _, tool := range Tools {
 		if want[tool.Name] == "" {

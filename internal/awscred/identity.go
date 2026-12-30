@@ -3,6 +3,7 @@ package awscred
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"regexp"
 	"strings"
 	"time"
@@ -57,6 +58,15 @@ func Identify(ctx context.Context, docJSON []byte) Identity {
 		return Identity{}
 	}
 	return Identity{Account: account, Role: RoleFromARN(arn)}
+}
+
+// CredentialsFromDoc reads the credential_process document berth sends to a lease back into credentials, for calls berth makes with the lease's own session.
+func CredentialsFromDoc(docJSON []byte) (aws.Credentials, error) {
+	var d processDoc
+	if err := json.Unmarshal(docJSON, &d); err != nil || d.AccessKeyID == "" {
+		return aws.Credentials{}, errors.New("this lease has no usable AWS credentials")
+	}
+	return aws.Credentials{AccessKeyID: d.AccessKeyID, SecretAccessKey: d.SecretAccessKey, SessionToken: d.SessionToken}, nil
 }
 
 var ssoRole = regexp.MustCompile(`^AWSReservedSSO_(.+)_[0-9a-f]{16}$`)

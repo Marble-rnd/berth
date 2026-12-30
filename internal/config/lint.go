@@ -13,6 +13,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/Marble-rnd/berth/internal/claude"
+	"github.com/Marble-rnd/berth/internal/eks"
 )
 
 var varName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -120,11 +121,24 @@ func LintDelegation(raw []byte) []string {
 
 	kube := asMap(top["kube"])
 	w = append(w, unknownKeys(kube, "kube", "eks")...)
+	eksSeen := map[string]bool{}
 	for _, e := range asList(kube["eks"]) {
 		m := asMap(e)
 		w = append(w, unknownKeys(m, "kube.eks", "name", "region")...)
-		if m["name"] == nil {
+		name, _ := m["name"].(string)
+		switch {
+		case m["name"] == nil || name == "":
 			w = append(w, "a kube.eks entry has no name (ignored)")
+		case !eks.ValidName(name):
+			w = append(w, fmt.Sprintf("kube.eks: '%s' is not an EKS cluster name (letters, digits, hyphens and underscores; ignored)", name))
+		case eksSeen[name]:
+			w = append(w, fmt.Sprintf("kube.eks: '%s' is listed twice (the first entry is used)", name))
+		}
+		if name != "" {
+			eksSeen[name] = true
+		}
+		if r, _ := m["region"].(string); r != "" && !eks.ValidRegion(r) {
+			w = append(w, fmt.Sprintf("kube.eks: %s: '%s' is not an AWS region name like us-east-2 (the entry is ignored)", name, r))
 		}
 	}
 

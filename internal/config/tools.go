@@ -36,6 +36,7 @@ var Tools = []ToolDef{
 	{Name: "htop", Description: "htop, an interactive process viewer (it shows the processes of your lease)", Version: "3.4.1"},
 	{Name: "gh", Description: "GitHub CLI", Version: "2.108.0"},
 	{Name: "kubectl", Description: "kubectl", Version: "1.38.0"},
+	{Name: "eks-auth", Description: "token helper for EKS clusters (aws-iam-authenticator): makes kubectl log in with the lease's AWS session", Version: "0.7.25"},
 }
 
 // DefaultTools are on in a lease that does not ask for others, unless the policy changes it (tools.default).

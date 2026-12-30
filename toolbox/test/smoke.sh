@@ -76,6 +76,11 @@ b: 2' | yq '{\"b\": .b}'"
   check "uv version"         "uv 0"          "$ENVSETUP uv --version"
   check "gh"                 "gh version"    "$ENVSETUP gh --version"
   check "kubectl"            "Client Version" "$ENVSETUP kubectl version --client"
+  check "eks-auth version"   "0.7.25"        "$ENVSETUP aws-iam-authenticator version"
+  # signing is offline: the token needs no network, only credentials (static keys here)
+  check "eks-auth token (env keys)" "k8s-aws-v1." "$ENVSETUP AWS_ACCESS_KEY_ID=AKIAFAKEFAKEFAKE AWS_SECRET_ACCESS_KEY=fakefakefakefakefakefakefakefakefake AWS_SESSION_TOKEN=t aws-iam-authenticator token -i smoke --region us-east-2 | grep -o 'k8s-aws-v1[.]' | head -1"
+  # a lease has its credentials as a credential_process in a generated config: the exec block of berth's kubeconfig relies on exactly this
+  check "eks-auth token (lease-style credential_process)" "ExecCredential k8s-aws-v1." "$ENVSETUP printf '{\"Version\":1,\"AccessKeyId\":\"AKIAPROC\",\"SecretAccessKey\":\"fakefakefakefakefakefakefakefake\",\"SessionToken\":\"t\",\"Expiration\":\"2031-01-01T00:00:00Z\"}' > /tmp/h/creds.json && printf '[default]\\ncredential_process = cat /tmp/h/creds.json\\n' > /tmp/h/aws-config && out=\$(AWS_CONFIG_FILE=/tmp/h/aws-config AWS_PROFILE=default AWS_EC2_METADATA_DISABLED=true aws-iam-authenticator token -i smoke --region eu-west-1) && { echo \$out | grep -o ExecCredential | head -1; echo \$out | grep -o 'k8s-aws-v1[.]' | head -1; } | tr '\\n' ' '"
   check "nvm launcher"       "0.42"          "$ENVSETUP nvm --version"
   check "bash version"       "5.2"           "$ENVSETUP bash --version | head -1"
   check "bash script"        "42"            "$ENVSETUP bash -c 'echo \$((6*7))'"

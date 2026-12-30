@@ -25,13 +25,15 @@ set -euo pipefail
   get "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${UVARCH}-unknown-linux-musl.tar.gz" "$(pin UV_SHA256)" uv.tgz
   get "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${ARCH_GO}.tar.gz" "$(pin GH_SHA256)" gh.tgz
   get "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${ARCH_GO}/kubectl" "$(pin KUBECTL_SHA256)" kubectl
+  get "https://github.com/kubernetes-sigs/aws-iam-authenticator/releases/download/v${EKSAUTH_VERSION}/aws-iam-authenticator_${EKSAUTH_VERSION}_linux_${ARCH_GO}" "$(pin EKSAUTH_SHA256)" eks-auth
   get "https://github.com/nvm-sh/nvm/archive/refs/tags/${NVM_VERSION}.tar.gz" "${NVM_SHA256}" nvm.tgz
   case "$TARGETARCH" in amd64) MICRO_ASSET=linux64-static ;; arm64) MICRO_ASSET=linux-arm64 ;; esac
   get "https://github.com/zyedidia/micro/releases/download/v${MICRO_VERSION}/micro-${MICRO_VERSION}-${MICRO_ASSET}.tar.gz" "$(pin MICRO_SHA256)" micro.tgz
-  mkdir -p /out/jq/bin /out/yq/bin /out/uv/bin /out/gh/bin /out/kubectl/bin /out/nvm/share /out/micro/bin /out/micro/share/licenses
+  mkdir -p /out/jq/bin /out/yq/bin /out/uv/bin /out/gh/bin /out/kubectl/bin /out/eks-auth/bin /out/nvm/share /out/micro/bin /out/micro/share/licenses
   install -m0755 jq /out/jq/bin/jq
   install -m0755 yq /out/yq/bin/yq
   install -m0755 kubectl /out/kubectl/bin/kubectl
+  install -m0755 eks-auth /out/eks-auth/bin/aws-iam-authenticator
   tar xzf uv.tgz && install -m0755 "uv-${UVARCH}-unknown-linux-musl/uv" "uv-${UVARCH}-unknown-linux-musl/uvx" /out/uv/bin/
   tar xzf gh.tgz && install -m0755 "gh_${GH_VERSION}_linux_${ARCH_GO}/bin/gh" /out/gh/bin/gh
   tar xzf micro.tgz && m="micro-${MICRO_VERSION}" && install -m0755 "$m/micro" /out/micro/bin/micro && install -m0644 "$m/LICENSE" "$m/LICENSE-THIRD-PARTY" /out/micro/share/licenses/
@@ -85,6 +87,6 @@ COPY licenses /tools/licenses
 
 FROM scratch
 LABEL org.opencontainers.image.source="https://github.com/Marble-rnd/berth" \
-      org.opencontainers.image.description="berth-toolbox: git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim, htop, gh and kubectl, mounted into a lease on request" \
+      org.opencontainers.image.description="berth-toolbox: git, curl, ssh, rsync, jq, yq, nvm, uv, bash, zsh, micro, nano, vim, htop, gh, kubectl and eks-auth, mounted into a lease on request" \
       org.opencontainers.image.licenses="Apache-2.0 AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-or-later AND Vim AND MIT AND BSD-2-Clause AND BSD-3-Clause AND ISC AND curl"
 COPY --from=assemble /tools /tools

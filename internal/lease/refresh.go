@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -17,6 +18,7 @@ const (
 	RefreshAWS   = "aws"
 	RefreshEnv   = "env"
 	RefreshFiles = "files"
+	RefreshKube  = "kube"
 )
 
 // Refresh sends a running lease what your config delegates, again: your AWS session (the profile the lease started with is read anew) and your
@@ -40,9 +42,9 @@ func (m *Manager) RefreshWith(ctx context.Context, lease string, o RefreshOption
 		return fmt.Errorf("--aws-profile goes with the AWS session: use it without --only, or with --only aws")
 	}
 	switch only {
-	case "", RefreshAWS, RefreshEnv, RefreshFiles:
+	case "", RefreshAWS, RefreshEnv, RefreshFiles, RefreshKube:
 	default:
-		return fmt.Errorf("--only takes aws, env or files, not %q", only)
+		return fmt.Errorf("--only takes aws, env, files or kube, not %q", only)
 	}
 	pod, err := m.KC.CS.CoreV1().Pods(m.NS).Get(ctx, lease, metav1.GetOptions{})
 	if err != nil {
@@ -55,8 +57,19 @@ func (m *Manager) RefreshWith(ctx context.Context, lease string, o RefreshOption
 		return fmt.Errorf("environment variables are fixed when a lease starts, so they cannot be re-sent: start a new lease (berth down %s; berth up ...)", lease)
 	}
 	var problems []string
+	var awsDoc []byte
+	awsProfile := m.leaseAWSProfile(ctx, pod)
 	if only == "" || only == RefreshAWS {
-		if err := m.refreshAWS(ctx, lease, m.leaseAWSProfile(ctx, pod), o.AWSProfile, only == RefreshAWS || o.AWSProfile != ""); err != nil {
+		doc, prof, err := m.refreshAWS(ctx, lease, awsProfile, o.AWSProfile, only == RefreshAWS || o.AWSProfile != "")
+		if err != nil {
+			problems = append(problems, err.Error())
+		} else if doc != nil {
+			awsDoc, awsProfile = doc, prof
+		}
+	}
+	// the kubeconfig depends on the AWS account: a switch of profile makes it again too
+	if only == "" || only == RefreshKube || (only == RefreshAWS && o.AWSProfile != "") {
+		if err := m.refreshKube(ctx, pod, lease, awsDoc, awsProfile, only == RefreshKube); err != nil {
 			problems = append(problems, err.Error())
 		}
 	}
@@ -80,16 +93,17 @@ func (m *Manager) RefreshWith(ctx context.Context, lease string, o RefreshOption
 	return nil
 }
 
-// refreshAWS re-sends the AWS session. A lease that has none is skipped quietly, unless the person asked for exactly this (asked). With override, the
-// lease is switched to that profile; the Secret records it, so later refreshes (and an open shell's five-minute refresh) use it.
-func (m *Manager) refreshAWS(ctx context.Context, lease, profile, override string, asked bool) error {
+// refreshAWS re-sends the AWS session and returns the document it sent with its profile (the kubeconfig is made from them). A lease that has none is
+// skipped quietly (nil document), unless the person asked for exactly this (asked). With override, the lease is switched to that profile; the Secret
+// records it, so later refreshes (and an open shell's five-minute refresh) use it.
+func (m *Manager) refreshAWS(ctx context.Context, lease, profile, override string, asked bool) ([]byte, string, error) {
 	if _, err := m.KC.CS.CoreV1().Secrets(m.NS).Get(ctx, "creds-"+lease, metav1.GetOptions{}); apierrors.IsNotFound(err) {
 		if asked {
-			return fmt.Errorf("aws: this lease has no delegated AWS session (a lease that started without one cannot get one later)")
+			return nil, "", fmt.Errorf("aws: this lease has no delegated AWS session (a lease that started without one cannot get one later)")
 		}
-		return nil
+		return nil, "", nil
 	} else if err != nil {
-		return err
+		return nil, "", err
 	}
 	var (
 		b    []byte
@@ -100,19 +114,48 @@ func (m *Manager) refreshAWS(ctx context.Context, lease, profile, override strin
 	if override != "" {
 		res, err := resolveCreds(ctx, awscred.Options{FlagProfile: override, Getenv: m.Getenv, Say: func(s string) { m.logf("aws: %s", s) }})
 		if err != nil {
-			return fmt.Errorf("aws: %w", err)
+			return nil, "", fmt.Errorf("aws: %w", err)
 		}
 		b, exp, use, verb = res.JSON, res.Expires, res.Profile, "switched to"
 	} else {
 		var err error
 		if b, exp, err = refreshCreds(ctx, profile); err != nil {
-			return fmt.Errorf("aws: %w", err)
+			return nil, "", fmt.Errorf("aws: %w", err)
 		}
 	}
 	if err := m.putCreds(ctx, lease, b, use); err != nil {
-		return err
+		return nil, "", err
 	}
 	m.logf("%s", refreshedMsg(verb, use, awscred.Identify(ctx, b), exp))
+	return b, use, nil
+}
+
+// refreshKube makes the kubeconfig of the clusters in the config again and puts it in the lease. awsDoc is the credential document just sent (nil when
+// only the kubeconfig was asked for: then the lease's profile is read once more, in memory, and the lease's own credentials are not touched).
+func (m *Manager) refreshKube(ctx context.Context, pod *corev1.Pod, lease string, awsDoc []byte, profile string, asked bool) error {
+	d, _, err := m.Delegation(ctx)
+	if err != nil {
+		return err
+	}
+	entries := kubeEntries(d)
+	if len(entries) == 0 {
+		if asked {
+			return fmt.Errorf("kube: your config has no kube.eks entries (berth config edit)")
+		}
+		return nil
+	}
+	if !leaseHasTools(pod, kubeTools...) {
+		m.logf("kube: this lease has no %s tools, which a lease gets when it starts (berth up lists them): start a new lease to use the clusters of your config", strings.Join(kubeTools, " and "))
+		return nil
+	}
+	if awsDoc == nil {
+		var err error
+		if awsDoc, _, err = refreshCreds(ctx, profile); err != nil {
+			m.logf("kube: not made: the AWS session of this lease could not be read (%v)", err)
+			return nil
+		}
+	}
+	m.DeliverKube(ctx, lease, awsDoc, profile, entries, true)
 	return nil
 }
 
