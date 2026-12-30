@@ -49,17 +49,19 @@ func TestAsSetupKeepsTheCommandAndSetsTheKind(t *testing.T) {
 // and a setup one must go through AsSetup.
 func TestEverySessionCallSiteIsClassified(t *testing.T) {
 	setup := map[string]string{
-		"leaseExec":    "init steps (internal/lease/init.go)",
-		"stageEnv":     "variables staged for exec -e",
-		"CopyFromWith": "berth cp / sync / claude copies out of a lease",
-		"CopyToWith":   "berth cp / sync copies into a lease",
-		"LeaseHas":     "probe: is rsync (or another command) in the lease",
-		"MkdirAll":     "sync destination folders",
-		"putFile":      "claude: login and config files",
-		"copyItems":    "claude: config pack, sessions, code",
-		"leaseMarker":  "claude: the marker read",
-		"pullInto":     "claude: pull-back of transcripts",
-		"rsh":          "berth rsync's transport (internal/cli)",
+		"leaseExec":      "init steps (internal/lease/init.go)",
+		"stageEnv":       "variables staged for exec -e",
+		"CopyFromWith":   "berth cp / sync / claude copies out of a lease",
+		"CopyToWith":     "berth cp / sync copies into a lease",
+		"LeaseHas":       "probe: is rsync (or another command) in the lease",
+		"MkdirAll":       "sync destination folders",
+		"putFile":        "claude: login and config files",
+		"copyItems":      "claude: config pack, sessions, code",
+		"leaseMarker":    "claude: the marker read",
+		"pullInto":       "claude: pull-back of transcripts",
+		"rsh":            "berth rsync's transport (internal/cli)",
+		"execSetup":      "parallel copies: where to unpack, the commit and the abort (every call goes through AsSetup)",
+		"uploadParallel": "parallel copies: one extract per stream, each through AsSetup",
 	}
 	user := map[string]string{
 		"Exec":           "a person's command (berth exec CMD, berth run)",

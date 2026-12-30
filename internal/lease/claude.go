@@ -198,6 +198,13 @@ func (m *Manager) copyItems(ctx context.Context, lease, rpath string, items []ta
 	}
 	meas, _ := tarx.MeasureItems(items)
 	compress := m.wantCompress(meas)
+	if n := m.streamsFor(meas.Bytes, meas.Files); n > 1 {
+		if entries, err := tarx.ListEntries(items); err == nil {
+			if groups := tarx.Group(entries, n); len(groups) > 1 {
+				return m.uploadParallel(ctx, lease, rpath, "x", groups, compress, prog)
+			}
+		}
+	}
 	if prog != nil {
 		stop := prog.Start()
 		defer stop()

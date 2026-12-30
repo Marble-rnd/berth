@@ -40,8 +40,9 @@ type Progress struct {
 	n       atomic.Int64
 	start   time.Time
 	printed bool
-	mu      sync.Mutex        // the output: a line from the progress ticker and one from a warning never mix
-	wire    *tarx.CountWriter // the bytes that really crossed the connection, when the stream is compressed
+	mu      sync.Mutex          // the output: a line from the progress ticker and one from a warning never mix
+	wires   []*tarx.CountWriter // the bytes that really crossed the connections, when the streams are compressed (one per stream)
+	streams int                 // how many connections the copy uses; more than one is said in the line
 }
 
 // NewProgress reports to out; it knows whether out is a terminal.
@@ -62,19 +63,32 @@ func (p *Progress) Write(b []byte) (int, error) { p.n.Add(int64(len(b))); return
 // Bytes is what has been counted so far.
 func (p *Progress) Bytes() int64 { return p.n.Load() }
 
-// setWire says the stream is compressed and where its compressed bytes are counted.
+// setWire says a stream is compressed and where its compressed bytes are counted; each stream of a split copy adds its own.
 func (p *Progress) setWire(w *tarx.CountWriter) {
 	p.mu.Lock()
-	p.wire = w
+	p.wires = append(p.wires, w)
+	p.mu.Unlock()
+}
+
+// setStreams says the copy runs on n connections at once.
+func (p *Progress) setStreams(n int) {
+	p.mu.Lock()
+	p.streams = n
 	p.mu.Unlock()
 }
 
 // wireLocked is the compressed byte count; the caller holds p.mu.
 func (p *Progress) wireLocked() int64 {
-	if p.wire == nil {
-		return 0
+	var n int64
+	for _, w := range p.wires {
+		n += w.N()
 	}
-	return p.wire.N()
+	return n
+}
+
+// text is the progress line: the aggregate of every stream. The caller holds p.mu.
+func (p *Progress) text(d time.Duration) string {
+	return ProgressText(p.Bytes(), p.wireLocked(), d, p.streams)
 }
 
 // Logf writes a whole line to the output, after clearing the updating progress line when there is one, so a message never lands in the middle of it.
@@ -90,15 +104,31 @@ func (p *Progress) Logf(format string, args ...any) {
 
 // ProgressLineWire is ProgressLine for a compressed stream: n bytes of content went over the connection as wire bytes. It reads
 // "sent 742 MB (1.9 MB/s on the wire, 2.4x smaller)"; when compression gained nothing it is the plain line.
-func ProgressLineWire(n, wire int64, d time.Duration) string {
-	if wire <= 0 || wire*100 >= n*95 {
-		return ProgressLine(n, d)
+func ProgressLineWire(n, wire int64, d time.Duration) string { return ProgressText(n, wire, d, 1) }
+
+// ProgressText is the whole progress line of a copy that runs on streams connections (1: one): the content sent, the speed on the wire, how much smaller
+// compression made it, and how many connections carried it, for example "sent 742 MB (4.1 MB/s on the wire, 2.4x smaller, 4 streams)". wire is 0 for a copy
+// that is not compressed.
+func ProgressText(n, wire int64, d time.Duration, streams int) string {
+	var notes []string
+	compressed := wire > 0 && wire*100 < n*95
+	switch {
+	case compressed && d >= time.Second:
+		notes = append(notes, fmt.Sprintf("%s/s on the wire", config.FormatSize(int64(float64(wire)/d.Seconds()))))
+	case !compressed && d >= time.Second:
+		notes = append(notes, fmt.Sprintf("%s/s", config.FormatSize(int64(float64(n)/d.Seconds()))))
 	}
-	ratio := fmt.Sprintf("%.1fx smaller", float64(n)/float64(wire))
-	if d >= time.Second {
-		return fmt.Sprintf("sent %s (%s/s on the wire, %s)", config.FormatSize(n), config.FormatSize(int64(float64(wire)/d.Seconds())), ratio)
+	if compressed {
+		notes = append(notes, fmt.Sprintf("%.1fx smaller", float64(n)/float64(wire)))
 	}
-	return fmt.Sprintf("sent %s (%s)", config.FormatSize(n), ratio)
+	if streams > 1 {
+		notes = append(notes, fmt.Sprintf("%d streams", streams))
+	}
+	line := "sent " + config.FormatSize(n)
+	if len(notes) > 0 {
+		line += " (" + strings.Join(notes, ", ") + ")"
+	}
+	return line
 }
 
 // ProgressLine is "sent 742 MB (5 MB/s)".
@@ -136,7 +166,7 @@ func (p *Progress) Start() (stop func()) {
 				}
 				if d := p.Now().Sub(p.start); d >= p.After {
 					p.mu.Lock()
-					fmt.Fprintf(p.Out, "\r\x1b[K%s%s", p.Prefix, ProgressLineWire(p.Bytes(), p.wireLocked(), d))
+					fmt.Fprintf(p.Out, "\r\x1b[K%s%s", p.Prefix, p.text(d))
 					p.printed = true
 					p.mu.Unlock()
 				}
@@ -157,7 +187,7 @@ func (p *Progress) Start() (stop func()) {
 			p.printed = false
 		}
 		if d >= p.After {
-			fmt.Fprintf(p.Out, "%s%s in %s\n", p.Prefix, ProgressLineWire(p.Bytes(), p.wireLocked(), d), d.Round(time.Second))
+			fmt.Fprintf(p.Out, "%s%s in %s\n", p.Prefix, p.text(d), d.Round(time.Second))
 		}
 	}
 }
@@ -192,7 +222,27 @@ func (m *Manager) CopyToWith(ctx context.Context, lease, src, rpath string, o Co
 			rpath += "/"
 		}
 	}
-	compress := m.wantCompress(measureCopy(src, o))
+	meas := measureCopy(src, o)
+	compress := m.wantCompress(meas)
+	// a big folder goes over several connections at once (see parallel.go); a file, a small folder or BERTH_STREAMS=1 is the one stream there always was
+	if st, err := os.Stat(src); err == nil && st.IsDir() {
+		if n := m.streamsFor(meas.Bytes, meas.Files); n > 1 {
+			var item tarx.Item
+			switch {
+			case o.Contents && o.Files != nil:
+				item = tarx.Item{Src: src, Files: o.Files, Exclude: o.Excludes}
+			case o.Contents:
+				item = tarx.Item{Src: src, Exclude: o.Excludes}
+			default:
+				item = tarx.Item{Name: filepath.Base(src), Src: src, Exclude: o.Excludes}
+			}
+			if entries, err := tarx.ListEntries([]tarx.Item{item}); err == nil {
+				if groups := tarx.Group(entries, n); len(groups) > 1 {
+					return m.uploadParallel(ctx, lease, rpath, filepath.Base(filepath.Clean(src)), groups, compress, o.Progress)
+				}
+			}
+		}
+	}
 	if o.Progress != nil {
 		stop := o.Progress.Start()
 		defer stop()

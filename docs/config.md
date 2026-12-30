@@ -119,6 +119,15 @@ bytes in `.zip`, `.png`, `.mp4`, `.gz`, `.jar`, ...) is sent as it is. `BERTH_CO
 for this (its `tar` reads gzip); a download decompresses with a cap, so a small stream can never become a huge one on your disk. The `max:` caps count the
 uncompressed size.
 
+**Big copies go over several connections at once.** One exec connection to a lease is capped at about 0.8 MB/s over a VPN (a window of 128 KB over a 165 ms round
+trip), whatever the line speed, and connections add up: measured on the real cluster, 1 stream 0.79 MB/s, 2 streams 1.66, 4 streams 3.78, 8 streams 3.73 aggregate.
+So a copy of 4 MB or more (a folder: `berth cp`, a `sync:` copy, the `--claude` pack, code and sessions) is split into up to **4 groups of files of about the same size**
+and each group travels as its own gzip tar on its own connection, all unpacking into the same folder. `BERTH_STREAMS=1..8` sets the number (1 is the single stream there
+always was). Smaller copies use one stream, never more streams than files are used, and a single huge file cannot be split, so it gets a stream of its own. The
+destination is made (or refused) once, before any byte is sent, and the progress line adds up all the streams: `sent 742 MB (3.8 MB/s on the wire, 2.4x smaller, 4 streams)`.
+If one stream fails, the others are stopped and the copy fails with that error: a copy never reports success with a part missing. Every stream is a setup session.
+Uploads are split this way; downloads (`berth cp` from a lease, the sessions coming back) still use one stream.
+
 A warning from the lease's `tar` never lands in the middle of the progress line: it is printed on a line of its own, once, with a count at the end. A file whose time
 is ahead of the lease's clock (`time stamp ... is 6813 s in the future`) is harmless; on a lease with GNU tar berth turns that warning off, and a busybox tar does not
 print it. Real errors are always shown.

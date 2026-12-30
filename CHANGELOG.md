@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- **Big uploads go over several connections at once** (`BERTH_STREAMS=1..8`, default 4 for copies of 4 MB or more): one exec connection is capped at about 0.8 MB/s over a
+  VPN and four of them carry about four times as much (measured on the real cluster: 0.79, 1.66, 3.78, 3.73 MB/s aggregate for 1, 2, 4, 8 streams). The files are split into
+  groups of about the same size, each group is its own gzip tar on its own connection into the same folder; the destination is made or refused once up front; one failing
+  stream fails the copy. Applies to `berth cp`, `sync:` copies, and the `--claude` config pack, code and sessions. Downloads still use one stream.
 - **`--claude` sessions go newest first within their own cap**: `claude: {sessions: recent|all|none, sessions_max: 150MB}` and `--claude-sessions recent|all|none`. A folder
   whose transcripts pass the cap used to be skipped whole (with a message that named the project key as its "largest part"); now the newest sessions that fit are sent
   and the message says how many stayed on your laptop (`claude: sessions: sent the 7 newest of 41 (212 MB); 34 older ones (227 MB) stay on your laptop ...`). When not even the newest
