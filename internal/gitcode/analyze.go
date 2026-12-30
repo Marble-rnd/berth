@@ -28,6 +28,7 @@ type Repo struct {
 	Base    string // full sha of the newest commit of HEAD's history that the remote has (as far as the remote-tracking branches know)
 	BaseRef string // the remote-tracking branch that vouches for Base, for messages: origin/main
 	Ahead   int    // commits between Base and HEAD (the person's unpushed commits)
+	Shallow bool   // the laptop's clone is shallow (the base is still a real commit of the remote; a bundle of the unpushed commits may not be possible)
 }
 
 // Git runs git in dir with arguments (never a shell) and returns stdout. Prompts are off and the index is not locked, so looking never changes anything.
@@ -67,9 +68,6 @@ func Analyze(ctx context.Context, dir string) (*Repo, error) {
 	if top != dir {
 		return nil, skipf("the folder is inside the repository %s, not its top level: run berth from the top level", top)
 	}
-	if shallow, _ := gitLine(ctx, top, "rev-parse", "--is-shallow-repository"); shallow == "true" {
-		return nil, skipf("this is a shallow clone")
-	}
 	if _, err := os.Stat(filepath.Join(top, ".gitmodules")); err == nil {
 		return nil, skipf("the repository has submodules")
 	}
@@ -77,6 +75,7 @@ func Analyze(ctx context.Context, dir string) (*Repo, error) {
 		return nil, skipf("the repository uses Git LFS")
 	}
 	r := &Repo{Top: top}
+	r.Shallow = func() bool { v, _ := gitLine(ctx, top, "rev-parse", "--is-shallow-repository"); return v == "true" }()
 	if r.Head, err = gitLine(ctx, top, "rev-parse", "--verify", "-q", "HEAD^{commit}"); err != nil || r.Head == "" {
 		return nil, skipf("the repository has no commits yet")
 	}

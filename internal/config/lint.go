@@ -254,7 +254,7 @@ func lintClaude(m map[string]any) []string {
 	if m == nil {
 		return nil
 	}
-	w := unknownKeys(m, "claude", "credentials", "config", "max", "sessions", "sessions_max", "version", "code", "git_depth")
+	w := unknownKeys(m, "claude", "credentials", "config", "max", "sessions", "sessions_max", "version", "code", "git_depth", "code_paths")
 	if v, ok := m["credentials"]; ok && v != nil {
 		if _, isBool := v.(bool); !isBool {
 			w = append(w, "claude: credentials must be true or false")
@@ -283,6 +283,11 @@ func lintClaude(m map[string]any) []string {
 	if v, ok := m["code"]; ok && v != nil {
 		if _, err := CodeEngine(fmt.Sprint(v)); err != nil {
 			w = append(w, fmt.Sprintf("claude: %s (auto is used)", err))
+		}
+	}
+	for _, cp := range strList(m["code_paths"]) {
+		if why := CheckCodePath(cp); why != "" {
+			w = append(w, fmt.Sprintf("claude: code_paths: %q %s (left out)", cp, why))
 		}
 	}
 	if v, ok := m["git_depth"]; ok && v != nil {

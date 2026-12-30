@@ -29,6 +29,9 @@ type ClaudeConfig struct {
 	// GitDepth, when above zero, makes the lease's clone shallow (git clone --depth N) instead of a partial clone with the full history and the blobs fetched on
 	// demand.
 	GitDepth int `json:"git_depth,omitempty"`
+	// CodePaths limits the git engine to part of a big repository: only these folders and files are checked out in the lease (git sparse-checkout) and only your
+	// changes inside them are sent. Paths are relative to the repository's top level, slash separated; a folder needs no trailing slash.
+	CodePaths []string `json:"code_paths,omitempty"`
 	// Version is the Claude Code version installed in the lease: auto (default: the version of the claude on your laptop), latest, or X.Y.Z.
 	Version string `json:"version,omitempty"`
 }
@@ -70,6 +73,27 @@ func (c ClaudeConfig) SessionsMaxBytes() (int64, error) {
 		return DefaultSessionsMax, nil
 	}
 	return ParseSize(c.SessionsMax)
+}
+
+// CheckCodePath reports why a code_paths entry cannot be used ("" when it can): it must be a relative path inside the repository.
+func CheckCodePath(p string) string {
+	switch {
+	case strings.TrimSpace(p) == "":
+		return "is empty"
+	case strings.HasPrefix(p, "/") || strings.HasPrefix(p, "~"):
+		return "must be relative to the repository's top level"
+	case strings.ContainsAny(p, "\x00\n\\*?[]!#"):
+		return "has a character that is special in a pattern (use a plain path)"
+	}
+	for _, seg := range strings.Split(strings.Trim(p, "/"), "/") {
+		if seg == ".." || seg == "." || seg == "" {
+			return "must not contain . or .. or empty parts"
+		}
+	}
+	if strings.Trim(p, "/") == ".git" || strings.HasPrefix(strings.Trim(p, "/"), ".git/") {
+		return "must not name .git"
+	}
+	return ""
 }
 
 // CodeModes are the values of `claude: {code:}` and --claude-code.

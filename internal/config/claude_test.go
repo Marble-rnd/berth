@@ -113,3 +113,16 @@ func TestLintClaudeSessions(t *testing.T) {
 		t.Errorf("a valid setting warns: %q", w)
 	}
 }
+
+func TestCheckCodePath(t *testing.T) {
+	for _, ok := range []string{"apps/api", "libs/shared/", "package.json", "a/b/c.txt", "my folder/x"} {
+		if why := CheckCodePath(ok); why != "" {
+			t.Errorf("%q should be fine: %s", ok, why)
+		}
+	}
+	for _, bad := range []string{"", "  ", "/abs", "~/x", "../up", "a/../b", "./a", "a//b", ".git", ".git/hooks", "a*b", "a\nb", "dir[1]", "#c", "!x", "a\\b"} {
+		if CheckCodePath(bad) == "" {
+			t.Errorf("%q must be refused", bad)
+		}
+	}
+}

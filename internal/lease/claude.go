@@ -568,6 +568,51 @@ func (m *Manager) pullTarget(pod *corev1.Pod, dirOverride string) (st claude.Sta
 	return claude.State{Version: 1, Namespace: m.NS, Lease: pod.Name, PodUID: string(pod.UID), Mode: "full", LocalDir: abs, LeaseDir: path.Join(work, filepath.Base(abs)), Pullback: true, ClaudeHome: claudeHome}, "", true
 }
 
+// ClaudePush runs the code step of --claude again in a running lease started with --claude: after you changed things on your laptop, only the new changes are
+// sent (the lease's repository is kept, never wiped; see claudeCodeGit). codeOverride is --claude-code ("" = the config's).
+func (m *Manager) ClaudePush(ctx context.Context, lease, codeOverride string) error {
+	pod, err := m.KC.CS.CoreV1().Pods(m.NS).Get(ctx, lease, metav1.GetOptions{})
+	if ee := kube.EndedFor(lease, pod, err); ee != nil {
+		return ee
+	}
+	if err != nil {
+		return err
+	}
+	mode, _ := claudeAnno(pod)
+	switch mode {
+	case "":
+		return fmt.Errorf("lease %s was not started with --claude: there is no project folder to push", lease)
+	case "full":
+	default:
+		return fmt.Errorf("lease %s was started with --claude=config: it holds no project code", lease)
+	}
+	st, why, ok := m.pullTarget(pod, "")
+	if !ok {
+		return fmt.Errorf("%s", strings.Replace(why, "berth claude pull "+pod.Name+" --claude-dir DIR", "start it again from this machine", 1))
+	}
+	d, _, err := m.Delegation(ctx)
+	if err != nil {
+		return err
+	}
+	code := codeOverride
+	if code == "" {
+		code = d.Claude.Code
+	}
+	engine, cerr := config.CodeEngine(code)
+	if cerr != nil {
+		if codeOverride != "" {
+			return fmt.Errorf("--claude-code: %v", cerr)
+		}
+		m.logf("claude: %v; using auto", cerr)
+	}
+	if fi, err := os.Stat(st.LocalDir); err != nil || !fi.IsDir() {
+		return fmt.Errorf("the project folder %s is not there any more", st.LocalDir)
+	}
+	p := &claudePlan{Mode: "full", LocalDir: st.LocalDir, LeaseDir: st.LeaseDir, LocalHome: m.homeDir(), LeaseHome: config.LeaseHome, CodeEngine: engine, GitDepth: d.Claude.GitDepth, Cfg: d.Claude}
+	m.claudeCode(ctx, lease, p, m.Getenv("BERTH_QUIET") != "")
+	return nil
+}
+
 // ClaudePull brings the sessions made in a --claude lease back into the project's folder on the laptop, by the merge rules of claude.MergeTree: it only
 // ever adds or lengthens. force is the by-hand `berth claude pull`: it works when pull-back is off for the lease, says why when there is nothing to do, and
 // takes dirOverride (--claude-dir) for a lease this machine has no record of.
@@ -692,11 +737,16 @@ func (m *Manager) pullAfterSession(ctx context.Context, lease string) {
 	if err != nil || kube.Finished(pod) || kube.Terminating(pod) {
 		return
 	}
-	if mode, pullback := claudeAnno(pod); mode != "full" || !pullback {
+	mode, pullback := claudeAnno(pod)
+	if mode != "full" {
 		return
 	}
 	if n, err := m.sessionCount(ctx, lease); err == nil && n > 0 {
 		return // another shell is still open: the last one to close brings the sessions back
+	}
+	m.codeSafetyNet(ctx, lease, pod)
+	if !pullback {
+		return
 	}
 	if err := m.ClaudePull(ctx, lease, false, ""); err != nil {
 		m.logf("claude: sessions were not brought back: %v (berth claude pull %s tries again)", err, lease)
@@ -732,6 +782,9 @@ func (m *Manager) claudePullBeforeEnd(ctx context.Context, lease string) (uid st
 	mode, pullback := claudeAnno(pod)
 	if mode == "" {
 		return ""
+	}
+	if mode == "full" {
+		m.codeSafetyNet(ctx, lease, pod)
 	}
 	if mode == "full" && pullback {
 		if err := m.ClaudePull(ctx, lease, false, ""); err != nil {

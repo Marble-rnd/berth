@@ -138,6 +138,7 @@ claude:
   version: auto          # auto (the claude on your machine) | latest | stable | 2.1.358
   code: auto             # auto | git | copy: how the code gets there. git: the lease clones the base commit from GitHub, only your own work is sent. Flag: --claude-code
   # git_depth: 1         # a shallow clone in the lease instead of a partial one with the full history
+  # code_paths: [apps/api, libs/shared]   # only these paths of the repository are checked out in the lease and sent
   config: [settings.json, CLAUDE.md, skills, agents, commands, rules, keybindings.json, "statusline*.sh", plugins]   # names under ~/.claude; the default list
 ```
 

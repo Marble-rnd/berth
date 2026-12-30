@@ -119,11 +119,49 @@ Then:
    (staged or not) or committed after the base, untracked files, and files `.berthignore` brings back although git ignores them. Files you deleted or renamed away are
    removed in the lease; files `.berthignore` leaves out are removed too and marked `skip-worktree`, so `git status` in the lease does not call them deleted.
 3. It tells you what it did in one line:
-   `claude: code: base 3f2a1c9 (origin/main) from GitHub in 14s; 5 changed files (210 KB) sent in 3s -> work/vinny5` or `... nothing to send: your tree is at origin/main`.
+   `claude: code: base 3f2a1c9 (origin/main) from GitHub in 14s; 2 unpushed commits (31 KB) as a bundle; your changes: 5 files (210 KB), checked and sent in 3s -> work/vinny5`
+   or `... nothing to send: your tree is at origin/main`.
 
-Where it stops: your **commits that are not on GitHub** are part of the files sent (the lease has your tree, with the base as its `HEAD`; the commits themselves are not
-there), and the **staged state** is not reproduced (the lease sees the same changed paths, as unstaged changes). `claude: {max: ...}` caps the bytes that cross the link,
-not the repository's size.
+**Your commits that GitHub does not have** travel as a **git bundle** (only those commits, on top of the base), so the lease's history is yours: `git log` there shows your
+commits, and the lease is on a branch named like yours (with its upstream when GitHub has that branch), or detached when yours is. If a bundle cannot be made or taken
+(over the size cap, or git cannot make one from your repository) berth says so and sends what those commits changed as files instead; the lease is then at the base.
+What differs from the lease's commit after that, the **working tree**, goes as files: changed, added (staged or not) and untracked files, and the removal of files you
+deleted or renamed away. The **staged state** (the index) is not reproduced: the lease sees the same changed paths, as unstaged changes. `claude: {max: ...}` caps the bytes
+that cross the link (bundle and files), not the repository's size.
+
+A **shallow clone** works when its history reaches a commit GitHub has (a `--depth 1` clone at a pushed commit has nothing to send but your edits). A **linked worktree**
+works like any folder. berth must be run from the **top level** of the repository.
+
+### Work done in the lease: the safety net and `berth git fetch`
+
+A lease is ephemeral, and so is its repository: what you commit or change there is gone when it ends. When a session of a `--claude` lease ends, and on `berth down`, berth
+looks inside the lease (one quick command) for **commits that are on no remote-tracking branch and are not the ones berth put there**, and for **changed files berth did
+not write**, and says so once, naming the first files:
+`claude: code: lease NAME holds 1 commit and 2 changed files (scratch.txt, README.md) that are only there (not on GitHub, not on your machine) and are lost when it ends: berth git fetch NAME brings them home`.
+It only warns; it never deletes the lease.
+
+**`berth git fetch [LEASE]`** brings that work to the project's repository on your machine as refs under `refs/remotes/LEASE/`: the lease's branches (`LEASE/main`...),
+the commit it is on (`LEASE/lease-head`) and **`LEASE/berth-wip`**, a snapshot commit of the lease's whole working tree on top of that commit (uncommitted and untracked
+files included; made with a temporary index, so no branch, file or index in the lease changes). Compare it with yours with `git diff main LEASE/berth-wip`. Nothing of yours
+is touched: only new refs are written. The repository is the folder this machine recorded when it started the lease, never one the lease names; the lease sends a git
+bundle (at most 1 GiB), fetched with object checks (`fetch.fsckObjects`) and only into that namespace.
+
+### A part of a big repository: `code_paths`
+
+`claude: {code_paths: [apps/api, libs/shared, package.json]}` checks out only those folders and files in the lease (git sparse-checkout) and sends only your changes inside them;
+the rest of the repository is not in the lease. Paths are relative to the repository's top level.
+
+### Sending your changes again: `berth claude push`
+
+The lease keeps its repository, so after you edit more on your laptop, `berth claude push [LEASE]` runs the code step again and sends **only what changed since last time**
+(the usual size-and-time check skips the files that did not). It never throws away work done in the lease:
+- files you changed before and have since **reverted** (the laptop no longer differs from the base there) are put back as the lease's commit has them; berth keeps a list
+  of what it changed inside the repository's `.git`, nothing else is touched;
+- edits you made **in the lease**, in files berth does not manage, are left alone;
+- if your laptop moved to a **new commit** and moving the lease to it would overwrite changes of the lease's own, nothing is changed and berth says so
+  (`the lease's copy has changes of its own that moving it to 7d16c0b would overwrite`): commit or discard them there, or start a new lease.
+
+Edits made in the lease do not come back by themselves (the laptop is the source of truth): commit in the lease and fetch from it, or copy files out with `berth cp`.
 
 **Private repositories** need a token the lease can use: add `GITHUB_TOKEN` (or `GH_TOKEN`) under `env:` in `berth config` and give it a value with `berth secret create
 GITHUB_TOKEN` or by exporting it in your shell. It is read inside the lease and given to git through a credential helper that reads the variable when git asks: it is in
@@ -145,6 +183,7 @@ claude:
   sessions: recent       # recent (the newest that fit under sessions_max) | all (ignore the cap) | none. Flag: --claude-sessions
   sessions_max: 150MB    # cap for the sessions in recent mode
   code: auto             # auto | git | copy: how the code gets there (the git engine clones the base from GitHub in the lease). Flag: --claude-code
+  # code_paths: [apps/api, libs/shared]   # the git engine: check out and send only these paths of a big repository
   # git_depth: 1         # a shallow clone in the lease instead of a partial one with the full history
   version: auto          # auto | latest | stable | 2.1.358
   config: [settings.json, CLAUDE.md, skills, agents, commands, rules, keybindings.json, "statusline*.sh", plugins]   # the default list

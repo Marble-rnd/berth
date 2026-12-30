@@ -10,7 +10,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   only your own work crosses the slow link: the files that differ from the base (changed, new, committed after it) and the removal of files you deleted or `.berthignore`
   leaves out. A private repository uses `GITHUB_TOKEN` or `GH_TOKEN` from your `env:` (read inside the lease, given to git through a credential helper, in no command line and
   no file). When it does not apply (no remote, not GitHub, submodules, Git LFS, shallow clone, the lease has no git, the clone fails) it says why and copies the files, as before.
-  `claude: {code: auto|git|copy, git_depth: N}`, `--claude-code`; `berth info` says whether a token is delegated.
+  `claude: {code: auto|git|copy, git_depth: N}`, `--claude-code`; `berth info` says whether a token is delegated. Your commits GitHub does not have travel as a git
+  bundle (the lease's history is yours, on a branch named like yours, or detached); shallow clones and linked worktrees work.
+- **Work done in a `--claude` lease is not lost silently**: when a session ends and on `berth down`, berth warns about commits and changed files that exist only in the lease,
+  and **`berth git fetch [LEASE]`** brings them to your repository as `refs/remotes/LEASE/*` (branches, `lease-head`, and `berth-wip`, a snapshot commit of the working tree made
+  without touching the lease). `claude: {code_paths: [...]}` checks out only part of a big repository in the lease.
+- **`berth claude push [LEASE]`** sends the changes you made since the last time to a `--claude` lease: only what changed, files you reverted are put back, and work done
+  in the lease is never discarded (a move that would overwrite it is refused with a message).
 - **`.berthignore`**: a file with exactly the syntax and semantics of `.gitignore`, applied after it, in the folder, below it and above it up to the git top level. It leaves out
   more (`docs/`, `*.mp4`) and brings back what `.gitignore` ignores (`!.env.local`, `!dist/`). It applies wherever `gitignore: true` does: `sync:` entries, `berth sync` and
   the `--claude` code copy; outside a git repository it works alone. A `!` rule that brings back a file that looks like a secret prints one warning. The matcher agrees with

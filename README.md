@@ -111,7 +111,7 @@ berth speaks Docker's and Compose's words. A *lease* is the pod you work in; an 
 | `berth down [-v] LEASE...` | end leases. `-v` also deletes your persistent home, after asking |
 | `berth top LEASE` · `logs [-f] [--tail N] LEASE [JOB]` · `wait LEASE [JOB]` · `kill LEASE [JOB]` | jobs of a lease. With no JOB: the latest |
 | `berth cp [-x PATTERN] SRC DST` · `berth rsync ARGS` | copy and sync; the remote side is `LEASE:PATH` or `:PATH` |
-| `berth up IMAGE --claude[=config] [--claude-dir DIR]` · `berth claude [LEASE] [-- ARGS]` · `berth claude pull [LEASE]` | Claude Code in a lease: install, login, config, code and sessions; open it in the project folder; bring sessions back |
+| `berth up IMAGE --claude[=config] [--claude-dir DIR]` · `berth claude [LEASE] [-- ARGS]` · `berth claude pull [LEASE]` · `berth claude push [LEASE]` | Claude Code in a lease: install, login, config, code and sessions; open it in the project folder; bring sessions back |
 | `berth sync [--only DST] [--tar] [LEASE]` | copy the folders your config lists under `sync:` into a running lease again (rsync sends only changes) |
 | `berth up IMAGE --init 'cmd'` · `--init-file PATH` | run a command or a script inside the lease when it is ready (also `init:` in `berth config`; `--no-init`, `--init-required`) |
 | `berth image ls [--all] [--wide]` (`berth images`) · `image inspect NAME` | the images you may start: default tier, vetted tiers, platforms |

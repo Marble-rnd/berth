@@ -264,17 +264,6 @@ func TestAnalyzeFallbacks(t *testing.T) {
 			t.Fatal(r)
 		}
 	})
-	t.Run("shallow", func(t *testing.T) {
-		need(t)
-		f := newFixture(t, "")
-		root := t.TempDir()
-		sh := filepath.Join(root, "shallow")
-		run(t, root, "clone", "-q", "--depth", "1", "file://"+f.bare, sh)
-		run(t, sh, "remote", "set-url", "origin", "https://github.com/o/r.git")
-		if r := skipReason(t, errOf(Analyze(ctx, sh))); !strings.Contains(r, "shallow") {
-			t.Fatal(r)
-		}
-	})
 	t.Run("no commits", func(t *testing.T) {
 		need(t)
 		d := t.TempDir()
@@ -381,5 +370,111 @@ func TestComputeDeltaOfACleanTreeIsEmpty(t *testing.T) {
 	}
 	if len(d.Send)+len(d.Gone)+len(d.Hidden) != 0 {
 		t.Fatalf("a clean tree at the base sends nothing: %+v", d)
+	}
+}
+
+func TestBundleCarriesTheUnpushedCommits(t *testing.T) {
+	f := newFixture(t, "https://github.com/o/r.git")
+	base := run(t, f.top, "rev-parse", "HEAD")
+	write(t, f.top, "m1.txt", "1\n")
+	run(t, f.top, "add", "-A")
+	run(t, f.top, "commit", "-q", "-m", "m1")
+	write(t, f.top, "m2.txt", "2\n")
+	run(t, f.top, "add", "-A")
+	run(t, f.top, "commit", "-q", "-m", "m2")
+	head := run(t, f.top, "rev-parse", "HEAD")
+	b, err := Bundle(context.Background(), f.top, base, head, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a receiver that has only the base can take it
+	recv := filepath.Join(t.TempDir(), "recv")
+	run(t, filepath.Dir(recv), "clone", "-q", "--no-checkout", f.bare, recv)
+	bf := filepath.Join(t.TempDir(), "x.bundle")
+	if err := os.WriteFile(bf, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(t, recv, "checkout", "-q", "--detach", base)
+	run(t, recv, "fetch", "-q", bf, "HEAD:refs/berth/head")
+	if got := run(t, recv, "rev-parse", "refs/berth/head"); got != head {
+		t.Fatalf("fetched %s, want %s", got, head)
+	}
+	if _, err := Bundle(context.Background(), f.top, base, head, 64); err != ErrBundleTooBig {
+		t.Fatalf("a bundle over the limit must say so, got %v", err)
+	}
+}
+
+func TestShallowCloneAtAPushedCommitWorks(t *testing.T) {
+	need(t)
+	f := newFixture(t, "")
+	root := t.TempDir()
+	sh := filepath.Join(root, "shallow")
+	run(t, root, "clone", "-q", "--depth", "1", "file://"+f.bare, sh)
+	run(t, sh, "remote", "set-url", "origin", "https://github.com/o/r.git")
+	r, err := Analyze(context.Background(), realPath(sh))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Shallow || r.Ahead != 0 || r.Base != r.Head {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestShallowCloneWithUnpushedCommits(t *testing.T) {
+	need(t)
+	f := newFixture(t, "")
+	root := t.TempDir()
+	sh := filepath.Join(root, "shallow")
+	run(t, root, "clone", "-q", "--depth", "1", "file://"+f.bare, sh)
+	run(t, sh, "remote", "set-url", "origin", "https://github.com/o/r.git")
+	pushed := run(t, sh, "rev-parse", "HEAD")
+	write(t, sh, "mine.txt", "m\n")
+	run(t, sh, "add", "-A")
+	run(t, sh, "commit", "-q", "-m", "mine")
+	r, err := Analyze(context.Background(), realPath(sh))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Base != pushed || r.Ahead != 1 || !r.Shallow {
+		t.Fatalf("%+v", r)
+	}
+	// whether git can bundle from a shallow clone depends on its version: the caller falls back to sending files when it cannot
+	if b, err := Bundle(context.Background(), r.Top, r.Base, r.Head, 1<<20); err == nil && len(b) == 0 {
+		t.Fatal("an empty bundle without an error")
+	}
+}
+
+func TestInScopeAndScopedDelta(t *testing.T) {
+	if !InScope(nil, "anything/at/all") {
+		t.Error("an empty scope is the whole repository")
+	}
+	scope := []string{"apps/api", "libs/shared/", "package.json"}
+	for p, want := range map[string]bool{
+		"apps/api/main.go": true, "apps/api": true, "libs/shared/x/y.ts": true, "package.json": true,
+		"apps/apix/main.go": false, "apps/web/a.ts": false, "libs/other/z": false, "package.json.bak": false,
+	} {
+		if got := InScope(scope, p); got != want {
+			t.Errorf("InScope(%q) = %v, want %v", p, got, want)
+		}
+	}
+	f := newFixture(t, "https://github.com/o/r.git")
+	base := run(t, f.top, "rev-parse", "HEAD")
+	write(t, f.top, "src/a.txt", "changed\n")
+	write(t, f.top, "README.md", "outside the scope\n")
+	if err := os.Remove(filepath.Join(f.top, "src/c.txt")); err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, p := range strings.Split(run(t, f.top, "ls-files", "-z", "--cached", "--others", "--exclude-standard"), "\x00") {
+		if p != "" {
+			want = append(want, p)
+		}
+	}
+	d, err := ComputeDeltaScoped(context.Background(), f.top, base, want, nil, []string{"src"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(d.Send, []string{"src/a.txt"}) || !reflect.DeepEqual(d.Gone, []string{"src/c.txt"}) || len(d.Hidden) != 0 {
+		t.Errorf("only src is looked at: %+v", d)
 	}
 }

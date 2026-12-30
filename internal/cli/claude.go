@@ -79,7 +79,56 @@ func (a *app) claudeCmd() *cobra.Command {
 			})(cmd, args)
 		},
 	}
+	var pushCode string
+	push := &cobra.Command{
+		Use:   "push [flags] [LEASE]",
+		Short: "send the changes you made on your machine to a --claude lease",
+		Long: "Run the code step of --claude again in a running lease: with the git engine the lease's repository is kept and only what changed since the last time is sent " +
+			"(files you changed or added, files you deleted; changes you reverted are put back). Work done in the lease is never discarded: if moving the repository to your new " +
+			"commit would overwrite it, nothing is changed and berth says so. With no LEASE, the only running lease.",
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.run(func(ctx context.Context, m *lease.Manager) error {
+				name, err := m.Pick(ctx, first(args))
+				if err != nil {
+					return err
+				}
+				return m.ClaudePush(ctx, name, pushCode)
+			})(cmd, args)
+		},
+	}
+	push.Flags().StringVar(&pushCode, "claude-code", "", "auto, git or copy (default: claude: {code:} in your config, else auto)")
+	c.AddCommand(push)
 	pull.Flags().StringVar(&pullDir, "claude-dir", "", "the project folder on this machine, for a lease this machine has no record of")
 	c.AddCommand(pull)
+	return c
+}
+
+// gitCmd is berth git: the git side of a --claude lease. berth git fetch brings the lease's own commits and a snapshot of its uncommitted work home.
+func (a *app) gitCmd() *cobra.Command {
+	c := &cobra.Command{
+		Use:   "git",
+		Short: "bring the git work done in a --claude lease home",
+	}
+	fetch := &cobra.Command{
+		Use:   "fetch [LEASE]",
+		Short: "bring the commits and the uncommitted work of a lease's repository to your repository",
+		Long: "A lease is ephemeral: what you commit or change in its repository is lost when it ends. berth git fetch puts it in your project's repository on this machine as " +
+			"refs/remotes/LEASE/*: the lease's branches, the commit it is on (LEASE/lease-head), and a snapshot commit of its whole working tree on top of that commit " +
+			"(LEASE/berth-wip), made without changing any branch or file in the lease. Your own branches and files are not touched. With no LEASE, the only running lease.\n" +
+			"Where the refs go is the folder this machine recorded when it started the lease; what the lease sends is a git bundle, fetched with object checks on.",
+		Example: "  berth git fetch\n  git log lease-name/lease-head\n  git diff main lease-name/berth-wip",
+		Args:    cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.run(func(ctx context.Context, m *lease.Manager) error {
+				name, err := m.Pick(ctx, first(args))
+				if err != nil {
+					return err
+				}
+				return m.GitFetch(ctx, name)
+			})(cmd, args)
+		},
+	}
+	c.AddCommand(fetch)
 	return c
 }
